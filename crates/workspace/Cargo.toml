@@ -1,0 +1,51 @@
+[package]
+name = "workspace"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+child_process.workspace = true
+paths.workspace = true
+anyhow.workspace = true
+gpui.workspace = true
+host.workspace = true
+editor_core.workspace = true
+editor_view.workspace = true
+explorer.workspace = true
+review_view.workspace = true
+git_ui.workspace = true
+theme_core.workspace = true
+project.workspace = true
+search.workspace = true
+search_ui.workspace = true
+storage.workspace = true
+lang.workspace = true
+agent_panel.workspace = true
+acp_client.workspace = true
+ui.workspace = true
+i18n.workspace = true
+keymap_core.workspace = true
+settings_core.workspace = true
+settings.workspace = true
+terminal_view.workspace = true
+# The PDF tab (PdfView) has the OS WebView render PDFs (no in-house PDF renderer)
+webview_view.workspace = true
+chat_core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+futures.workspace = true
+libc.workspace = true
+# Read image dimensions for the image tab (ImageView) (header only, no full decode)
+image.workspace = true
+
+[features]
+# Suppress notification sounds (from mycoder's screenshot feature and tests).
+silent = ["agent_panel/silent"]
+
+[dev-dependencies]
+agent_panel = { workspace = true, features = ["silent"] }
+gpui = { workspace = true, features = ["test-support"] }
+terminal_view = { workspace = true, features = ["test-support"] }

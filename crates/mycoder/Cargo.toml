@@ -1,0 +1,56 @@
+[package]
+name = "mycoder"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+default-run = "mycoder" # `cargo run -p mycoder` runs the main app (hello is a separate bin kept for isolation)
+
+[features]
+# Headless screenshots for development (`cargo run -p mycoder --features screenshot`).
+# Enable gpui's render_to_image via test-support and turn the rendered result into a PNG.
+# **Not included in normal builds** = keep test-support out of the shipping binary.
+screenshot = ["dep:image", "gpui/test-support", "gpui_platform/test-support", "workspace/silent"]
+# Non-core syntax languages (crates/lang [features]). Default builds exclude them to keep the
+# binary lean; full coverage: `cargo build --release -p mycoder --features lang-extra`.
+lang-sql = ["lang/lang-sql"]
+lang-cpp = ["lang/lang-cpp"]
+lang-ruby = ["lang/lang-ruby"]
+lang-php = ["lang/lang-php"]
+lang-elixir = ["lang/lang-elixir"]
+lang-zig = ["lang/lang-zig"]
+lang-extra = ["lang/lang-extra"]
+
+[dependencies]
+child_process.workspace = true
+paths.workspace = true
+cli_shim.workspace = true
+# `mycoder skills …` (distribute and list agent-facing skills; shared with the settings UI)
+agent_skills.workspace = true
+anyhow.workspace = true
+gpui.workspace = true
+# wayland / x11 (the real window and input backend on Linux) are already enabled by the workspace's gpui_platform.
+# Do not add font-kit: it is a macOS-only glyph rasterizer (unused on Linux).
+gpui_platform.workspace = true
+workspace.workspace = true
+# Direct edge only so `--features lang-*` can forward to lang (see [features] above); lang is
+# already in the binary transitively via workspace/editor_view.
+lang.workspace = true
+editor_view.workspace = true
+theme_core.workspace = true
+i18n.workspace = true
+keymap_core.workspace = true
+settings_core.workspace = true
+settings.workspace = true
+project.workspace = true
+futures.workspace = true
+host.workspace = true
+search.workspace = true
+storage.workspace = true
+serde_json.workspace = true
+# Interpret file:// URLs arriving from Finder/Dock (on_open_urls → paths, including percent-decoding)
+url.workspace = true
+image = { workspace = true, optional = true }
+
+[dev-dependencies]
+workspace = { workspace = true, features = ["silent"] }

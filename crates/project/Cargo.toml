@@ -1,0 +1,20 @@
+[package]
+name = "project"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/project.rs"
+
+[dependencies]
+child_process.workspace = true
+paths.workspace = true
+anyhow.workspace = true
+ignore.workspace = true
+imara-diff.workspace = true
+host.workspace = true
+# Read `task_base` from `.mycoder/settings.json` (per-repo Task root, O20)
+serde_json.workspace = true
+notify.workspace = true

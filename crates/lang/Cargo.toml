@@ -1,0 +1,62 @@
+[package]
+name = "lang"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/lang.rs"
+
+[dependencies]
+paths.workspace = true
+anyhow.workspace = true
+host.workspace = true
+child_process.workspace = true
+sha2.workspace = true
+tree-sitter.workspace = true
+tree-sitter-highlight.workspace = true
+tree-sitter-rust.workspace = true
+tree-sitter-javascript.workspace = true
+tree-sitter-typescript.workspace = true
+tree-sitter-python.workspace = true
+tree-sitter-go.workspace = true
+tree-sitter-json.workspace = true
+tree-sitter-yaml.workspace = true
+tree-sitter-toml-ng.workspace = true
+tree-sitter-html.workspace = true
+tree-sitter-css.workspace = true
+tree-sitter-bash.workspace = true
+tree-sitter-c.workspace = true
+# Languages outside the core set (lang-cpp etc.). Optional: each grammar's parse tables are MBs of
+# .rodata (SQL alone ~10 MB in the binary). Kept behind cargo features — see [features] below.
+tree-sitter-cpp = { workspace = true, optional = true }
+tree-sitter-md.workspace = true
+tree-sitter-java.workspace = true
+tree-sitter-ruby = { workspace = true, optional = true }
+tree-sitter-php = { workspace = true, optional = true }
+tree-sitter-sequel = { workspace = true, optional = true }
+tree-sitter-containerfile.workspace = true
+tree-sitter-lua.workspace = true
+tree-sitter-elixir = { workspace = true, optional = true }
+tree-sitter-zig = { workspace = true, optional = true }
+tree-sitter-make.workspace = true
+tree-sitter-cmake.workspace = true
+arborium-proto.workspace = true
+arborium-graphql.workspace = true
+# M7 LSP (rust-analyzer). Hand-roll the JSON-RPC envelope and write only the types we need.
+serde.workspace = true
+serde_json.workspace = true
+futures.workspace = true
+url.workspace = true
+
+# Non-core languages. Default builds exclude them (files still open, just without highlighting —
+# `grammar()` returns None, the same path Markdown uses). `lang-extra` = everything.
+[features]
+lang-cpp = ["dep:tree-sitter-cpp"]
+lang-ruby = ["dep:tree-sitter-ruby"]
+lang-php = ["dep:tree-sitter-php"]
+lang-sql = ["dep:tree-sitter-sequel"]
+lang-elixir = ["dep:tree-sitter-elixir"]
+lang-zig = ["dep:tree-sitter-zig"]
+lang-extra = ["lang-cpp", "lang-ruby", "lang-php", "lang-sql", "lang-elixir", "lang-zig"]

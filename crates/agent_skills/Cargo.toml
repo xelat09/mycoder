@@ -1,0 +1,16 @@
+[package]
+name = "agent_skills"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/agent_skills.rs"
+
+# Shared by the GUI (Skills section of Settings) and the CLI (`mycoder skills …`). No GPUI dependency.
+[dependencies]
+anyhow.workspace = true
+paths.workspace = true
+serde.workspace = true
+serde_yaml.workspace = true

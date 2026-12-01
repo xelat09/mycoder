@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Needed for the "Move to Trash" fallback via Finder (project::trash_local's AppleScript).
+       With the hardened runtime (codesign - -options runtime in release.yml), Apple Events are
+       denied unless declared. Give local ad-hoc signing (bundle-mac.sh) the same declaration
+       to keep behavior consistent.
+       Spawning child processes (claude / node / ssh / PTY) is outside the hardened runtime's
+       constraints, so no declaration is needed for those. -->
+  <key>com.apple.security.automation.apple-events</key>
+  <true/>
+</dict>
+</plist>

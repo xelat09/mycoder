@@ -1,0 +1,22 @@
+[package]
+name = "host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/host.rs"
+
+[dependencies]
+child_process.workspace = true
+paths.workspace = true
+anyhow.workspace = true
+ignore.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+# `killpg` stops a command typed by the user (`run_user_command`) along with its whole process group.
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true

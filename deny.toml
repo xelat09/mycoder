@@ -1,0 +1,67 @@
+# cargo-deny — machine audit of dependency "license compatibility / provenance / advisories" (M13 release prep).
+# Audits permissive dependencies (+ weak copyleft MPL-2.0). Our own crates and Zed git dependencies with publish=false
+# are covered by private.ignore, so this result alone does not mean "all dependencies are permissive".
+# GPL transitive dependencies of the pinned GPUI revision are pinned separately in THIRD_PARTY_NOTICES.md and the CI license-boundary check.
+# Run: cargo deny check   (CI: audit-deps job in ci.yml)
+
+[graph]
+# Resolve only shipping targets (avoid false positives from irrelevant platform-specific dependencies)
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-unknown-linux-gnu",
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "x86_64-pc-windows-msvc",
+]
+
+[licenses]
+private = { ignore = true }
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "BSL-1.0",
+    "CC0-1.0",
+    "0BSD",
+    "Unicode-3.0",
+    "MPL-2.0",
+    # libbz2-rs-sys (Rust port of bzip2, BSD-style permissive; SPDX id used as-is)
+    "bzip2-1.0.6",
+]
+confidence-threshold = 0.8
+
+# Explicit declaration for a crate with no license field (verified against the actual LICENSE file)
+[[licenses.clarify]]
+name = "cfg_block"
+expression = "Apache-2.0"
+license-files = [{ path = "LICENSE", hash = 0 }]
+
+[bans]
+# Banning duplicate versions is impractical with a GPUI-sized dependency tree (size is handled in the dev profile)
+multiple-versions = "allow"
+wildcards = "allow"
+
+[advisories]
+yanked = "warn"
+# Treat unmaintained crates as errors for **direct dependencies only**. Transitive ones (paste / rustybuzz / ttf-parser, etc.)
+# are upstream issues in gpui / image that we cannot replace ourselves — red CI would not lead to any action.
+# Vulnerabilities always fail, including transitive ones (default).
+unmaintained = "workspace"
+db-urls = ["https://github.com/rustsec/advisory-db"]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-git = [
+    # gpui / gpui_platform (pinned rev, Apache-2.0; same rev as the local zed/ clone)
+    "https://github.com/zed-industries/zed",
+    # Transitive dependency of gpui_macos (zed's font-kit fork, pinned rev)
+    "https://github.com/zed-industries/font-kit",
+    # Workspace dev-dependency (pinned rev, tests only)
+    "https://github.com/proptest-rs/proptest",
+]

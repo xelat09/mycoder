@@ -1,0 +1,33 @@
+[package]
+name = "terminal_view"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/terminal_view.rs"
+
+[features]
+test-support = []
+
+[dependencies]
+host.workspace = true
+gpui.workspace = true
+# ⌘F bar input field (correct single-line IME input, R12). editor_view knows nothing about terminals = no cycle
+editor_view.workspace = true
+theme_core.workspace = true
+alacritty_terminal.workspace = true
+polling.workspace = true
+futures.workspace = true
+i18n.workspace = true
+keymap_core.workspace = true
+ui.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+# When testing a connected remote terminal, construct the "could not open" error (host's `Result` is anyhow).
+anyhow.workspace = true

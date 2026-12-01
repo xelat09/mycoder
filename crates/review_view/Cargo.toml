@@ -1,0 +1,33 @@
+[package]
+name = "review_view"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/review_view.rs"
+
+[dependencies]
+child_process.workspace = true
+gpui.workspace = true
+host.workspace = true
+i18n.workspace = true
+lang.workspace = true
+project.workspace = true
+theme_core.workspace = true
+ui.workspace = true
+# Share syntax color mapping (`syntax_color`) and the note input field (flat mode = IME-safe) with the editor.
+# The editor core knows nothing about change reviews (the dependency only goes one way).
+editor_view.workspace = true
+# Match key labels (⌘⏎ / Ctrl+Enter) to the platform.
+keymap_core.workspace = true
+# Persist notes (`review_notes`). Do not let SQL leak into this crate (use only the storage API).
+storage.workspace = true
+# Serialize note writes through a single queue (R03).
+futures.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

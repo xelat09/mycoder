@@ -1,0 +1,45 @@
+[package]
+name = "agent_panel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/agent_panel.rs"
+
+[dependencies]
+anyhow.workspace = true
+paths.workspace = true
+storage.workspace = true
+gpui.workspace = true
+theme_core.workspace = true
+editor_view.workspace = true
+acp_client.workspace = true
+chat_core.workspace = true
+settings.workspace = true
+settings_core.workspace = true
+ui.workspace = true
+serde_json.workspace = true
+serde.workspace = true
+tempfile = "3"
+futures.workspace = true
+i18n.workspace = true
+keymap_core.workspace = true
+host.workspace = true
+project.workspace = true
+lang.workspace = true
+markdown.workspace = true
+image.workspace = true
+base64.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+# Verify Esc delivery (default keymap's Editor context → parent panel) with real key dispatch.
+keymap_core.workspace = true
+
+[features]
+# Suppress notification sounds (for tests and offscreen captures). Enable only through
+# workspace / mycoder dev-dependencies and mycoder's screenshot feature; a shipping
+# `cargo build -p mycoder` does not include it.
+silent = []

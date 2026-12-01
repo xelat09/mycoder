@@ -1,0 +1,4 @@
+# 2026-11-30 size pass: link with lld and fold identical code (`--icf=all`).
+# Target-scoped so macOS/Windows builds are untouched.
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "link-arg=-fuse-ld=lld", "-C", "link-arg=-Wl,--icf=all"]

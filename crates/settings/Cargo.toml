@@ -1,0 +1,44 @@
+[package]
+name = "settings"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/settings.rs"
+
+# Offscreen rendering (the `settings_preview` example) needs gpui's test-support.
+[features]
+settings-preview = ["gpui/test-support", "gpui_platform/test-support"]
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+gpui_platform.workspace = true
+
+# Render the whole settings home on one screen (to eyeball layout when adding a section).
+[[example]]
+name = "settings_preview"
+required-features = ["settings-preview"]
+
+[dependencies]
+child_process.workspace = true
+acp_client.workspace = true
+# Skills section (list agent skill locations and install mycoder's skills; shared with the CLI)
+agent_skills.workspace = true
+anyhow.workspace = true
+cli_shim.workspace = true
+# Settings search field (O27, correct single-line IME input)
+editor_view.workspace = true
+gpui.workspace = true
+# Read remote status on the AI Agents page (pass the connection of the SSH project open in the workspace)
+host.workspace = true
+i18n.workspace = true
+keymap_core.workspace = true
+# In Dev.app (verification build), do not overwrite the shared everyday locations (`mycodercli` shims and skills)
+paths.workspace = true
+settings_core.workspace = true
+serde_json.workspace = true
+theme_core.workspace = true
+# Code font (for the sign-in and install commands on the AI Agents page)
+ui.workspace = true

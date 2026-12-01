@@ -1,0 +1,52 @@
+# Rust
+/target/
+# Windows native build artifacts (separate from WSL/mac target caches; WINDOWS-PORT.md §1)
+/target-win/
+# For verification with -D warnings (same conditions as CI, separate cache)
+/target-win-strict/
+# For real-GUI checks (separate cache due to different features)
+/target-win-gui/
+# For distribution (static CRT and different flags, hence a separate target)
+/target-win-dist/
+# Distribution output
+/dist/
+
+# macOS
+.DS_Store
+
+# Settings when this repository itself is opened as a project (colors, icons, etc.).
+# By spec `.mycoder/settings.json` could be shared in the repo (so a team matches colors), but
+# in this development repo it is a personal preference, so it is not tracked. todos.md can be tracked if you want to share it.
+/.mycoder/settings.json
+
+herdr/
+
+# Build output created in the folder the cf CLI worked in
+.cloudflare/
+
+# Wrangler's local execution cache and state (not distributed)
+.wrangler/
+# >>> Comet managed project state >>>
+!/.comet/
+/.comet/*
+!/.comet/config.yaml
+.comet-archive-staging/
+.*.comet-archive-cas-*
+.*.comet-runtime-migration.json*
+.*.comet-runtime-source-*
+.*.comet-runtime-stage-*
+**/comet/changes/*/runtime
+**/comet/archive/*/runtime
+**/.comet/run-state.json
+**/.comet/pending-action.json
+**/.comet/trajectory.jsonl
+**/.comet/context.md
+**/.comet/artifacts.json
+**/.comet/checkpoint.json
+**/.comet/skill-snapshots
+**/.comet/checks
+**/.comet/coordination.json
+**/.comet/subagent-progress.md
+.comet-state.lock
+.comet-state-transaction.json
+# <<< Comet managed project state <<<

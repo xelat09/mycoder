@@ -1,0 +1,15 @@
+[package]
+name = "markdown"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/markdown.rs"
+
+[dependencies]
+# CommonMark+GFM parser (MIT). It only reduces the event stream to a GPUI-independent Block model.
+# Rendering (turning them into GPUI elements) is the consuming views' job (agent_panel / editor_view)
+# and is kept out of this crate.
+pulldown-cmark.workspace = true

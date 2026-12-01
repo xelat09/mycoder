@@ -1,0 +1,31 @@
+[package]
+name = "webview_view"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/webview_view.rs"
+
+[dependencies]
+child_process.workspace = true
+futures.workspace = true
+gpui.workspace = true
+i18n.workspace = true
+# Design Mode: inspect notifications coming from the page (serde / regex).
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+theme_core.workspace = true
+url.workspace = true
+
+# Do not bundle a WebView engine. mycoder is Linux-only (Wayland / X11), and pulling in
+# WebKitGTK / GTK would hurt its lightness, so Web tabs are unsupported (`is_supported()` is
+# always false; WebKitGTK may be evaluated in the future).
+# `WebViewView` is a thin boundary holding only state and decisions; the actual logic lives in
+# the OS-independent modules sandbox / localhost / static_server / design.
+
+[dev-dependencies]
+# Check Web Inspector open/close state in a gpui test window (no native WebView is created).
+gpui = { workspace = true, features = ["test-support"] }

@@ -1,0 +1,179 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.40"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+
+[workspace.dependencies]
+# GPUI comes from longbridge/gpui-fast (a fork of Zed GPUI with retained rendering) on crates.io, pinned.
+# Swapped in on 2026-11-20 to replace the zed git dependency (rev b2d9c2e122fbc408d42276b4456243ba4f90f181). Experimental adoption;
+# verification followed later. Upstream base is Zed around mid-November 2026. Rendering differences can be reverted to upstream-like behavior with GPUI_VIEW_RETENTION=0.
+gpui = { package = "gpui-fast", version = "=0.1.19" }
+# wayland / x11 must be enabled explicitly as gpui_platform features. Always go through gpui_platform.
+# Without them, gpui_linux hits an unreachable! on Linux startup.
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.19", features = ["wayland", "x11"] }
+# Share the versions already in Cargo.lock to avoid duplicate builds
+anyhow = "1.0.86"
+ropey = { version = "=2.0.0-beta.1", features = ["metric_lines_lf", "metric_utf16"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+# TOML parser used only to read MCP registrations in `~/.codex/config.toml` (MIT OR Apache-2.0; shares the
+# already-locked 0.8 line). Users' config files can contain inline tables and multiline arrays, so we do not use a
+# partial hand-written parser (silently reading something else would be worst). We never write back, so only `parse` is enabled.
+toml = { version = "0.8", default-features = false, features = ["parse"] }
+ignore = "0.4"
+regex = "1"
+url = "2"
+# Git gutter diff (line differences between HEAD and the buffer). Zed does the same (pure Rust, no libgit2).
+imara-diff = "0.1.8"
+# Markdown parsing for chat bodies (M4). Pure Rust, MIT, CommonMark+GFM. A custom renderer turns the event
+# stream into GPUI elements. No code from Zed's markdown crate is taken; this is implemented independently from
+# the CommonMark spec and pulldown-cmark's public API (DECISIONS §5).
+# default-features off drops the CLI getopts (same as Zed).
+pulldown-cmark = { version = "0.13", default-features = false }
+# tree-sitter (M7 highlighting). links=tree-sitter allows only one version → align with highlight 0.25.
+tree-sitter = "0.25"
+tree-sitter-highlight = "0.25"
+tree-sitter-rust = "0.24"
+# M11 multilingual highlighting (grammar crates are loosely coupled to the core version via the tree-sitter-language shim)
+tree-sitter-javascript = "0.23"
+tree-sitter-typescript = "0.23"
+tree-sitter-python = "0.23"
+tree-sitter-go = "0.23"
+tree-sitter-json = "0.24"
+tree-sitter-yaml = "0.7"
+tree-sitter-toml-ng = "0.7"
+tree-sitter-html = "0.23"
+tree-sitter-css = "0.23"
+tree-sitter-bash = "0.25"
+tree-sitter-c = "0.24"
+tree-sitter-cpp = "0.23"
+# Additional languages from O30 (all via the tree-sitter-language shim, ABI 14/15, MIT or Apache-2.0).
+# C#, Swift, Kotlin, and Scala were skipped: 3.8–5.8 MB each. The heavy ones (SQL ~13 MB, C++, PHP,
+# Ruby, Elixir, Zig) are optional since 2026-11-30: `lang` gates them behind cargo features
+# (`lang-*`), so a default release build leaves them out.
+# SQL uses the DerekStride crate (named sequel), Dockerfile uses the Containerfile crate. For Protobuf / GraphQL the
+# upstream crates do not publish highlights queries, so we use the arborium versions that bundle the queries.
+tree-sitter-java = "0.23"
+tree-sitter-ruby = "0.23"
+tree-sitter-php = "0.24"
+tree-sitter-sequel = "0.3"
+tree-sitter-containerfile = "0.9"
+tree-sitter-lua = "0.5"
+tree-sitter-elixir = "0.3"
+tree-sitter-zig = "1.1"
+tree-sitter-make = "1.1"
+tree-sitter-cmake = "0.7"
+arborium-proto = "2.18"
+arborium-graphql = "2.18"
+# Markdown uses two grammars (block/inline). 0.5.1 coexists with tree-sitter 0.25 via LanguageFn.
+# Do not enable the `parser` feature: it pulls in tree-sitter 0.24 directly. Keep a thin integration layer in lang.
+tree-sitter-md = "=0.5.1"
+# M4 ACP: wrapping Claude Code in ACP. In 1.3, dropping ChildGuard kills the agent's whole process
+# group, adds a memory cap on stderr capture, and fixes EOF handling (rooting out orphaned processes and runaway memory).
+# In 2.0 the wire schema (v1) is unchanged but the Rust API breaks (e.g. AcpAgentConfig) — follow-up is a separate decision.
+# unstable_elicitation: enables Elicitation, the mechanism for agents to ask "questions with choices (e.g. four options)".
+# **Still an unstable API** (can change within 1.x on `cargo update`) — track changes as a set.
+agent-client-protocol = { version = "1.3", features = ["unstable_elicitation"] }
+# Connections (issue #38 H3): types for ACP's `providers/list|set|disable` and `agentCapabilities.providers`. The Rust
+# ACP crate 1.3 lacks this feature (no way to send the request type), so we take only the types from the schema crate and
+# send `UntypedMessage`. Enable the same version that agent-client-protocol 1.3 pulls in (do not fork the version).
+agent-client-protocol-schema = { version = "1.4", features = ["unstable_llm_providers"] }
+# Connection API keys live in secrets.rs (acp_client). On Linux we do not connect to a persistent keychain
+# (Secret Service would require a D-Bus build dependency), so the UI tells the user that keys cannot be saved.
+blocking = "1"
+futures = "0.3"
+async-io = "2"
+# For our own headless screenshots (gpui's render_to_image returns an image::RgbaImage).
+# default-features off drops the codec zoo (EXR/DNG/DDS/…, +2 MB) — we only decode screenshots and
+# images pasted into the composer (png/jpeg/webp/gif/bmp).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
+# Send images pasted into the composer as ACP image blocks (base64). Shares the version already locked in the dependency tree.
+base64 = "0.22"
+# Verify archives of agents downloaded from the registry against the registry's sha256 (issue #38 H2-b,
+# `acp_client::deploy`). RustCrypto implementation (MIT OR Apache-2.0), sharing the version already locked in the tree.
+# Since this validates executables downloaded from outside before running them, use this instead of a hand-written implementation.
+sha2 = "0.10"
+# M8 integrated terminal. Uses the public crates.io API.
+alacritty_terminal = "0.26"
+# Needed to wrap the terminal PTY (alacritty_terminal's EventedReadWrite takes a polling type).
+# Shares the version already locked in the dependency tree.
+polling = "3"
+libc = "0.2"
+# M10 file watching (FSEvents backend on macOS)
+notify = "8"
+# Local persistence DB (hot exit / threads / ledger. DECISIONS log 2026-07-16). Was pure-Rust SQLite
+# (turso) — replaced 2026-11-30 by redb (pure-Rust embedded KV store, smaller binary): the DB is
+# key-value shaped and small, and search was already a LIKE scan. `storage` rewrites records behind
+# the same blocking API; a legacy turso/SQLite file is renamed to *.unused-sqlite on open (not
+# migrated). The fts/tantivy note below is historical.
+redb = "5.0"
+# Our own crates (build order: docs/ARCHITECTURE.md §2).
+# paths is the bottom layer with zero dependencies (WINDOWS-PORT.md §D1). The single place that decides where configs, DB, and logs live.
+paths = { path = "crates/paths" }
+# The single entry point for creating child-process Commands (no console window on Windows). Zero-dependency bottom layer.
+child_process = { path = "crates/child_process" }
+cli_shim = { path = "crates/cli_shim" }
+agent_skills = { path = "crates/agent_skills" }
+theme_core = { path = "crates/theme_core" }
+i18n = { path = "crates/i18n" }
+editor_core = { path = "crates/editor_core" }
+editor_view = { path = "crates/editor_view" }
+explorer = { path = "crates/explorer" }
+git_ui = { path = "crates/git_ui" }
+settings_core = { path = "crates/settings_core" }
+settings = { path = "crates/settings" }
+keymap_core = { path = "crates/keymap_core" }
+project = { path = "crates/project" }
+host = { path = "crates/host" }
+search = { path = "crates/search" }
+search_ui = { path = "crates/search_ui" }
+storage = { path = "crates/storage" }
+lang = { path = "crates/lang" }
+markdown = { path = "crates/markdown" }
+acp_client = { path = "crates/acp_client" }
+chat_core = { path = "crates/chat_core" }
+agent_panel = { path = "crates/agent_panel" }
+review_view = { path = "crates/review_view" }
+ui = { path = "crates/ui" }
+terminal_view = { path = "crates/terminal_view" }
+webview_view = { path = "crates/webview_view" }
+workspace = { path = "crates/workspace" }
+
+# Build artifact size control (2026-07-25). With cargo's default debug = 2 (full debug info),
+# target/debug grew to 95 GB with a GPUI-sized dependency tree (measured: 50 GB deps + 43 GB incremental).
+# debug = "limited" still keeps line-numbered backtraces. Use --profile dbg only when you need variable values.
+[profile.dev]
+split-debuginfo = "unpacked"
+incremental = true
+codegen-units = 16
+debug = "limited"
+
+# Keep build scripts / proc-macros on the same settings, or the same crate gets compiled twice.
+[profile.dev.build-override]
+split-debuginfo = "unpacked"
+codegen-units = 16
+debug = "limited"
+
+# Named dbg because "debug" is reserved by cargo. For full debugging: cargo run --profile dbg -p mycoder
+[profile.dbg]
+inherits = "dev"
+debug = "full"
+
+[profile.dbg.build-override]
+debug = "full"
+
+# Release size control (2026-11-30). Defaults produced a 138 MB binary: ~14 MB symtab (strip),
+# ~10 MB unwind tables (panic = abort), and no cross-crate inlining (lto/codegen-units). Fat LTO
+# makes release builds considerably slower; that is accepted for a shipping binary.
+# Note: panic = "abort" is incompatible with `cargo test --release` (run tests in the dev profile).
+[profile.release]
+opt-level = "s" # size-optimized codegen (2026-11-30 size pass; perf-sensitive paths measured via scripts/startup-time.sh)
+strip = "symbols"
+lto = "fat"
+codegen-units = 1
+panic = "abort"

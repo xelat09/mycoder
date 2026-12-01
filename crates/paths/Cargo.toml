@@ -1,0 +1,13 @@
+[package]
+name = "paths"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/paths.rs"
+
+# Zero dependencies (WINDOWS-PORT.md §D1). Since this sits at the lowest layer of ARCHITECTURE §1,
+# whenever you add anything here, always check that you are not breaking the layering.
+[dependencies]

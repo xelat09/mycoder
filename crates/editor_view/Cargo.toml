@@ -1,0 +1,28 @@
+[package]
+name = "editor_view"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+path = "src/editor_view.rs"
+
+[dependencies]
+unicode-width = "0.1"
+gpui.workspace = true
+host.workspace = true
+editor_core.workspace = true
+theme_core.workspace = true
+# Font settings (UI and code, O27)
+ui.workspace = true
+lang.workspace = true
+markdown.workspace = true
+i18n.workspace = true
+keymap_core.workspace = true
+project.workspace = true
+webview_view.workspace = true
+
+[dev-dependencies]
+# Actually render and verify table toggling (O29)
+gpui = { workspace = true, features = ["test-support"] }

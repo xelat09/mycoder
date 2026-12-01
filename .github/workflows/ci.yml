@@ -1,0 +1,47 @@
+name: CI
+
+# Checks for each push/PR:
+#  - linux: cargo test for all crates + editing-core performance budget guard (examples/bench_editor) + check with zero warnings
+# Startup time (scripts/startup-time.sh) and input latency (key→frame) need a real GUI, so they are
+# not run in CI (local measurement scripts are available).
+# Supported OS: Linux only (Wayland / X11; DECISIONS 2026-11-18). The mac / Windows jobs were
+# removed when the project became Linux-only.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Toolchain is pinned in rust-toolchain.toml → rustup fetches it automatically.
+      - uses: Swatinem/rust-cache@v2
+      - name: GPUI Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev \
+            libxcb1-dev libzstd-dev libasound2-dev libfontconfig1-dev libssl-dev
+      - name: Check (warnings treated as errors)
+        run: cargo check --workspace --all-targets
+        env:
+          RUSTFLAGS: -D warnings
+      - name: Test (all crates)
+        run: cargo test --workspace
+      - name: Performance budget guard (editing core, release)
+        run: cargo run --release -p editor_core --example bench_editor
+
+  audit-deps:
+    runs-on: ubuntu-latest
+    # Machine audit of dependency license compatibility, provenance, and RUSTSEC advisories (deny.toml is authoritative).
+    # cargo-deny checks licenses, sources, and advisories. The full copyleft boundary, including
+    # publish=false git dependencies, is pinned by a separate license-boundary step.
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check explicit GPL/AGPL boundary
+        run: bash scripts/check-license-boundary.sh
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check

@@ -1,0 +1,39 @@
+# Bug report form. The in-app "Help: Report a Bug" command and the crash chip open a plain issue via a
+# prefilled URL (this form is for people who arrive here manually via /issues/new/choose).
+name: Bug report
+description: Something broke or crashed
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: Also tell us what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1.
+        2.
+        3.
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: The in-app "Help: Report a Bug" command fills this automatically.
+      placeholder: "mycoder v0.1.0 / macos aarch64 (macOS 15.x) / locale: ja"
+  - type: textarea
+    id: crash-log
+    attributes:
+      label: Crash log
+      description: If it crashed, paste the newest log from `~/Library/Application Support/mycoder/crashes/`.
+      render: text
+  - type: textarea
+    id: app-log
+    attributes:
+      label: App log
+      description: For non-crash issues (SSH/agent failures etc.), paste the newest log from `~/Library/Application Support/mycoder/logs/` (written when launched from Finder/Dock).
+      render: text

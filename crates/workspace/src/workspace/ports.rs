@@ -264,7 +264,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Open: open that port's localhost in a Web tab (from its project if known).
+    /// Open: open that port's localhost in the default browser.
     fn open_port(&mut self, row: &PortRow, window: &mut Window, cx: &mut Context<Self>) {
         let url = format!("http://localhost:{}/", row.port.port);
         let session = row.project.unwrap_or(self.project_sessions.active);
@@ -615,7 +615,10 @@ mod tests {
     fn only_descendants_of_mycoder_are_ours() {
         let parents =
             parse_ps_parents("  100     1\n  200   100\n  300   200\n  400     1\n  500   500\n");
-        assert!(is_descendant(300, 100, &parents), "A grandchild is also a descendant");
+        assert!(
+            is_descendant(300, 100, &parents),
+            "A grandchild is also a descendant"
+        );
         assert!(is_descendant(200, 100, &parents));
         assert!(!is_descendant(400, 100, &parents), "Another app");
         assert!(!is_descendant(500, 100, &parents), "Stops even on a cycle");

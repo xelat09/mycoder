@@ -252,7 +252,7 @@ impl Workspace {
                 }
                 cx.notify();
             }
-            // Transcript URLs: localhost ones open a Web tab in Chat's right area, others go to the default browser.
+            // Transcript URLs open in the default browser.
             agent_panel::PanelEvent::OpenUrlRequest { url } => {
                 self.open_url(url, cx);
             }

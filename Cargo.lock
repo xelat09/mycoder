@@ -1712,7 +1712,6 @@ dependencies = [
  "theme_core",
  "ui",
  "unicode-width 0.1.14",
- "webview_view",
 ]
 
 [[package]]
@@ -7412,21 +7411,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "webview_view"
-version = "0.1.40"
-dependencies = [
- "child_process",
- "futures",
- "gpui-fast",
- "i18n",
- "regex",
- "serde",
- "serde_json",
- "theme_core",
- "url",
-]
-
-[[package]]
 name = "weezl"
 version = "0.1.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8181,7 +8165,6 @@ dependencies = [
  "terminal_view",
  "theme_core",
  "ui",
- "webview_view",
 ]
 
 [[package]]

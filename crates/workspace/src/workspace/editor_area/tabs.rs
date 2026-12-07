@@ -501,11 +501,6 @@ impl Workspace {
         if let TabContent::Review(review) = &tab.content {
             self.review_tab_closed(review, cx);
         }
-        // Web Tab Web Inspector (separate window) is not left behind. If you let go of WebView, WebKit will also close, but
-        // Explicitly close view here so that it closes even if someone else has it.
-        if let Some(web) = tab.web() {
-            web.update(cx, |web, cx| web.close_devtools(cx));
-        }
         if !tab.transient {
             self.recently_closed_files.push(tab.path.clone());
             // The image tab does not send didOpen, so it does not send didClose either.
@@ -533,7 +528,7 @@ impl Workspace {
         if self.tabs.is_empty() {
             self.active_tab = 0;
             self.split_editor = None; // If there is nothing, collapse the split (comparison view) as well.
-            // Even after closing the last file, the permanent Agents tab remains (switch the tab row to the Agent side).
+                                      // Even after closing the last file, the permanent Agents tab remains (switch the tab row to the Agent side).
             self.select_surface(SurfaceSelection::Agent);
             let panel = self.agent_panel.clone();
             window.defer(cx, move |window, cx| {
@@ -552,19 +547,11 @@ impl Workspace {
         // Focus on new active tab + reflect diagnosis.
         if let Some(tab) = self.tabs.get(self.active_tab) {
             if let Some(editor) = tab.editor().cloned() {
-                if editor.read(cx).rendered_html() {
-                    editor.update(cx, |editor, cx| editor.set_surface_active(true, true, cx));
-                } else {
-                    let handle = editor.read(cx).focus_handle(cx);
-                    window.focus(&handle, cx);
-                }
+                let handle = editor.read(cx).focus_handle(cx);
+                window.focus(&handle, cx);
             } else {
                 let handle = tab.focus_handle(cx);
                 window.focus(&handle, cx);
-                // The Web tab passes the key to WebView (same as HTML preview).
-                if let Some(web) = tab.web().cloned() {
-                    web.update(cx, |web, cx| web.set_surface_active(true, true, cx));
-                }
             }
         }
         let selected = self.tabs.get(self.active_tab).map(|tab| tab.path.clone());
@@ -622,12 +609,11 @@ impl Workspace {
             self.dismiss_buffer_search(cx);
             self.close_hover(cx);
         }
-        let Some((handle, path, editor, web, terminal)) = self.tabs.get(index).map(|tab| {
+        let Some((handle, path, editor, terminal)) = self.tabs.get(index).map(|tab| {
             (
                 tab.focus_handle(cx),
                 tab.path.clone(),
                 tab.editor().cloned(),
-                tab.web().cloned(),
                 tab.is_terminal(),
             )
         }) else {
@@ -641,15 +627,7 @@ impl Workspace {
         if let Some(editor) = editor.as_ref() {
             self.refresh_conflicts(editor, cx);
         }
-        if let Some(editor) = editor.filter(|editor| editor.read(cx).rendered_html()) {
-            editor.update(cx, |editor, cx| editor.set_surface_active(true, true, cx));
-        } else {
-            window.focus(&handle, cx);
-            // The Web tab passes the key to WebView (same as HTML preview).
-            if let Some(web) = web {
-                web.update(cx, |web, cx| web.set_surface_active(true, true, cx));
-            }
-        }
+        window.focus(&handle, cx);
         let active = self.project_sessions.active;
         let file_position = self.file_position_of_tab(index);
         if let Some(slot) = self.project_sessions.slot_mut(active) {
@@ -821,7 +799,11 @@ mod tests {
 
             workspace.split_dragged_tab(0, window, cx);
             assert_eq!(split_text(workspace, cx).as_deref(), Some("alpha\n"));
-            assert_eq!(workspace.tabs.len(), 2, "The tabs in the main pane remain the same.");
+            assert_eq!(
+                workspace.tabs.len(),
+                2,
+                "The tabs in the main pane remain the same."
+            );
             assert_eq!(workspace.active_tab, 1);
 
             workspace.split_dragged_tab(1, window, cx);

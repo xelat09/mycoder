@@ -392,7 +392,7 @@ impl Workspace {
             agent_panel::PanelEvent::SettingsSaveFailed { message } => {
                 self.push_failure_toast(message.clone(), None, cx);
             }
-            // URLs in a transcript: localhost goes to a Web tab, everything else to the default browser (`open_url`).
+            // URLs in a transcript go to the default browser (`open_url`).
             agent_panel::PanelEvent::OpenUrlRequest { url } => {
                 self.open_url_from_session(session_index, url, cx);
             }
@@ -932,7 +932,10 @@ mod tests {
             Some(lang::LanguageId::Html),
             "HTML detection is unified in lang"
         );
-        assert!(!opens_in_default_app(html), "Does not fall back to the OS default");
+        assert!(
+            !opens_in_default_app(html),
+            "Does not fall back to the OS default"
+        );
     }
 
     #[test]

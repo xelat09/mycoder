@@ -1327,16 +1327,6 @@ impl Workspace {
         // If full-screen stays open, the center is the Agent and the opened tab is not visible.
         self.chrome.show_settings = false;
         self.exit_agent_full_screen(cx);
-        // A Web tab's key (a URL) is opened as a Web tab (⌘⇧T restore also goes through this path, like files).
-        if let Some(url) = web_tab_url(&path) {
-            self.open_web_tab(url, window, cx);
-            return;
-        }
-        // HTML opened from the built-in server (key `file://`) is also restored as a Web tab.
-        if let Some(file) = static_tab_file(&path) {
-            self.open_static_web_tab(file, window, cx);
-            return;
-        }
         self.note_recent_file(&path);
         // If already open, do not create a duplicate tab; switch to the existing one.
         if let Some(index) = self.tabs.iter().position(|tab| tab.path == path) {
@@ -1382,15 +1372,6 @@ impl Workspace {
     ) {
         if let Some(index) = self.tabs.iter().position(|tab| tab.path == path) {
             self.select_tab(index, window, cx);
-            return;
-        }
-        // Web tabs in the tab list being restored (keys that are URLs). Restore only the tabs, without changing mode.
-        if let Some(url) = web_tab_url(&path) {
-            self.show_web_tab(url, window, cx);
-            return;
-        }
-        if let Some(file) = static_tab_file(&path) {
-            self.show_static_web_tab(file, window, cx);
             return;
         }
         let Some(host) = self.active_host() else {
@@ -1534,14 +1515,14 @@ impl Workspace {
             self.push_display_only_tab(path, TabContent::Image(view), window, cx);
             return;
         }
-        // PDFs are treated the same. Without decoding ourselves, pass the file:// URL to the OS viewer (macOS = PDFKit in WKWebView /
-        // Windows = WebView2). The viewer reads the original file directly, so we discard the bytes.
-        if pdf_view::is_pdf_path(&path) {
-            let theme = self.theme.clone();
-            let view = cx.new(|cx| PdfView::new(&path, theme, cx));
-            let evict_minutes = settings::get(cx).html_preview_evict_minutes;
-            view.update(cx, |view, cx| view.set_evict_minutes(evict_minutes, cx));
-            self.push_display_only_tab(path, TabContent::Pdf(view), window, cx);
+        // PDFs have no in-app viewer; hand the file to the system handler and open no tab.
+        if path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
+        {
+            project::open_with_default_app_local(&path)
+                .unwrap_or_else(|error| eprintln!("cannot open the PDF: {error:#}"));
             return;
         }
         let buffer = match Buffer::from_content(host.clone(), &path, content) {
@@ -1555,14 +1536,6 @@ impl Workspace {
         // In projects this is the project color; in Chat it is the current chat's thread color (`accent()`).
         let accent = self.accent();
         let editor = cx.new(|cx| EditorView::new(buffer, theme, accent, cx));
-        // HTML in a chat's `artifacts/` is **JavaScript written by the agent**, so no matter which path
-        // opens it, show it sandboxed (`file://` would let the page read local files). This is decided at tab creation,
-        // so `▣ Preview`, path links, and ⌘⇧V all behave the same way.
-        if let Some(root) = chat_core::folder::chats_root(Some(&settings::get(cx).chat.directory))
-            .and_then(|chats| chat_core::folder::artifacts_root_of(&chats, &path))
-        {
-            editor.update(cx, |view, cx| view.sandbox_html_preview(root, cx));
-        }
         // Apply settings (M10-13): font_size / tab_size / soft_wrap (live changes via `observe_global`).
         {
             let current = settings::get(cx);
@@ -1571,7 +1544,6 @@ impl Workspace {
             editor.update(cx, |view, cx| {
                 view.set_typography(font_size, tab_size, cx);
                 view.set_soft_wrap(soft_wrap, cx);
-                view.set_html_preview_evict_minutes(current.html_preview_evict_minutes, cx);
             });
         }
 
@@ -1999,7 +1971,9 @@ mod tests {
                 workspace.explorer_context_menu(cx).is_none(),
                 "clicking an item closes the menu"
             );
-            let naming = workspace.explorer_naming(cx).expect("naming input has started");
+            let naming = workspace
+                .explorer_naming(cx)
+                .expect("naming input has started");
             assert_eq!(naming.kind, NamingKind::NewDir);
             assert!(
                 naming.focus.is_focused(window),
@@ -2035,10 +2009,7 @@ mod tests {
         let explorer_focused = workspace.update_in(cx, |workspace, window, _cx| {
             workspace.chrome.explorer_focus.is_focused(window)
         });
-        assert!(
-            explorer_focused,
-            "right-click moves focus to the Explorer"
-        );
+        assert!(explorer_focused, "right-click moves focus to the Explorer");
         for item in ["ctx-new-file", "ctx-reveal", "ctx-copy"] {
             assert!(
                 cx.debug_bounds(item).is_some(),
@@ -2067,7 +2038,11 @@ mod tests {
                 })
                 .unwrap_or_default()
         });
-        assert_eq!(rows, vec![assets.clone()], "the created folder appears in the tree");
+        assert_eq!(
+            rows,
+            vec![assets.clone()],
+            "the created folder appears in the tree"
+        );
 
         // The margin is often clicked near the bottom. Even close to the window's lower edge, the menu is pushed back inside.
         let viewport = cx.update(|window, _cx| window.viewport_size());

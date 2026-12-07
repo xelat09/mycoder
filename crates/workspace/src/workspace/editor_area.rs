@@ -110,8 +110,6 @@ pub struct EditorArea {
     /// Pending request to close all tabs without unsaved edits (when the viewed chat changes in Chat mode).
     pub(crate) pending_close_clean_tabs: bool,
     pub(crate) pending_open_git_diff: Option<PathBuf>,
-    /// URL to open in a Web tab (`Workspace::open_url`; passed from an entry without a Window to the next effect cycle).
-    pub(crate) pending_web_url: Option<String>,
     pub(crate) pending_stage_hunk: Option<project::DiffHunk>,
     pub(crate) blame_gen: u32,
     pub(crate) last_blame_target: Option<(PathBuf, usize)>,
@@ -171,7 +169,6 @@ impl EditorArea {
             pending_preview_keeps_focus: false,
             pending_close_clean_tabs: false,
             pending_open_git_diff: None,
-            pending_web_url: None,
             pending_stage_hunk: None,
             blame_gen: 0,
             last_blame_target: None,

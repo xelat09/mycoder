@@ -89,12 +89,12 @@ This file is a backlog, not a spec — rewrite entries from the top as work begi
 
 ## 9. Extension model ← the real differentiator
 
-- [x] Local HTML preview (source ⇄ view, ⌘⇧V). Not used for app UI; macOS=WKWebView / Windows=WebView2 created lazily. No bundled Chromium/browser engine
+- [x] Local HTML preview (source ⇄ view, ⌘⇧V). Removed: the WebView stack was never functional (no backend on any platform), so it, the Web tabs, the PDF tab, Design Mode and the Web Inspector were deleted. `.html` / `.pdf` files now open with the system handler and http(s) links open in the default browser; the GPUI Markdown rendered preview (⌘⇧V) remains
 - [ ] v1: **draw the registration boundary first** (core knows nothing about features. Register commands/keymaps/themes/status items/panels — make built-in features implement themselves as the first "extensions")
 - [ ] v1: design ADR: the format of declarative UI extensions (how far to allow compositional assembly of native parts without webviews or process isolation. Of VSCode's 53 contribution points, views/statusBarItems/menus/commands/themes are proven declarative — that list is the implementation catalog)
 - [ ] later: WASM host (Zed style: wasmtime + capability declarations), starting with asset extensions (languages/themes)
 - [ ] later: declarative UI extension implementation, extension distribution
-- [ ] never: general-purpose webviews for extensions/APIs (except the isolated HTML preview), marketplace business
+- [ ] never: general-purpose webviews for extensions/APIs, marketplace business (the isolated HTML preview went away with the WebView stack)
 
 ## 10. Settings & keymaps
 

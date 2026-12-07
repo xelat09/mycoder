@@ -646,12 +646,8 @@ impl Workspace {
             .child(self.render_agent_tabstrip_item(cx))
             .children(self.tabs.iter().enumerate().map(|(index, tab)| {
                 let is_active = index == active_tab;
-                // A web tab's key is a URL, so use the page title (or host:port) instead of a
-                // filename.
                 let name = if tab.is_review() {
                     i18n::t!("review.tab_title")
-                } else if let Some(web) = tab.web() {
-                    web.read(cx).tab_label(cx)
                 } else if tab.is_terminal() {
                     self.terminal_tab_label(index, cx)
                 } else {
@@ -941,36 +937,8 @@ impl Workspace {
                 )
                 .child(separator());
         }
-        // Web tabs: replace file actions with "Open in Default Browser / Copy URL".
-        let web = self.tabs.get(index)?.web().cloned();
-        if let Some(web) = &web {
-            let browser_view = web.clone();
-            menu_box = menu_box.child(
-                item("tab-ctx-open-browser", i18n::t!("webtab.ctx_open_browser")).on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _window, cx| {
-                        let url = browser_view.read(cx).current_url(cx);
-                        webview_view::localhost::open_in_browser(&url);
-                        this.close_tab_menu(cx);
-                    }),
-                ),
-            );
-            let copy_view = web.clone();
-            menu_box = menu_box
-                .child(
-                    item("tab-ctx-copy-url", i18n::t!("webtab.ctx_copy_url")).on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _window, cx| {
-                            let url = copy_view.read(cx).current_url(cx);
-                            cx.write_to_clipboard(ClipboardItem::new_string(url));
-                            this.close_tab_menu(cx);
-                        }),
-                    ),
-                )
-                .child(separator());
-        }
-        // File tabs only (a web/terminal tab's key is not a file path).
-        let file_backed = web.is_none() && terminal.is_none();
+        // File tabs only (a terminal tab's key is not a file path).
+        let file_backed = terminal.is_none();
         let is_local = file_backed && (self.active_slot().is_some() || self.chat_mode());
         if is_local {
             let reveal_path = path.clone();
@@ -1296,132 +1264,6 @@ impl Workspace {
                         }),
                     )
             });
-        let html_toggle = path
-            .as_deref()
-            .filter(|path| lang::language_for_path(path) == Some(lang::LanguageId::Html))
-            .map(|_| {
-                let on = editor.read(cx).rendered_html();
-                let label = if on {
-                    i18n::t!("breadcrumb.html_source")
-                } else {
-                    i18n::t!("breadcrumb.html_preview")
-                };
-                let toggle_editor = editor.clone();
-                let reload_editor = editor.clone();
-                // Open in a web tab via the built-in server (Design Mode works). Don't offer it for
-                // artifacts (confined view) or Chat (don't serve HTML written by an agent).
-                let web_tab_file = path.clone().filter(|_| {
-                    on && !self.chat_mode() && !editor.read(cx).html_preview_is_sandboxed(cx)
-                });
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(4.))
-                    .when_some(web_tab_file, |element, file| {
-                        element.child(
-                            div()
-                                .id("html-open-web-tab")
-                                .flex()
-                                .items_center()
-                                .gap(px(5.))
-                                .h(px(19.))
-                                .px(px(7.))
-                                .rounded(px(5.))
-                                .cursor_pointer()
-                                .hover(|style| style.bg(theme.bg2).text_color(theme.fg0))
-                                .child(
-                                    svg()
-                                        .path("icons/mouse-pointer-click.svg")
-                                        .size(px(12.))
-                                        .flex_none()
-                                        .text_color(theme.fg2),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(10.5))
-                                        .child(i18n::t!("breadcrumb.html_open_web_tab")),
-                                )
-                                .tooltip(Tooltip::text(
-                                    i18n::t!("breadcrumb.html_open_web_tab_tip"),
-                                    theme.clone(),
-                                ))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _, window, cx| {
-                                        cx.stop_propagation();
-                                        this.open_static_web_tab(file.clone(), window, cx);
-                                    }),
-                                ),
-                        )
-                    })
-                    .when(on, |element| {
-                        element.child(
-                            div()
-                                .id("html-preview-reload")
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .size(px(19.))
-                                .rounded(px(5.))
-                                .cursor_pointer()
-                                .hover(|style| style.bg(theme.bg2).text_color(theme.fg0))
-                                .child("↻")
-                                .tooltip(Tooltip::text(
-                                    i18n::t!("breadcrumb.html_reload_tip"),
-                                    theme.clone(),
-                                ))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |_this, _, _window, cx| {
-                                        cx.stop_propagation();
-                                        reload_editor.update(cx, |editor, cx| {
-                                            editor.reload_html_preview(cx)
-                                        });
-                                    }),
-                                ),
-                        )
-                    })
-                    .child(
-                        div()
-                            .id("html-preview-toggle")
-                            .flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .h(px(19.))
-                            .px(px(7.))
-                            .rounded(px(5.))
-                            .cursor_pointer()
-                            .when(on, |element| element.bg(theme.bg2).text_color(theme.fg0))
-                            .hover(|style| style.bg(theme.bg2).text_color(theme.fg0))
-                            .child(
-                                svg()
-                                    .path("icons/eye.svg")
-                                    .size(px(12.))
-                                    .flex_none()
-                                    .text_color(if on { theme.fg0 } else { theme.fg2 }),
-                            )
-                            .child(div().text_size(px(10.5)).child(label))
-                            .tooltip(Tooltip::text(
-                                i18n::t!("breadcrumb.html_preview_tip", "key" => keymap_core::keystroke_label("cmd-shift-v")),
-                                theme.clone(),
-                            ))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |_this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    toggle_editor.update(cx, |editor, cx| {
-                                        let next = !editor.rendered_html();
-                                        editor.set_rendered_html(next, cx);
-                                        if !next {
-                                            let handle = editor.focus_handle(cx);
-                                            window.focus(&handle, cx);
-                                        }
-                                    });
-                                }),
-                            ),
-                    )
-            });
         div()
             .flex()
             .items_center()
@@ -1442,7 +1284,6 @@ impl Workspace {
             )
             .children(markdown_toggle)
             .children(side_toggle)
-            .children(html_toggle)
     }
 
     /// ⌘F inline search/replace bar (floats at the editor's top right, M10).
@@ -1995,12 +1836,7 @@ impl Workspace {
         let title = (!title.is_empty()).then(|| title.to_string());
         self.chrome.show_bottom = true;
         self.terminal_dock.update(cx, |dock, cx| {
-            dock.open_command(
-                TerminalLaunch { cwd, shell },
-                title,
-                window,
-                cx,
-            )
+            dock.open_command(TerminalLaunch { cwd, shell }, title, window, cx)
         });
         cx.notify();
     }
@@ -2142,9 +1978,7 @@ impl Workspace {
             // Editor side touched → target ⌘W at editor tabs (lower the Agent priority).
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, _window, _cx| {
-                    this.select_surface(SurfaceSelection::Editor)
-                }),
+                cx.listener(|this, _, _window, _cx| this.select_surface(SurfaceSelection::Editor)),
             )
             .children(self.render_hot_exit_bar(cx))
             .child(content)

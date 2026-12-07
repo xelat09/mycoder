@@ -184,7 +184,7 @@ impl AgentPanel {
                     i18n::t!("explorer.ctx_open_default"),
                 ),
                 LinkMenuAction::CopyPath if is_url => {
-                    ("link-menu-copy-url", i18n::t!("webtab.ctx_copy_url"))
+                    ("link-menu-copy-url", i18n::t!("link.ctx_copy_url"))
                 }
                 LinkMenuAction::CopyPath => {
                     ("link-menu-copy-path", i18n::t!("explorer.ctx_copy_path"))

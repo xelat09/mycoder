@@ -2955,24 +2955,24 @@ fn parse_trash_destination(printed: &str, original: &Path) -> Option<PathBuf> {
 }
 
 /// Reveal in Finder (open the parent folder and select the item). macOS `open -R`.
+/// Reveal a path in the system's file manager (fire-and-forget UI action; Linux-only build).
 pub fn reveal_in_finder_local(path: &Path) -> Result<()> {
     anyhow::ensure!(path.exists(), "doesn't exist: {}", path.display());
-    let status = child_process::command("/usr/bin/open")
-        .arg("-R")
+    let status = child_process::command("xdg-open")
         .arg(path)
         .status()
-        .context("failed to launch open")?;
-    anyhow::ensure!(status.success(), "reveal in Finder failed: {}", path.display());
+        .context("failed to launch the file manager")?;
+    anyhow::ensure!(status.success(), "reveal failed: {}", path.display());
     Ok(())
 }
 
-/// Open with the OS's default app (file = associated app / folder = Finder). macOS `open`.
+/// Open with the OS's default app (file = associated app / folder = file manager). Linux-only build.
 pub fn open_with_default_app_local(path: &Path) -> Result<()> {
     anyhow::ensure!(path.exists(), "doesn't exist: {}", path.display());
-    let status = child_process::command("/usr/bin/open")
+    let status = child_process::command("xdg-open")
         .arg(path)
         .status()
-        .context("failed to launch open")?;
+        .context("failed to launch xdg-open")?;
     anyhow::ensure!(
         status.success(),
         "failed to open with the default app: {}",

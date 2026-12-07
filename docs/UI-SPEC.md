@@ -97,7 +97,7 @@ Agent status is carried by surfaces and lines, not hue:
 - Double-clicking a file in Explorer opens it with the OS default app.
 - Breadcrumbs show path and symbols; the editor shows line numbers, git bar, current-line shading, a project-color caret and diagnostic squiggles.
 - Soft wrap is a setting and an editor/composer toggle. Keyboard scrolling moves the viewport, not the caret; scrollbars auto-hide.
-- Native WebView tabs, Web Inspector and Design Mode have no OS backend in this Linux build; HTML and PDF files fall back to text.
+- There is no in-app web rendering: `.html` and `.pdf` files open with the system default app, and http(s) links (transcript, terminal, panels, Markdown preview) open in the default browser.
 
 ### Overlays
 

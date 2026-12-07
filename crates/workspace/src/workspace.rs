@@ -59,16 +59,9 @@ mod explorer_view;
 mod fleet_stage;
 mod fleet_view;
 mod image_view;
+mod links;
 mod new_task_dialog;
-mod pdf_view;
-mod web_preview_view;
-mod web_tabs;
 pub(crate) use image_view::ImageView;
-pub(crate) use pdf_view::PdfView;
-pub(crate) use web_preview_view::{
-    static_tab_file, static_tab_key, web_tab_key, web_tab_url, PickTarget, WebPreviewEvent,
-    WebPreviewView,
-};
 mod about;
 mod attention;
 mod cleanup;
@@ -309,16 +302,8 @@ actions!(
         // Chat mode (`docs/CHAT.md`). A conversation surface not tied to a project.
         ToggleChat,
         NewChat,
-        // Input for opening a Web tab (localhost dev server) (palette "Preview: Open localhost…").
-        OpenLocalhostPreview,
-        // Web tab Design Mode (⌘⇧D; pick an element and add it to the composer).
-        ToggleDesignMode,
-        // Open / close a Web tab's Web Inspector (toolbar `</>`, palette; on macOS it opens in a separate window).
-        ToggleWebInspector,
         // Undo one explorer file operation (⌘Z, only in the Explorer context, H30).
         UndoFileOperation,
-        // Open the active HTML file in a Web tab via built-in serving (Design Mode works there).
-        OpenHtmlInWebTab,
     ]
 );
 
@@ -335,8 +320,6 @@ pub(crate) enum PickerMode {
     Commands,
     /// Unified "＋" open: open actions + recent. id is an index into `picker_open_rows`.
     OpenLauncher,
-    /// Web tab URL input (only a port number or a localhost URL; `web_tabs.rs`). The row is a single committed input line.
-    PreviewUrl,
     /// Choose a font (O27, from the settings "Choose…"). id 0 = restore default, 1.. = index into `picker_fonts` + 1.
     Fonts,
     /// Choose a local terminal shell (O25). id 0 = restore default, 1.. = index into `picker_shells` + 1.
@@ -383,7 +366,7 @@ pub(crate) enum Dock {
     Bottom,
 }
 
-/// Tab contents (ARCHITECTURE §3 Pane/Item polymorphism. Five concrete types: editor / image / PDF / change review / Web).
+/// Tab contents (ARCHITECTURE §3 Pane/Item polymorphism. Four concrete types: editor / image / change review / terminal).
 /// Add variants to the enum — revisit traits if an Item other than "display-only tabs that never edit or save" is needed.
 pub(crate) enum TabContent {
     Editor {
@@ -394,27 +377,15 @@ pub(crate) enum TabContent {
         _input_subscription: Subscription,
         /// Hover-dwell subscription (LSP hover, M10).
         _hover_subscription: Subscription,
-        /// Formatted-preview (Markdown) link subscription (URLs open in a Web tab / browser, files in tabs).
+        /// Formatted-preview (Markdown) link subscription (URLs open in the browser, files in tabs).
         _link_subscription: Subscription,
         /// Auto-save-on-focus-loss subscription (O26, setting `auto_save`).
         _blur_subscription: Subscription,
     },
     /// Image tab (image preview, FEATURES §2). Excluded from editing, saving, LSP and hot exit.
     Image(Entity<ImageView>),
-    /// PDF tab. Its contents are a native child view hosting an OS viewer (WKWebView / WebView2).
-    /// Like the image tab, excluded from editing, saving, LSP and hot exit.
-    Pdf(Entity<PdfView>),
     /// Change review (a transient tab hosting the session's `ReviewView`; not persisted).
     Review(Entity<ReviewView>),
-    /// Web tab (localhost dev server, `web_preview_view`). Keyed by URL ([`web_tab_key`]).
-    /// A display-only tab, excluded from editing, saving, LSP and hot exit.
-    Web {
-        view: Entity<WebPreviewView>,
-        /// Redraw the tab name when the title or loading state changes.
-        _observation: Subscription,
-        /// Add an element selected in Design Mode to the composer.
-        _events: Subscription,
-    },
     /// Terminal tab (O24, `terminal_tabs`). The PTY belongs to the session's `terminal_dock` under the `session` id;
     /// the tab only displays it. Keyed by [`terminal_tabs::terminal_tab_key`]. A transient tab (not kept in the window session).
     Terminal {
@@ -443,40 +414,12 @@ pub(crate) struct EditorTab {
 }
 
 impl EditorTab {
-    /// [`EditorView`] if this is an editor tab (None for image/PDF tabs). Callers for editing/LSP/saving
+    /// [`EditorView`] if this is an editor tab (None for image tabs). Callers for editing/LSP/saving
     /// naturally skip display-only tabs via this Option.
     pub(crate) fn editor(&self) -> Option<&Entity<EditorView>> {
         match &self.content {
             TabContent::Editor { editor, .. } => Some(editor),
             TabContent::Image(_)
-            | TabContent::Pdf(_)
-            | TabContent::Review(_)
-            | TabContent::Web { .. }
-            | TabContent::Terminal { .. }
-            | TabContent::Agent(_) => None,
-        }
-    }
-
-    /// The [`PdfView`] if this is a PDF tab. The hook for picking up native child-view visibility sync targets.
-    pub(crate) fn pdf(&self) -> Option<&Entity<PdfView>> {
-        match &self.content {
-            TabContent::Pdf(view) => Some(view),
-            TabContent::Editor { .. }
-            | TabContent::Image(_)
-            | TabContent::Review(_)
-            | TabContent::Web { .. }
-            | TabContent::Terminal { .. }
-            | TabContent::Agent(_) => None,
-        }
-    }
-
-    /// The [`WebPreviewView`] if this is a Web tab (hook for visibility sync, key focus and toolbar actions).
-    pub(crate) fn web(&self) -> Option<&Entity<WebPreviewView>> {
-        match &self.content {
-            TabContent::Web { view, .. } => Some(view),
-            TabContent::Editor { .. }
-            | TabContent::Image(_)
-            | TabContent::Pdf(_)
             | TabContent::Review(_)
             | TabContent::Terminal { .. }
             | TabContent::Agent(_) => None,
@@ -489,9 +432,7 @@ impl EditorTab {
             TabContent::Terminal { view, session, .. } => Some((view, *session)),
             TabContent::Editor { .. }
             | TabContent::Image(_)
-            | TabContent::Pdf(_)
             | TabContent::Review(_)
-            | TabContent::Web { .. }
             | TabContent::Agent(_) => None,
         }
     }
@@ -519,9 +460,7 @@ impl EditorTab {
         match &self.content {
             TabContent::Editor { editor, .. } => editor.read(cx).focus_handle(cx),
             TabContent::Image(view) => view.read(cx).focus_handle(cx),
-            TabContent::Pdf(view) => view.read(cx).focus_handle(cx),
             TabContent::Review(view) => view.read(cx).focus_handle(cx),
-            TabContent::Web { view, .. } => view.read(cx).focus_handle(cx),
             TabContent::Terminal { view, .. } => view.read(cx).focus_handle(),
             TabContent::Agent(panel) => panel.read(cx).focus_handle(cx),
         }
@@ -550,15 +489,7 @@ impl EditorTab {
                 .clone()
                 .cached(StyleRefinement::default().size_full())
                 .into_any_element(),
-            TabContent::Pdf(view) => view
-                .clone()
-                .cached(StyleRefinement::default().size_full())
-                .into_any_element(),
             TabContent::Review(view) => view
-                .clone()
-                .cached(StyleRefinement::default().size_full())
-                .into_any_element(),
-            TabContent::Web { view, .. } => view
                 .clone()
                 .cached(StyleRefinement::default().size_full())
                 .into_any_element(),
@@ -1776,9 +1707,6 @@ pub struct Workspace {
     control_summary_gen: u32,
     /// `on_focus_lost` is registered exactly once, in the first render that has a Window.
     focus_recovery_installed: bool,
-    /// The element GPUI had focused at the last render. Used as a signal to take OS keyboard focus back from the native WebView
-    /// (focus moved = a key action moved to another surface).
-    last_focused: Option<FocusHandle>,
     /// Which entry of `sources` at construction `projects[i]` came from. Failed sources are skipped, so
     /// tab-list restore (`restore_open_file`) goes through this map. Cleared after one use.
     restored_source_map: Vec<usize>,
@@ -2084,7 +2012,6 @@ impl Workspace {
             || self.overlays.pending_project_switch.is_some()
             || self.pending_navigation.is_some()
             || self.pending_preview.is_some()
-            || self.pending_web_url.is_some()
             || self.chrome.pending_chat_mode
             || self.pending_close_clean_tabs
             || self.pending_open_git_diff.is_some()
@@ -2181,7 +2108,7 @@ impl Workspace {
                 Some(chat_core::folder::PreviewKind::Markdown) => {
                     editor.set_rendered_markdown(true, cx)
                 }
-                _ => editor.set_rendered_html(true, cx),
+                _ => {} // No in-app rendering for other kinds; the file opens as text.
             });
             // When showing an agent-written artifact, do not steal focus from a partially typed input.
             if keeps_focus && self.chat_mode() {
@@ -2195,177 +2122,8 @@ impl Workspace {
         if let Some(path) = self.pending_open_git_diff.take() {
             self.open_diff_tab_for(path, None, project::DiffBase::Head, window, cx);
         }
-        if let Some(url) = self.pending_web_url.take() {
-            self.open_web_tab(url, window, cx);
-        }
         if let Some(hunk) = self.pending_stage_hunk.take() {
             self.stage_hunk(hunk, cx);
-        }
-    }
-
-    /// A native WebView remains an OS child view even when removed from GPUI's render tree, so on each render
-    /// we sync layout state to visibility. Targets are tabs hosting native child views (local HTML
-    /// preview, PDF tabs, Web tabs) only; normal editors are untouched.
-    fn sync_native_view_visibility(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let chat_active = self.project_sessions.chat_active;
-        let active_session = self.project_sessions.active;
-        // Chat always has the right editor area visible (it is exclusive with Fleet / AI full-screen, so no need to check).
-        let editor_area_shown = (chat_active
-            || (!self.chrome.fleet_mode && !self.chrome.agent_full_screen))
-            && !self.chrome.show_settings;
-        let editor_surface_visible = editor_area_shown && !self.overlay_hides_native_view(cx);
-        // OS child views remain even when removed from GPUI's render tree, so **hide sessions that are not visible too**
-        // explicitly (so switching Chat ⇄ project does not leave a hidden session's preview floating).
-        let sessions = self
-            .project_sessions
-            .sessions
-            .iter()
-            .enumerate()
-            .map(|(index, session)| (!chat_active && index == active_session, session))
-            .chain(
-                self.project_sessions
-                    .chat
-                    .iter()
-                    .map(|session| (chat_active, session)),
-            );
-        for (session_shown, session) in sessions {
-            for (tab_index, tab) in session.tabs.iter().enumerate() {
-                let visible =
-                    editor_surface_visible && session_shown && tab_index == session.active_tab;
-                if let Some(pdf) = tab.pdf().cloned() {
-                    pdf.update(cx, |pdf, cx| pdf.set_surface_active(visible, false, cx));
-                    continue;
-                }
-                if let Some(web) = tab.web().cloned() {
-                    // A Web tab's Web Inspector after moving to another tab/project or Fleet/settings
-                    // (a separate window) is closed (do not leave it behind). Do not close while hidden by an overlay —
-                    // the Inspector is a separate window, so it is not covered, and it would be annoying for it to vanish just because a palette opened.
-                    let shown =
-                        editor_area_shown && session_shown && tab_index == session.active_tab;
-                    web.update(cx, |web, cx| {
-                        web.set_surface_active(visible, false, cx);
-                        if !shown {
-                            web.close_devtools(cx);
-                        }
-                    });
-                    continue;
-                }
-                if lang::language_for_path(&tab.path) != Some(lang::LanguageId::Html) {
-                    continue;
-                }
-                let Some(editor) = tab.editor().cloned() else {
-                    continue;
-                };
-                editor.update(cx, |editor, cx| {
-                    editor.set_surface_active(visible, false, cx)
-                });
-            }
-        }
-        // GPUI focus moved = a signal that a key action moved to another surface (composer, search field, etc.).
-        // If the destination is not the preview itself, return OS keyboard focus to GPUI.
-        // For a click-driven move, the capture-phase mouse down (`release_native_key_focus`) returns it first.
-        let focused = window.focused(cx);
-        if self.last_focused != focused {
-            self.last_focused = focused.clone();
-            let native_focus = self.active_native_view_focus(cx);
-            if focused != native_focus {
-                self.release_native_key_focus(cx);
-            }
-        }
-    }
-
-    /// Whether a GPUI overlay is open = a signal to hide native child views (HTML preview / PDF).
-    ///
-    /// OS child views (WKWebView / WebView2) are **always in front of** GPUI drawing in the same window, with no way
-    /// to insert a layer between them. So opening ⌘P, ⌘F, a menu or a modal leaves the preview on top,
-    /// making it unreadable/unclickable (user report 2026-09-13). Since no layer can be made, the only option is to **hide the native side while they overlap**.
-    /// The hiding path (`set_active(false)`) also returns OS keyboard focus to GPUI, which simultaneously
-    /// eliminates the bug where Japanese text could not be entered in overlay inputs.
-    ///
-    /// Count only **overlays that accept interaction**. Toasts, project-name flashes and confetti are not counted —
-    /// having the preview vanish on every notification is more disruptive, and none of them are clicked.
-    /// (gpui's built-in tooltips are also unobservable for the same reason, and they also disappear on their own.)
-    fn overlay_hides_native_view(&self, cx: &App) -> bool {
-        self.chrome.new_task.is_some()
-            || self.overlays.picker.is_some()
-            || self.overlays.color_picker.is_some()
-            || self.overlays.rail_menu.is_some()
-            || self.overlays.worktree_delete.is_some()
-            || self.overlays.shortcut_sheet.is_some()
-            || self.overlays.about.is_some()
-            || self.overlays.usage_popover.is_some()
-            || self.overlays.ports.is_some()
-            || self.overlays.inbox.is_some()
-            || self.overlays.resources.is_some()
-            || self.overlays.cleanup.is_some()
-            || self.overlays.usage_stats.is_some()
-            || self.overlays.thread_history.is_some()
-            || self.search_panel.is_some()
-            || self.buffer_search.is_some()
-            || self.completion.is_some()
-            || self.hover.is_some()
-            || self.goto_line.is_some()
-            || self.rename_input.is_some()
-            || self.inline_edit.is_some()
-            || self.code_actions.is_some()
-            || self.hunk_menu.is_some()
-            || self.git_panel.read(cx).branch_menu.is_some()
-            || self.overlays.tab_menu.is_some()
-            || self.chrome.chat_menu.is_some()
-            || self.chrome.chat_delete_confirm.is_some()
-            || self.explorer_context_menu(cx).is_some()
-    }
-
-    /// The editor if the active tab is an HTML preview. A native WebView can hold OS keyboard
-    /// focus only on this one (others return it to their parent when hidden).
-    fn active_html_preview(&self, cx: &App) -> Option<Entity<EditorView>> {
-        let editor = self.tabs.get(self.active_tab)?.editor()?;
-        editor.read(cx).rendered_html().then(|| editor.clone())
-    }
-
-    /// The view if the active tab is a PDF tab (with a native viewer).
-    fn active_pdf_view(&self, cx: &App) -> Option<Entity<PdfView>> {
-        let view = self.tabs.get(self.active_tab)?.pdf()?;
-        view.read(cx).has_native_viewer().then(|| view.clone())
-    }
-
-    /// The view if the active tab is a Web tab (with a native WebView).
-    pub(crate) fn active_web_view(&self, cx: &App) -> Option<Entity<WebPreviewView>> {
-        let view = self.tabs.get(self.active_tab)?.web()?;
-        view.read(cx).has_native_viewer().then(|| view.clone())
-    }
-
-    /// GPUI-side focus handle of the native child view that can currently hold OS keyboard focus.
-    fn active_native_view_focus(&self, cx: &App) -> Option<FocusHandle> {
-        if let Some(editor) = self.active_html_preview(cx) {
-            return Some(editor.read(cx).focus_handle(cx));
-        }
-        if let Some(view) = self.active_web_view(cx) {
-            return Some(view.read(cx).focus_handle(cx));
-        }
-        self.active_pdf_view(cx)
-            .map(|view| view.read(cx).focus_handle(cx))
-    }
-
-    /// Returns the OS keyboard focus held by the native WebView (macOS first responder) to
-    /// GPUI's window.
-    ///
-    /// A mouse down reached GPUI = the click landed **outside** the WebView (clicks on the WebView
-    /// are consumed by the OS child view and never reach GPUI). This is a definite signal that subsequent keys belong to GPUI;
-    /// missing it leaves the first responder in the WebView, with only the IME (Japanese) composition session still
-    /// attached there = no characters reach the composer while shortcuts still work
-    /// (raw keys travel up the responder chain to GPUI; 2026-09-11).
-    pub(crate) fn release_native_key_focus(&mut self, cx: &mut Context<Self>) {
-        if let Some(editor) = self.active_html_preview(cx) {
-            editor.update(cx, |editor, cx| {
-                editor.set_html_preview_key_focus(false, cx)
-            });
-        }
-        if let Some(view) = self.active_pdf_view(cx) {
-            view.update(cx, |view, cx| view.set_key_focus(false, cx));
-        }
-        if let Some(view) = self.active_web_view(cx) {
-            view.update(cx, |view, cx| view.set_key_focus(false, cx));
         }
     }
 
@@ -2407,8 +2165,7 @@ impl Render for Workspace {
                 }
                 // Even if a layout switch moves the focused Entity, keep the dispatch path from being
                 // orphaned at the window root. Always land on the last operated visible surface.
-                let agent_visible =
-                    this.agent_surface_active();
+                let agent_visible = this.agent_surface_active();
                 this.focus_session_surface(agent_visible, false, window, cx);
             })
             .detach();
@@ -2432,9 +2189,8 @@ impl Render for Workspace {
         if self.window_active && (self.chrome.fleet_mode || self.chrome.show_herd) {
             self.ensure_fleet_clock(cx);
         }
-        self.sync_native_view_visibility(window, cx);
         // Sync the Agent panel's chrome when entering/leaving a work surface (there are several entry points for switching surfaces,
-        // so gather it in one place every render instead of relying on callers; same approach as the native view above).
+        // so gather it in one place every render instead of relying on callers).
         self.sync_embedded_panels(cx);
 
         if self.has_pending_shell_effects() {
@@ -2451,11 +2207,7 @@ impl Render for Workspace {
         div()
             .key_context("Workspace")
             .track_focus(&self.focus_handle)
-            // Pressed on the GPUI side = a click outside the native WebView. Take back OS keyboard focus
-            // before handing the event to each element (capture phase; if an HTML tab was clicked,
-            // the later `select_tab` passes it on to the preview).
-            .capture_any_mouse_down(cx.listener(|this, _event, _window, cx| {
-                this.release_native_key_focus(cx);
+            .capture_any_mouse_down(cx.listener(|this, _event, _window, _cx| {
                 // If the press was on an explorer file, that click (on release) re-establishes focus.
                 this.chrome.explorer_clicked_file = None;
             }))
@@ -2491,7 +2243,6 @@ impl Render for Workspace {
                 }
             }))
             .on_action(cx.listener(Self::open_file_finder))
-            .on_action(cx.listener(Self::undo_file_operation))
             .on_action(cx.listener(Self::open_project_switcher))
             .on_action(cx.listener(Self::open_project_search))
             .on_action(cx.listener(Self::open_buffer_search))
@@ -2555,10 +2306,7 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::cleanup_task_action))
             .on_action(cx.listener(Self::open_recent_action))
             .on_action(cx.listener(Self::open_dialog_action))
-            .on_action(cx.listener(Self::open_localhost_preview))
-            .on_action(cx.listener(Self::toggle_design_mode))
-            .on_action(cx.listener(Self::toggle_web_inspector))
-            .on_action(cx.listener(Self::open_html_in_web_tab))
+            .on_action(cx.listener(Self::undo_file_operation))
             // Standard macOS app/window actions (menu bar, M13). cx derefs to App.
             .on_action(cx.listener(|_, _: &Hide, _window, cx| cx.hide()))
             .on_action(cx.listener(|_, _: &HideOthers, _window, cx| cx.hide_other_apps()))
@@ -2832,7 +2580,10 @@ mod tests {
         assert_eq!(restored.repository_id, "local:/work/maxwell");
 
         let mut same = space("local:/work/maxwell");
-        assert!(!same.overlay_stored(&record), "Do not rewrite when values match")
+        assert!(
+            !same.overlay_stored(&record),
+            "Do not rewrite when values match"
+        )
     }
 
     /// A folder `git init`-ed after opening: re-reading git state aligns the repository ID with git's value
@@ -3395,201 +3146,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// PDFs open as a display-only tab hosting an OS viewer.
-    /// Previously it fell through the text path and failed UTF-8 decoding, with **no tab opening and no response**.
-    #[gpui::test]
-    fn opening_a_pdf_gives_a_native_viewer_tab_not_a_text_buffer(cx: &mut gpui::TestAppContext) {
-        // The native PDF viewer is around Webview (unsupported on Linux; falls back to a text buffer). Skip OS-specific behavior verification where present.
-        if !webview_view::is_supported() {
-            return;
-        }
-
-        let root = std::env::temp_dir().join(format!("mycoder_pdf_tab_{}", std::process::id()));
-        let project = root.join("papers");
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&project).unwrap();
-        let pdf = project.join("spec.pdf");
-        // A minimal PDF with a leading binary comment. The point is that it cannot be read as UTF-8.
-        std::fs::write(&pdf, b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n%%EOF\n").unwrap();
-        assert!(
-            String::from_utf8(std::fs::read(&pdf).unwrap()).is_err(),
-            "Assumes a file that cannot be read as text"
-        );
-        let settings_path = root.join("settings.json");
-        std::fs::write(&settings_path, r#"{"onboarded":true}"#).unwrap();
-        cx.update(|cx| settings::init(Some(settings_path), None, cx));
-        // The test window has no raw window handle = no native child view can be made (only silence creation).
-        ::webview_view::disable_native_webviews_for_tests();
-
-        let (workspace, cx) = cx.add_window_view(|_window, cx| {
-            Workspace::new(vec![project.clone()], Theme::dark(), None, cx)
-        });
-        workspace.update_in(cx, |workspace, window, cx| {
-            for session in workspace.project_sessions.sessions.iter_mut() {
-                session._watch = None;
-                session._watch_pump = None;
-            }
-            workspace.restore_open_file(&[RestoredTabs::single(pdf.clone())], window, cx);
-
-            let tab = workspace
-                .tabs
-                .get(workspace.active_tab)
-                .expect("One PDF tab opens");
-            assert_eq!(tab.path, pdf);
-            let view = tab.pdf().expect("The PDF tab has a PdfView");
-            assert!(
-                view.read(cx).has_native_viewer(),
-                "Local PDFs are hosted in the OS viewer (macOS / Windows)"
-            );
-            assert!(
-                workspace.active_editor().is_none(),
-                "PDFs do not create a text buffer (excluded from editing, saving and LSP)"
-            );
-            assert!(!tab.is_dirty(cx), "A display-only tab has no unsaved changes")
-        });
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    /// Clicking on the GPUI side during an HTML preview returns the OS keyboard focus held by the native WebView
-    /// to GPUI (otherwise IME/Japanese input is absorbed by the WebView).
-    #[gpui::test]
-    fn clicking_outside_the_html_preview_returns_key_focus(cx: &mut gpui::TestAppContext) {
-        let root =
-            std::env::temp_dir().join(format!("mycoder_preview_focus_{}", std::process::id()));
-        let project = root.join("site");
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&project).unwrap();
-        let page = project.join("page.html");
-        std::fs::write(&page, "<h1>hi</h1>\n").unwrap();
-        let settings_path = root.join("settings.json");
-        std::fs::write(&settings_path, r#"{"onboarded":true}"#).unwrap();
-        cx.update(|cx| settings::init(Some(settings_path), None, cx));
-        // The test window has no raw window handle = no native child view can be made.
-        // Without creating one, exercise only the focus-handoff wiring.
-        ::webview_view::disable_native_webviews_for_tests();
-
-        let (workspace, cx) = cx.add_window_view(|_window, cx| {
-            Workspace::new(vec![project.clone()], Theme::dark(), None, cx)
-        });
-        let editor = workspace.update_in(cx, |workspace, window, cx| {
-            for session in workspace.project_sessions.sessions.iter_mut() {
-                session._watch = None;
-                session._watch_pump = None;
-            }
-            workspace.restore_open_file(&[RestoredTabs::single(page.clone())], window, cx);
-            workspace.active_editor().expect("An HTML tab opens")
-        });
-
-        // Click once first to settle render and focus tracking. Otherwise the following assertions
-        // could pass via the "focus changed during render" path, without testing the click path.
-        cx.simulate_mouse_down(
-            point(px(200.), px(400.)),
-            MouseButton::Left,
-            gpui::Modifiers::none(),
-        );
-
-        // Set up a state where the preview is shown and selected, with keys going to it.
-        workspace.update_in(cx, |_workspace, _window, cx| {
-            editor.update(cx, |editor, cx| {
-                editor.set_rendered_html(true, cx);
-                editor.set_surface_active(true, true, cx);
-            });
-        });
-        assert!(
-            editor.read_with(cx, |editor, cx| editor.html_preview_wants_key_focus(cx)),
-            "When the preview is selected, it holds the keys"
-        );
-
-        // A click on the GPUI side = outside the WebView. Keys return to GPUI.
-        cx.simulate_mouse_down(
-            point(px(200.), px(400.)),
-            MouseButton::Left,
-            gpui::Modifiers::none(),
-        );
-        assert!(
-            !editor.read_with(cx, |editor, cx| editor.html_preview_wants_key_focus(cx)),
-            "A GPUI-side click does not return OS keyboard focus = Japanese cannot be entered in the composer"
-        );
-
-        workspace.update_in(cx, |workspace, _window, _cx| {
-            for session in workspace.project_sessions.sessions.iter_mut() {
-                session._watch = None;
-                session._watch_pump = None;
-            }
-        });
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    /// While an overlay (⌘⇧P etc.) is open, the HTML preview's native child view must be hidden.
-    /// OS child views are always in front of GPUI drawing, so without hiding, the palette cannot be read or clicked
-    /// (user report 2026-09-13). It must return when closed (leaving it hidden looks like "the preview disappeared").
-    #[gpui::test]
-    fn overlays_hide_the_html_preview_while_they_are_open(cx: &mut gpui::TestAppContext) {
-        let root =
-            std::env::temp_dir().join(format!("mycoder_preview_overlay_{}", std::process::id()));
-        let project = root.join("site");
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&project).unwrap();
-        let page = project.join("page.html");
-        std::fs::write(&page, "<h1>hi</h1>\n").unwrap();
-        let settings_path = root.join("settings.json");
-        std::fs::write(&settings_path, r#"{"onboarded":true}"#).unwrap();
-        cx.update(|cx| settings::init(Some(settings_path), None, cx));
-        ::webview_view::disable_native_webviews_for_tests();
-
-        let (workspace, cx) = cx.add_window_view(|_window, cx| {
-            Workspace::new(vec![project.clone()], Theme::dark(), None, cx)
-        });
-        let editor = workspace.update_in(cx, |workspace, window, cx| {
-            for session in workspace.project_sessions.sessions.iter_mut() {
-                session._watch = None;
-                session._watch_pump = None;
-            }
-            workspace.restore_open_file(&[RestoredTabs::single(page.clone())], window, cx);
-            let editor = workspace.active_editor().expect("An HTML tab opens");
-            editor.update(cx, |editor, cx| {
-                editor.set_rendered_html(true, cx);
-                editor.set_surface_active(true, true, cx);
-            });
-            editor
-        });
-        cx.run_until_parked();
-        assert!(
-            editor.read_with(cx, |editor, cx| editor.html_preview_is_active(cx)),
-            "The native child view is shown while the preview is selected"
-        );
-
-        workspace.update_in(cx, |workspace, window, cx| {
-            workspace.open_command_palette(&CommandPalette, window, cx);
-        });
-        cx.run_until_parked();
-        assert!(
-            !editor.read_with(cx, |editor, cx| editor.html_preview_is_active(cx)),
-            "Leaving the native child view during an overlay makes it sit in front and hide the palette"
-        );
-        assert!(
-            !editor.read_with(cx, |editor, cx| editor.html_preview_wants_key_focus(cx)),
-            "Return keyboard focus to GPUI when hiding (prevents Japanese text from failing in the palette)"
-        );
-
-        workspace.update_in(cx, |workspace, window, cx| {
-            workspace.close_picker(window, cx);
-        });
-        cx.run_until_parked();
-        assert!(
-            editor.read_with(cx, |editor, cx| editor.html_preview_is_active(cx)),
-            "The preview returns when closed"
-        );
-
-        workspace.update_in(cx, |workspace, _window, _cx| {
-            for session in workspace.project_sessions.sessions.iter_mut() {
-                session._watch = None;
-                session._watch_pump = None;
-            }
-        });
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
     /// Tabs closed with ⌘W / × do not come back after a restart. Verified by round-tripping the window-session row (mycoder.db).
     /// Reproduces the report "closed tabs come back" (2026-09-10).
     #[gpui::test]
@@ -3932,7 +3488,10 @@ mod tests {
             );
 
             workspace.on_rail_key_down(&key("down"), window, cx);
-            assert_eq!(workspace.project_sessions.active, 0, "Wraps from the end to the start");
+            assert_eq!(
+                workspace.project_sessions.active, 0,
+                "Wraps from the end to the start"
+            );
             workspace.on_rail_key_down(&key("up"), window, cx);
             assert_eq!(
                 workspace.project_sessions.active, 1,
@@ -4034,7 +3593,10 @@ mod tests {
                 "After b comes c; the intervening Task worktrees are skipped"
             );
             workspace.on_rail_key_down(&key("down"), window, cx);
-            assert_eq!(workspace.project_sessions.active, 0, "Wraps from the end to the start");
+            assert_eq!(
+                workspace.project_sessions.active, 0,
+                "Wraps from the end to the start"
+            );
             workspace.on_rail_key_down(&key("up"), window, cx);
             assert_eq!(workspace.project_sessions.active, 4, "↑ also skips Tasks");
 
@@ -4042,7 +3604,10 @@ mod tests {
             workspace.switch_project(2, window, cx);
             assert_eq!(workspace.project_sessions.active, 2);
             workspace.switch_adjacent_project(1, window, cx);
-            assert_eq!(workspace.project_sessions.active, 1, "After a's Task comes b");
+            assert_eq!(
+                workspace.project_sessions.active, 1,
+                "After a's Task comes b"
+            );
             workspace.switch_project(3, window, cx);
             workspace.switch_adjacent_project(-1, window, cx);
             assert_eq!(workspace.project_sessions.active, 4, "Before a's Task is c");
@@ -4091,7 +3656,6 @@ mod tests {
         let settings_path = root.join("settings.json");
         std::fs::write(&settings_path, r#"{"onboarded":true}"#).unwrap();
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
-        ::webview_view::disable_native_webviews_for_tests();
 
         let (workspace, cx) = cx.add_window_view(|_window, cx| {
             Workspace::new(
@@ -4123,7 +3687,10 @@ mod tests {
 
             // Repeated presses continue (if they had stopped, active would not change here).
             workspace.on_rail_key_down(&key("down"), window, cx);
-            assert_eq!(workspace.project_sessions.active, 0, "↑/↓ still works after restore");
+            assert_eq!(
+                workspace.project_sessions.active, 0,
+                "↑/↓ still works after restore"
+            );
 
             for session in workspace.project_sessions.sessions.iter_mut() {
                 session._watch = None;
@@ -4452,7 +4019,10 @@ mod tests {
             }
         });
         if let Err(error) = std::fs::remove_dir_all(&root) {
-            eprintln!("Could not delete the temporary directory ({}): {error}", root.display());
+            eprintln!(
+                "Could not delete the temporary directory ({}): {error}",
+                root.display()
+            );
         }
     }
 
@@ -4744,7 +4314,10 @@ mod tests {
                 .picker_files
                 .iter()
                 .any(|path| path.ends_with(".env") || path.ends_with("build/out.js"));
-            assert!(!listed_ignored, "Ignored files do not appear in the first pass");
+            assert!(
+                !listed_ignored,
+                "Ignored files do not appear in the first pass"
+            );
             (picker, first)
         });
         assert_eq!(
@@ -4772,7 +4345,11 @@ mod tests {
                 .first()
                 .and_then(|id| workspace.overlays.picker_files.get(*id).cloned())
         });
-        assert_eq!(found, Some(canonical_root.join(".env")), "Found in the second pass");
+        assert_eq!(
+            found,
+            Some(canonical_root.join(".env")),
+            "Found in the second pass"
+        );
 
         std::fs::remove_dir_all(&root).expect("Cleanup")
     }
@@ -4886,7 +4463,7 @@ mod tests {
             workspace.open_workspace_symbols(&WorkspaceSymbols, window, cx)
         });
         cx.run_until_parked();
-        let picker = workspace.read_with(cx, |workspace, cx| {
+        let picker = workspace.read_with(cx, |workspace, _cx| {
             workspace.overlays.picker.clone().expect("picker opened")
         });
         assert_eq!(
@@ -4990,7 +4567,10 @@ mod tests {
             workspace.toggle_herd_sidebar(cx);
             assert!(!workspace.herd_column_visible(cx), "To the explorer");
             workspace.toggle_herd_sidebar(cx);
-            assert!(workspace.herd_column_visible(cx), "Back to the Fleet sidebar")
+            assert!(
+                workspace.herd_column_visible(cx),
+                "Back to the Fleet sidebar"
+            )
         });
         let _ = std::fs::remove_dir_all(root);
     }
@@ -5025,7 +4605,6 @@ mod tests {
         )
         .unwrap();
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
-        ::webview_view::disable_native_webviews_for_tests();
         let project = root.join("project");
         let (workspace, cx) =
             cx.add_window_view(|_, cx| Workspace::new(vec![project], Theme::dark(), None, cx));
@@ -5200,10 +4779,7 @@ mod tests {
             assert_eq!(workspace.project_sessions.sessions.len(), 1);
             for session in &workspace.project_sessions.sessions {
                 assert!(session.agent_tab.path == agent_path);
-                assert!(matches!(
-                    session.agent_tab.content,
-                    TabContent::Agent(_)
-                ));
+                assert!(matches!(session.agent_tab.content, TabContent::Agent(_)));
                 assert!(!session.tabs.iter().any(|tab| tab.path == agent_path));
             }
 
@@ -5214,7 +4790,10 @@ mod tests {
             // Closing everything leaves the Agents tab and returns selection to the Agent side.
             workspace.close_all_tabs(&CloseAllTabs, window, cx);
             assert!(workspace.tabs.is_empty());
-            assert!(workspace.agent_active, "Closing the last file goes to the Agents tab");
+            assert!(
+                workspace.agent_active,
+                "Closing the last file goes to the Agents tab"
+            );
 
             // A Chat session also has one permanent Agents tab, bound to the Chat panel.
             workspace.set_chat_mode(true, window, cx);
@@ -5416,7 +4995,10 @@ mod tests {
             assert_eq!(workspace.tabs.len(), 1);
 
             workspace.set_chat_mode(true, window, cx);
-            assert!(workspace.tabs.is_empty(), "Chat's right side is initially closed");
+            assert!(
+                workspace.tabs.is_empty(),
+                "Chat's right side is initially closed"
+            );
             workspace.pending_preview = Some(artifact.clone());
             workspace.process_pending_shell_effects(window, cx);
         });
@@ -5424,15 +5006,7 @@ mod tests {
         workspace.update_in(cx, |workspace, window, cx| {
             assert_eq!(workspace.tabs.len(), 1);
             assert_eq!(workspace.tabs[0].path, artifact);
-            let editor = workspace.tabs[0].editor().cloned().expect("Editor tab");
-            assert!(
-                editor.read(cx).rendered_html(),
-                "Opens in preview mode from the start"
-            );
-            assert!(
-                editor.read(cx).html_preview_is_sandboxed(cx),
-                "Agent-written HTML is shown sandboxed"
-            );
+            workspace.tabs[0].editor().expect("Editor tab");
             assert_eq!(
                 workspace.project_sessions.projects[0].open_files,
                 vec![source.clone()],
@@ -5445,37 +5019,6 @@ mod tests {
                 workspace.tabs[0].path, source,
                 "Returning leaves the project tabs unchanged"
             );
-        });
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    /// Hide HTML previews of backgrounded sessions (OS child views remain even outside GPUI's render tree).
-    #[gpui::test]
-    fn the_hidden_sessions_preview_is_hidden_across_the_mode_switch(cx: &mut gpui::TestAppContext) {
-        let (root, workspace, cx) = chat_workspace(cx, "native");
-        let page = root.join("project/index.html");
-        std::fs::write(&page, "<p>project</p>").unwrap();
-        workspace.update_in(cx, |workspace, window, cx| {
-            workspace.restore_open_file(&[RestoredTabs::single(page.clone())], window, cx);
-            let editor = workspace.tabs[0].editor().cloned().expect("Editor");
-            assert!(
-                !editor.read(cx).html_preview_is_sandboxed(cx),
-                "The project's HTML is its own file = as before"
-            );
-            editor.update(cx, |editor, cx| editor.set_rendered_html(true, cx));
-            workspace.sync_native_view_visibility(window, cx);
-            assert!(editor.read(cx).html_preview_is_active(cx));
-
-            workspace.set_chat_mode(true, window, cx);
-            workspace.sync_native_view_visibility(window, cx);
-            assert!(
-                !editor.read(cx).html_preview_is_active(cx),
-                "The project's preview does not float above Chat"
-            );
-
-            workspace.set_chat_mode(false, window, cx);
-            workspace.sync_native_view_visibility(window, cx);
-            assert!(editor.read(cx).html_preview_is_active(cx));
         });
         let _ = std::fs::remove_dir_all(root);
     }
@@ -6106,16 +5649,23 @@ mod tests {
             workspace.chrome.fleet_mode = true;
             workspace.seed_fleet_cells(cx);
             let original = workspace.fleet_cell_agent(0).unwrap();
-            original.update(cx, |panel, cx| { panel.ensure_named_thread("original", &[], "Claude Code", cx); });
+            original.update(cx, |panel, cx| {
+                panel.ensure_named_thread("original", &[], "Claude Code", cx);
+            });
             workspace.add_fleet_agent(cx);
             let added = workspace.fleet_cell_agent(1).unwrap();
-            added.update(cx, |panel, cx| { panel.ensure_named_thread("added", &[], "Claude Code", cx); });
+            added.update(cx, |panel, cx| {
+                panel.ensure_named_thread("added", &[], "Claude Code", cx);
+            });
             workspace.add_fleet_agent(cx);
             assert_eq!(workspace.chrome.fleet_cells.len(), 3);
             assert!(workspace.fleet_cell_agent(0).unwrap() == original);
             assert!(workspace.fleet_cell_agent(1).unwrap() == added);
             assert!(original != added);
-            assert_eq!(original.read(cx).active_thread_name().as_deref(), Some("original"));
+            assert_eq!(
+                original.read(cx).active_thread_name().as_deref(),
+                Some("original")
+            );
 
             workspace.close_fleet_cell(1, cx);
             assert_eq!(workspace.project_sessions.sessions[0].fleet_agents.len(), 3);
@@ -6130,8 +5680,15 @@ mod tests {
             workspace.chrome.stage_width = 1500.;
             assert_eq!(workspace.stage_cards().len(), 1);
             workspace.toggle_stage_pin(space.clone(), cx);
-            assert_eq!(workspace.chrome.stage_columns, 2, "Pinning expands to two or more columns");
-            assert_eq!(workspace.stage_cards().len(), 1, "One card if the pin and selection are the same Task");
+            assert_eq!(
+                workspace.chrome.stage_columns, 2,
+                "Pinning expands to two or more columns"
+            );
+            assert_eq!(
+                workspace.stage_cards().len(),
+                1,
+                "One card if the pin and selection are the same Task"
+            );
             // Pins and column count are kept in the window session and restored (O21).
             let saved = workspace.persisted_state();
             assert_eq!(saved.stage_pinned, vec![space.as_str().to_string()]);
@@ -6140,30 +5697,59 @@ mod tests {
             workspace.chrome.stage_pinned.clear();
             workspace.chrome.stage_columns = 1;
             workspace.restore_window_state(&payload, cx);
-            assert_eq!(workspace.chrome.stage_pinned, vec![space.clone()], "Pins survive a restart");
+            assert_eq!(
+                workspace.chrome.stage_pinned,
+                vec![space.clone()],
+                "Pins survive a restart"
+            );
             assert_eq!(workspace.chrome.stage_columns, 2);
             workspace.chrome.stage_columns = 3;
             workspace.chrome.stage_width = 800.;
-            assert!(workspace.stage_cards().len() <= 1, "Reduce columns when width is insufficient");
+            assert!(
+                workspace.stage_cards().len() <= 1,
+                "Reduce columns when width is insufficient"
+            );
             workspace.toggle_stage_pin(space, cx);
-            assert!(workspace.chrome.stage_pinned.is_empty(), "Pressing ◫ again removes the pin");
+            assert!(
+                workspace.chrome.stage_pinned.is_empty(),
+                "Pressing ◫ again removes the pin"
+            );
             // Tabs inside a Task (F2): the selected surface is remembered per Task, and cards do not multiply.
             let cells_before = workspace.chrome.fleet_cells.len();
             workspace.add_terminal_to_selected_task(cx);
-            assert_eq!(workspace.chrome.fleet_cells.len(), cells_before + 1, "The terminal remains an entity in fleet_cells");
-            assert_eq!(workspace.stage_cards().len(), 1, "But the stage still has one card");
+            assert_eq!(
+                workspace.chrome.fleet_cells.len(),
+                cells_before + 1,
+                "The terminal remains an entity in fleet_cells"
+            );
+            assert_eq!(
+                workspace.stage_cards().len(),
+                1,
+                "But the stage still has one card"
+            );
             // Side pane (§3.5): adding a terminal opens it alongside. The conversation partner does not change, and closing returns to the conversation.
             let space = workspace.project_sessions.projects[0].task_space.id.clone();
-            assert!(matches!(workspace.stage_side(&space), Some(FleetPane::Shell { .. })));
-            assert!(workspace.conversation_panel(0) == added, "Opening the side pane keeps the operation target");
+            assert!(matches!(
+                workspace.stage_side(&space),
+                Some(FleetPane::Shell { .. })
+            ));
+            assert!(
+                workspace.conversation_panel(0) == added,
+                "Opening the side pane keeps the operation target"
+            );
             workspace.chrome.stage_width = 1500.;
-            assert!(workspace.stage_card_is_wide(), "One 1500px card can split with the conversation");
+            assert!(
+                workspace.stage_card_is_wide(),
+                "One 1500px card can split with the conversation"
+            );
             workspace.chrome.stage_width = 800.;
-            assert!(!workspace.stage_card_is_wide(), "A narrow card makes the side pane fill it");
+            assert!(
+                !workspace.stage_card_is_wide(),
+                "A narrow card makes the side pane fill it"
+            );
             workspace.set_stage_side(0, None, cx);
             assert!(workspace.stage_side(&space).is_none());
             assert!(workspace.conversation_panel(0) == added);
-
         });
         cx.run_until_parked();
         cx.update(|window, cx| {
@@ -6394,7 +5980,11 @@ mod tests {
         cx.update(|_window, cx| settings::forget_theme_overrides(cx, "Midnight").unwrap());
         cx.run_until_parked();
         workspace.read_with(cx, |workspace, _| {
-            assert_eq!(workspace.theme.bg1, Theme::dark().bg1, "Returns when overrides are cleared")
+            assert_eq!(
+                workspace.theme.bg1,
+                Theme::dark().bg1,
+                "Returns when overrides are cleared"
+            )
         });
 
         // Same teardown-race avoidance as other tests (drop the watcher before removing the root).

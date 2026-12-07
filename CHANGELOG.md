@@ -7,6 +7,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · [Semantic Versioning]
 - The Agents tab is a Workbench: one fused header band carries thread tabs, history, the all-threads drawer, the work-gutter toggle and the token meter; a collapsible work gutter holds Todos, queued prompts, the goal and context, and each thread has a one-line live digest.
 - The UI is English-only; the Japanese locale and OS-locale following were removed.
 - The user and architecture docs were rewritten to match the current build; the release pipeline was repaired.
+- Removed the never-functional WebView stack: the `webview_view` crate (`is_supported()` was `const false` on every platform — there was no backend anywhere) and everything built on it — Web tabs, the PDF tab, the editor's HTML preview, Design Mode (`Ctrl+Shift+D`) and the Web Inspector, plus the `html_preview_evict_minutes` setting and the localhost-preview palette command. Opening an `.html` or `.pdf` file now hands it to the system default app (`xdg-open`), and every http(s) link (transcripts, terminal, panels, Markdown preview) opens in your default browser. The Markdown rendered preview (`Ctrl+Shift+V`) still works.
 - Internals: the bundled locale moved from `locales/en.yml` to `locales/en.toml` (parsed with the `toml` crate already in the tree), and the archived `serde_yaml` dependency was replaced by the maintained drop-in fork `serde-yaml-ng` for the remaining third-party YAML (Warp terminal themes, SKILL.md front matter). No behavior change.
 
 ## [0.1.40] - 2026-11-19

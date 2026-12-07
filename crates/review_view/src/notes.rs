@@ -1,7 +1,7 @@
 //! Change review notes (line comments): target, state, save format, prompt formatting. GPUI independent.
 //!
-//! Annotation is "target + body + status" data. The target is in a format that can be extended (currently only the diff line).
-//! We plan to put the "page elements" in Design Mode in the same tray, so all you need to do is add the type to `NoteTarget`).
+//! Annotation is "target + body + status" data. The target is in a format that can be extended (currently only the diff line;
+//! add the type to `NoteTarget`).
 //! Save `review_notes` in storage (target is JSON 1 column, type is `target_kind`).
 //!
 //! Reference: stablyai/orca@646e9a5's `src/shared/diff-comment-types.ts` and

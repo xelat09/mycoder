@@ -97,8 +97,6 @@ impl Workspace {
         else {
             return;
         };
-        // If the folder of HTML opened in the built-in distribution changes, reload the Web tab.
-        self.reload_static_web_tabs(session_index, &paths, cx);
         let mut tree_changed = false;
         let mut git_changed = false;
         for path in &paths {
@@ -158,15 +156,8 @@ impl Workspace {
                         })
                         .detach();
                     }
-                    // PDF: OS viewer reads the file by itself = just instructs to reload.
-                    TabContent::Pdf(view) => {
-                        view.update(cx, |view, cx| view.reload(cx));
-                    }
                     // The change review tab is not a file (reload is mark_review_outdated below).
                     TabContent::Review(_) => {}
-                    // The key for the Web tab is URL (localhost) or `file://` (built-in distribution), so file changes are not possible.
-                    // It never comes here (development server is HMR, built-in distribution is `reload_static_web_tabs` above).
-                    TabContent::Web { .. } => {}
                     // Terminal tab keys are not files either (O24).
                     TabContent::Terminal { .. } => {}
                     // The permanent Agents tab is not a file (it lives outside `self.tabs`).
@@ -230,32 +221,6 @@ impl Workspace {
             editor.update(cx, |view, cx| {
                 view.set_typography(font_size, tab_size, cx);
                 view.set_soft_wrap(soft_wrap, cx);
-                view.set_html_preview_evict_minutes(current.html_preview_evict_minutes, cx);
-            });
-        }
-        // PDF and Web tabs share the same reclamation valve (grace period before discarding hidden WebViews).
-        let pdf_views: Vec<Entity<PdfView>> = self
-            .project_sessions
-            .sessions
-            .iter()
-            .chain(self.project_sessions.chat.iter())
-            .flat_map(|session| session.tabs.iter().filter_map(|tab| tab.pdf().cloned()))
-            .collect();
-        for view in pdf_views {
-            view.update(cx, |view, cx| {
-                view.set_evict_minutes(current.html_preview_evict_minutes, cx)
-            });
-        }
-        let web_views: Vec<Entity<WebPreviewView>> = self
-            .project_sessions
-            .sessions
-            .iter()
-            .chain(self.project_sessions.chat.iter())
-            .flat_map(|session| session.tabs.iter().filter_map(|tab| tab.web().cloned()))
-            .collect();
-        for view in web_views {
-            view.update(cx, |view, cx| {
-                view.set_evict_minutes(current.html_preview_evict_minutes, cx)
             });
         }
     }

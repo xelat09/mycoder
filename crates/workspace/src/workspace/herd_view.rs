@@ -922,7 +922,7 @@ impl Workspace {
                                     MouseButton::Left,
                                     cx.listener(
                                         move |this, _event: &MouseDownEvent, _window, cx| {
-                            cx.stop_propagation(); // do not pass to the row itself
+                                            cx.stop_propagation(); // do not pass to the row itself
                                             this.close_agent(&close_panel, thread_index, cx);
                                         },
                                     ),
@@ -948,7 +948,6 @@ impl Workspace {
                     // Keep keys in the list so ↑↓ can continue switching (⏎ goes to the input field).
                     let threads = this.chrome.threads_focus.clone();
                     window.focus(&threads, cx);
-                    this.release_native_key_focus(cx);
                 }),
             )
             .into_any_element()
@@ -1221,8 +1220,14 @@ mod tests {
         draw(cx);
         let last = projects.len() - 1;
         assert_eq!(list.item_count(), projects.len());
-        assert!(list.bounds_for_item(0).is_some(), "the first frame is measured");
-        assert!(list.bounds_for_item(last).is_none(), "off-screen frames are not measured");
+        assert!(
+            list.bounds_for_item(0).is_some(),
+            "the first frame is measured"
+        );
+        assert!(
+            list.bounds_for_item(last).is_none(),
+            "off-screen frames are not measured"
+        );
 
         // Can scroll to the end (unmeasured frames are measured while rendering).
         for _ in 0..40 {
@@ -1329,7 +1334,11 @@ mod tests {
             assert!(workspace.chrome.threads_focus.is_focused(window));
 
             workspace.on_threads_key_down(&key("up"), window, cx);
-            assert_eq!(position(workspace, cx), (0, threads_in_a - 1), "go back with ↑");
+            assert_eq!(
+                position(workspace, cx),
+                (0, threads_in_a - 1),
+                "go back with ↑"
+            );
 
             // Modified keys are not intercepted.
             workspace.on_threads_key_down(&key("ctrl-cmd-down"), window, cx);

@@ -10,8 +10,8 @@ use gpui::{
     Context, CursorStyle, DispatchPhase, Element, ElementId, ElementInputHandler, Entity,
     EntityInputHandler, EventEmitter, FocusHandle, Focusable, GlobalElementId, InspectorElementId,
     IntoElement, KeyBinding, LayoutId, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    PaintQuad, Pixels, Point, ScrollEvent, ShapedLine, SharedString, Style, StyleRefinement,
-    TextAlign, TextRun, UTF16Selection, UnderlineStyle, UniformListScrollHandle, Window,
+    PaintQuad, Pixels, Point, ScrollEvent, ShapedLine, SharedString, Style, TextAlign, TextRun,
+    UTF16Selection, UnderlineStyle, UniformListScrollHandle, Window,
 };
 use std::ops::Range;
 use std::rc::Rc;
@@ -106,9 +106,6 @@ actions!(
     ]
 );
 
-/// Delay between importing external changes and rereading the HTML preview (continuous write folding).
-const EXTERNAL_PREVIEW_RELOAD_DELAY: std::time::Duration = std::time::Duration::from_millis(450);
-
 /// Event that composer (flat mode) notifies parent (agent_panel).
 /// To maintain UI independence, EditorView does not know about "send" and only emits confirmed requests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -130,7 +127,7 @@ pub struct PastedImage {
 }
 
 /// The formatted preview (Markdown) link was pressed. Interpretation of destination (open URL/file)
-/// Parent decides — editor doesn't know about opening web tabs or files (dependency).
+/// Parent decides — editor doesn't know about opening URLs or files (dependency).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PreviewLinkClicked {
     /// Destinations as written in Markdown (`https://…` / `./guide.md` / `#anchor`, etc.).
@@ -297,13 +294,6 @@ pub struct EditorView {
     rendered_markdown: bool,
     /// ⌘K V: Formatted previews are arranged to the right of the main text (Markdown only/O29).
     side_preview: bool,
-    /// Native preview of local `.html`. The WebView itself is not generated until the first preview is drawn.
-    html_preview: Option<Entity<webview_view::WebViewView>>,
-    rendered_html: bool,
-    /// Schedule preview reload after reloading with external changes (consolidate consecutive writes into one).
-    preview_reload_task: Option<gpui::Task<()>>,
-    /// Is this EditorView actually visible on the parent Workspace? Synchronize by tab/project/mode switching.
-    surface_active: bool,
     /// Vertical scroll position of the preview (independent of EditorElement's vertical scroll).
     markdown_scroll: gpui::ScrollHandle,
     /// Cache of parsed blocks. Reparse only when version changes (does not reparse with idle redraw).
@@ -346,14 +336,6 @@ impl EditorView {
             highlighter.reparse_full(&buffer.text()); // Parse the entire text immediately after opening (incrementally thereafter)
         }
         let highlight_version = buffer.version();
-        let html_preview = buffer
-            .path()
-            .filter(|path| lang::language_for_path(path) == Some(lang::LanguageId::Html))
-            .map(|path| {
-                let path = path.to_path_buf();
-                let preview_theme = theme.clone();
-                cx.new(move |_| webview_view::WebViewView::local_file(path, preview_theme))
-            });
         Self {
             buffer,
             focus_handle: cx.focus_handle(),
@@ -378,10 +360,6 @@ impl EditorView {
             soft_wrap: false,
             rendered_markdown: false,
             side_preview: false,
-            html_preview,
-            rendered_html: false,
-            preview_reload_task: None,
-            surface_active: true,
             markdown_scroll: gpui::ScrollHandle::new(),
             markdown_blocks: Vec::new(),
             markdown_front_matter: None,
@@ -659,11 +637,7 @@ impl EditorView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.has_text_preview() {
-            self.set_rendered_markdown(!self.rendered_markdown, cx);
-        } else if self.html_preview.is_some() {
-            self.set_rendered_html(!self.rendered_html, cx);
-        }
+        self.set_rendered_markdown(!self.rendered_markdown, cx);
     }
 
     /// ⌘K V: Arrange/remove formatted previews to the right of Markdown text (O29).
@@ -750,131 +724,6 @@ impl EditorView {
         cx.notify();
     }
 
-    /// Is the HTML OS standard WebView preview selected?
-    pub fn rendered_html(&self) -> bool {
-        self.rendered_html
-    }
-
-    /// Switch local HTML source ⇄ preview. WebView is generated lazily when it is first drawn when ON.
-    pub fn set_rendered_html(&mut self, on: bool, cx: &mut Context<Self>) {
-        if on && self.html_preview.is_none() {
-            return;
-        }
-        if self.rendered_html == on {
-            return;
-        }
-        self.rendered_html = on;
-        if let Some(preview) = &self.html_preview {
-            preview.update(cx, |preview, cx| {
-                preview.set_active(on && self.surface_active, on && self.surface_active, cx)
-            });
-        }
-        if on {
-            self._blink_task = None;
-            self.blink_visible = true;
-        }
-        cx.notify();
-    }
-
-    /// Synchronize visibility on parent layout to native child view.
-    /// Set `focus` to true only when returning to preview by switching tabs/projects.
-    pub fn set_surface_active(&mut self, active: bool, focus: bool, cx: &mut Context<Self>) {
-        if self.surface_active == active && !focus {
-            return;
-        }
-        self.surface_active = active;
-        if let Some(preview) = &self.html_preview {
-            preview.update(cx, |preview, cx| {
-                preview.set_active(
-                    active && self.rendered_html,
-                    focus && self.rendered_html,
-                    cx,
-                )
-            });
-        }
-    }
-
-    /// Pass/return the OS keyboard focus to the HTML preview (without changing the display state).
-    /// `false` is a path that returns Japanese input to composer and search field.
-    pub fn set_html_preview_key_focus(&mut self, owns: bool, cx: &mut Context<Self>) {
-        let Some(preview) = &self.html_preview else {
-            return;
-        };
-        let owns = owns && self.rendered_html && self.surface_active;
-        preview.update(cx, |preview, _| preview.set_key_focus(owns));
-    }
-
-    /// Is it assumed that a native child view of the HTML preview is displayed (observing evacuation during overlay)?
-    pub fn html_preview_is_active(&self, cx: &App) -> bool {
-        self.html_preview
-            .as_ref()
-            .is_some_and(|preview| preview.read(cx).is_active())
-    }
-
-    /// Is the preview supposed to have keyboard focus (request record, not OS truth)?
-    pub fn html_preview_wants_key_focus(&self, cx: &App) -> bool {
-        self.html_preview
-            .as_ref()
-            .is_some_and(|preview| preview.read(cx).wants_key_focus())
-    }
-
-    /// Relay setting `html_preview_evict_minutes` to WebView preview (`0` = do not automatically destroy).
-    pub fn set_html_preview_evict_minutes(&mut self, minutes: u64, cx: &mut Context<Self>) {
-        if let Some(preview) = &self.html_preview {
-            preview.update(cx, |preview, _| preview.set_evict_minutes(minutes));
-        }
-    }
-
-    /// Show HTML preview **confined** (for agent-generated HTML/`webview_view::sandbox`).
-    /// Distribution is only within `root`, no external communication, and no outward movement. The editor should ask "Why are you locking up?"
-    /// I don't know (parents decide). The WebView is not yet generated, so nothing is lost when you replace it.
-    pub fn sandbox_html_preview(&mut self, root: std::path::PathBuf, cx: &mut Context<Self>) {
-        let Some(path) = self.buffer.path().map(std::path::Path::to_path_buf) else {
-            return;
-        };
-        if self
-            .html_preview
-            .as_ref()
-            .is_none_or(|preview| preview.read(cx).is_sandboxed())
-        {
-            return;
-        }
-        let theme = self.theme.clone();
-        self.html_preview =
-            Some(cx.new(move |_| webview_view::WebViewView::sandboxed(root, path, theme)));
-    }
-
-    pub fn html_preview_is_sandboxed(&self, cx: &App) -> bool {
-        self.html_preview
-            .as_ref()
-            .is_some_and(|preview| preview.read(cx).is_sandboxed())
-    }
-
-    /// Reload the saved HTML. If it has not been generated, the first display reads the latest file and does nothing.
-    pub fn reload_html_preview(&mut self, cx: &mut Context<Self>) {
-        self.preview_reload_task = None; // I'm re-reading it now, so I don't need the book I reserved.
-        if let Some(preview) = &self.html_preview {
-            preview.update(cx, |preview, _| preview.reload());
-        }
-    }
-
-    /// Reload preview after importing external changes (agent rewrite/save in other apps).
-    ///
-    /// **Reread only once** after the writing has calmed down. Agents can read the same file in one turn.
-    /// Since you edit many times, the page will blink if you reread it each time, and there will be things like timers and forms that are being filled out.
-    /// The page state also disappears every time. If the next change occurs during the grace period, the reservation will be rescheduled (Task drop = cancellation).
-    fn schedule_html_preview_reload(&mut self, cx: &mut Context<Self>) {
-        if self.html_preview.is_none() {
-            return;
-        }
-        self.preview_reload_task = Some(cx.spawn(async move |editor, cx| {
-            cx.background_executor()
-                .timer(EXTERNAL_PREVIEW_RELOAD_DELAY)
-                .await;
-            let _ = editor.update(cx, |editor, cx| editor.reload_html_preview(cx));
-        }));
-    }
-
     /// **display line** at offset (when wrap is enabled). If the map is old (just before the prepaint), fall back to logical lines.
     fn display_row_for_offset(&self, snapshot: &BufferSnapshot, offset: usize) -> usize {
         let point = snapshot.byte_to_point(offset);
@@ -928,9 +777,6 @@ impl EditorView {
     /// Replace theme (live preview/switch in theme selector). The next drawing will use the new color scheme.
     pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
         self.theme = theme.clone();
-        if let Some(preview) = &self.html_preview {
-            preview.update(cx, |preview, _| preview.set_theme(theme));
-        }
         cx.notify();
     }
 
@@ -1159,9 +1005,6 @@ impl EditorView {
     /// Rebuild the display after reloading (collapse warning bar, discard IME conversion, highlight and scroll).
     fn after_reload(&mut self, cx: &mut Context<Self>) {
         self.external_changed = false;
-        // Only save (`save_impl`) was rereading the preview, and the external change path was missing =
-        // Even after the agent rewrote the HTML, the preview remained outdated (ROADMAP M16 C1).
-        self.schedule_html_preview_reload(cx);
         self.marked_range = None;
         self.refresh_highlights();
         self.scroll_top = self.scroll_top.max(px(0.)).min(self.max_scroll_top());
@@ -1862,7 +1705,6 @@ impl EditorView {
                     match result {
                         Ok(revision) => {
                             editor.buffer.complete_save(revision, saved_version);
-                            editor.reload_html_preview(cx);
                             if queued && editor.buffer.is_dirty() {
                                 editor.save_impl(cx);
                             }
@@ -2609,19 +2451,6 @@ impl Render for EditorView {
         if let Some(fonts) = cx.try_global::<ui::FontFamilies>() {
             if *fonts != self.fonts {
                 self.fonts = fonts.clone();
-            }
-        }
-        // `.html` Native preview: Replace only the editor itself, tabs/breadcrumbs remain GPUI.
-        if self.rendered_html {
-            if let Some(preview) = self.html_preview.clone() {
-                return div()
-                    .key_context("Editor")
-                    .track_focus(&self.focus_handle(cx))
-                    .size_full()
-                    .bg(self.theme.bg1)
-                    .on_action(cx.listener(Self::toggle_rendered_markdown))
-                    .child(preview.cached(StyleRefinement::default().size_full()))
-                    .into_any_element();
             }
         }
         // CSV/TSV table (O29): Just read. The table will be restored with the edition (it will not be reread by redrawing the idle).
@@ -4016,7 +3845,11 @@ mod tests {
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         table_editor.update_in(cx, |editor, _window, _cx| {
-            assert_eq!(editor.table.rows.len(), 4, "Reread if the version of the text changes");
+            assert_eq!(
+                editor.table.rows.len(),
+                4,
+                "Reread if the version of the text changes"
+            );
         });
 
         let (text_editor, cx) = cx.add_window_view(|_, cx| {
@@ -4116,7 +3949,10 @@ mod tests {
             editor.set_rendered_markdown(true, cx);
             editor.set_side_preview(true, cx);
             assert!(editor.side_preview());
-            assert!(!editor.rendered_markdown(), "Show the main text when arranging them");
+            assert!(
+                !editor.rendered_markdown(),
+                "Show the main text when arranging them"
+            );
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         editor.update_in(cx, |editor, _window, cx| {
@@ -4164,7 +4000,9 @@ mod tests {
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         editor.update_in(cx, |editor, window, cx| {
-            let origin = editor.content_origin.expect("After drawing, there is an origin for the text.");
+            let origin = editor
+                .content_origin
+                .expect("After drawing, there is an origin for the text.");
             let row_two = gpui::point(origin.x, origin.y + px(editor.line_height_value() * 1.5));
             editor.insert_dropped_text(Some(row_two), "![a](a.png)", window, cx);
             assert_eq!(
@@ -4412,7 +4250,11 @@ mod tests {
             editor.scroll_line_up(&ui::ScrollLineUp, window, cx);
         });
         editor.update_in(cx, |editor, _, _| {
-            assert_eq!(editor.scroll_top, px(540.), "Page ↑↓ returns, line ↑↓ cancels");
+            assert_eq!(
+                editor.scroll_top,
+                px(540.),
+                "Page ↑↓ returns, line ↑↓ cancels"
+            );
         });
         editor.update_in(cx, |editor, window, cx| {
             editor.scroll_to_bottom(&ui::ScrollToBottom, window, cx);
@@ -4433,7 +4275,11 @@ mod tests {
             editor.scroll_page_up(&ui::ScrollPageUp, window, cx);
         });
         editor.update_in(cx, |editor, _, _| {
-            assert_eq!(editor.scroll_top, px(0.), "⌃Home doesn't work at the beginning or top");
+            assert_eq!(
+                editor.scroll_top,
+                px(0.),
+                "⌃Home doesn't work at the beginning or top"
+            );
         });
     }
 
@@ -4453,7 +4299,10 @@ mod tests {
         cx.run_until_parked();
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let max_left = editor.update_in(cx, |editor, _, _| editor.max_scroll_left());
-        assert!(max_left > px(0.), "There are long lines so you can scroll horizontally.");
+        assert!(
+            max_left > px(0.),
+            "There are long lines so you can scroll horizontally."
+        );
 
         let center = gpui::point(px(400.), px(300.));
         // Vertical (traditional behavior): negative y = down.
@@ -4475,7 +4324,11 @@ mod tests {
         });
         cx.run_until_parked();
         editor.update_in(cx, |editor, _, _| {
-            assert_eq!(editor.scroll_left, px(120.), "Horizontal component goes sideways");
+            assert_eq!(
+                editor.scroll_left,
+                px(120.),
+                "Horizontal component goes sideways"
+            );
         });
         // ⇧+wheel (alternative when the OS does not convert to horizontal).
         cx.simulate_event(gpui::ScrollEvent {
@@ -4489,7 +4342,11 @@ mod tests {
         });
         cx.run_until_parked();
         editor.update_in(cx, |editor, _, _| {
-            assert_eq!(editor.scroll_left, px(220.), "⇧+Wheel is projected sideways");
+            assert_eq!(
+                editor.scroll_left,
+                px(220.),
+                "⇧+Wheel is projected sideways"
+            );
         });
         // Clamp if the feed is too large.
         cx.simulate_event(gpui::ScrollEvent {
@@ -4499,7 +4356,10 @@ mod tests {
         });
         cx.run_until_parked();
         editor.update_in(cx, |editor, _, _| {
-            assert_eq!(editor.scroll_left, max_left, "The sides also stop at maximum");
+            assert_eq!(
+                editor.scroll_left, max_left,
+                "The sides also stop at maximum"
+            );
         });
         // If wrap is on, there is no horizontal movement (⇧+ wheel also returns to being treated vertically = does not go horizontal).
         editor.update_in(cx, |editor, _, cx| editor.set_soft_wrap(true, cx));
@@ -4519,7 +4379,11 @@ mod tests {
         });
         cx.run_until_parked();
         editor.update_in(cx, |editor, _, _| {
-            assert_eq!(editor.scroll_left, px(0.), "Horizontal component is ignored when wrapping on");
+            assert_eq!(
+                editor.scroll_left,
+                px(0.),
+                "Horizontal component is ignored when wrapping on"
+            );
         });
     }
 
@@ -4573,7 +4437,10 @@ mod tests {
         let at_scrolled = editor.update_in(cx, |editor, window, _| {
             editor.offset_for_position(click, window)
         });
-        assert_ne!(at_zero, at_scrolled, "Historically scrolling hits another character");
+        assert_ne!(
+            at_zero, at_scrolled,
+            "Historically scrolling hits another character"
+        );
         editor.update_in(cx, |editor, window, _| {
             let expected_column = expected_at(300.0, window);
             let snapshot = editor.buffer.snapshot();
@@ -4611,8 +4478,16 @@ mod tests {
             editor.restore_position(&snapshot, cx);
         });
         editor.update_in(cx, |editor, _, _| {
-            assert_eq!(editor.scroll_top, editor.max_scroll_top(), "vertical returns");
-            assert_eq!(editor.scroll_left, editor.max_scroll_left(), "The side returns");
+            assert_eq!(
+                editor.scroll_top,
+                editor.max_scroll_top(),
+                "vertical returns"
+            );
+            assert_eq!(
+                editor.scroll_left,
+                editor.max_scroll_left(),
+                "The side returns"
+            );
             assert_eq!(editor.primary().head, 50, "Selection also returns");
         });
     }

@@ -12,12 +12,23 @@
 //! - ⌘W / ⌘T inside a terminal closes this tab / opens a new terminal in the editor area (handled
 //!   by the main pane). ⌘\ (split) is a bottom-dock feature, so the editor area only shows a hint.
 
-use crate::workspace::web_preview_view::{truncate_label, TAB_LABEL_MAX_CHARS};
 use crate::workspace::*;
 use gpui::{PromptButton, PromptLevel};
 use terminal_view::TerminalEvent;
 
-/// Key for a terminal tab (used for tab identity). Never collides with a file path or a web tab URL.
+/// Maximum characters shown in a terminal tab name (shell titles can be long).
+const TAB_LABEL_MAX_CHARS: usize = 32;
+
+fn truncate_label(label: &str, max_chars: usize) -> String {
+    if label.chars().count() <= max_chars {
+        return label.to_string();
+    }
+    let mut truncated: String = label.chars().take(max_chars.saturating_sub(1)).collect();
+    truncated.push('…');
+    truncated
+}
+
+/// Key for a terminal tab (used for tab identity). Never collides with a file path.
 pub(crate) fn terminal_tab_key(session: u64) -> PathBuf {
     PathBuf::from(format!("mycoder-terminal://{session}"))
 }
@@ -185,7 +196,7 @@ impl Workspace {
 
     /// Preparation before opening a terminal tab. Chat has no project (so the terminal's working
     /// directory is undecided) and is refused. Settings, AI full-screen, and Fleet are collapsed
-    /// and the editor area is brought to the front (same as for web tabs).
+    /// and the editor area is brought to the front (same as for file opens).
     fn prepare_terminal_tab(&mut self, cx: &mut Context<Self>) -> bool {
         if self.chat_mode() {
             let color = self.accent();

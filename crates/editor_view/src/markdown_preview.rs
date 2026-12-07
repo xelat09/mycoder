@@ -20,7 +20,7 @@ use std::rc::Rc;
 use theme_core::Theme;
 
 /// Handler for clicked links (the destination is passed exactly as written in the Markdown). Interpretation (URL vs file) is
-/// decided by the parent editor — this crate knows nothing about web tabs or opening files.
+/// decided by the parent editor — this crate knows nothing about link opening.
 pub(crate) type LinkHandler = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
 /// Element ids assigned in a single paint to texts with links (`InteractiveText` keeps state by id).

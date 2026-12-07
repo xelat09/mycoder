@@ -356,7 +356,7 @@ impl Workspace {
                         .spawn(async move {
                             for record in to_persist {
                                 if let Err(error) = storage.upsert_task_space(&record) {
-                            eprintln!("Could not persist TaskSpace: {error:#}");
+                                    eprintln!("Could not persist TaskSpace: {error:#}");
                                 }
                             }
                         })
@@ -950,9 +950,7 @@ impl Workspace {
                 session_writer: None,
                 storage: None,
             },
-            updater: UpdateController {
-                status: None,
-            },
+            updater: UpdateController { status: None },
             window_active: true,
             visual_tick: 0,
             visual_ticker: false,
@@ -960,7 +958,6 @@ impl Workspace {
             control_summary_gen: 0,
             auto_save_generation: 0,
             focus_recovery_installed: false,
-            last_focused: None,
             restored_source_map: source_map,
             window_handle: None,
         };
@@ -1331,10 +1328,7 @@ impl Workspace {
         self.active_tab = 0;
         let first_file = self.tabs.len();
         for path in files {
-            if web_tab_url(&path).is_some()
-                || static_tab_file(&path).is_some_and(|file| file.is_file())
-                || host.metadata(&path).is_ok()
-            {
+            if host.metadata(&path).is_ok() {
                 // Background loading would scramble tab order by completion order, so open local restores synchronously
                 // (local FS stat/read takes microseconds; acceptable on the UI thread).
                 self.open_file_sync(path, window, cx);
@@ -1349,11 +1343,11 @@ impl Workspace {
 
     /// Tab restoration (`open_slot_files`) **does not change the key target**.
     ///
-    /// Restoration calls `window.focus(editor)` for each file, and the final `select_tab` hands OS first-responder to
-    /// the WebView for an HTML preview. If this happens while ↑/↓ are being typed on the rail, keys stop going to
-    /// the rail from that moment ("it suddenly stops when I keep pressing").
-    /// Restoration only runs on a session's first display, so it looks like it **stops only when crossing a particular project**
-    /// (user report 2026-09-19). If the rail was the target, restore it after restoration.
+    /// Restoration calls `window.focus(editor)` for each file. If this happens while ↑/↓ are being
+    /// typed on the rail, keys stop going to the rail from that moment ("it suddenly stops when I
+    /// keep pressing"). Restoration only runs on a session's first display, so it looks like it
+    /// **stops only when crossing a particular project** (user report 2026-09-19). If the rail was
+    /// the target, restore it after restoration.
     fn restore_chrome_focus_after_tabs(
         &mut self,
         chrome_focus: Option<FocusHandle>,
@@ -1364,10 +1358,6 @@ impl Workspace {
             return;
         };
         window.focus(&handle, cx);
-        // GPUI focus alone is not enough. For a restored HTML preview tab, the OS
-        // keyboard focus is in the WKWebView, and bare ↑/↓ are consumed by page scrolling and
-        // never reach GPUI (see the `webview_view` module note). Return it to the parent here.
-        self.release_native_key_focus(cx);
     }
 
     /// The counterpart for reading/writing files. A project uses its worktree's host,

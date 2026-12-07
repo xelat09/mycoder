@@ -592,14 +592,8 @@ impl Workspace {
                     TabContent::Image(view) => {
                         view.update(cx, |view, cx| view.set_theme(theme.clone(), cx));
                     }
-                    TabContent::Pdf(view) => {
-                        view.update(cx, |view, cx| view.set_theme(theme.clone(), cx));
-                    }
                     // The same Entity as the session's `review` (repainted together below).
                     TabContent::Review(_) => {}
-                    TabContent::Web { view, .. } => {
-                        view.update(cx, |view, cx| view.set_theme(theme.clone(), cx));
-                    }
                     // The terminal is the session's `terminal_dock` one (the whole dock is repainted below).
                     TabContent::Terminal { .. } => {}
                     // The persistent Agents tab is outside `self.tabs` (the panel follows the theme itself).
@@ -880,11 +874,8 @@ impl Workspace {
                     }
                     return;
                 }
-                // For URL input, the answer is the input field's content, not a row (read it before closing).
-                let query = _picker.read(cx).query().to_string();
                 self.close_picker(window, cx);
                 match mode {
-                    PickerMode::PreviewUrl => self.confirm_localhost_input(&query, window, cx),
                     PickerMode::Fonts => self.commit_font(id, cx),
                     PickerMode::Shells => self.commit_shell(id, cx),
                     PickerMode::ShellsForNewTerminal => {

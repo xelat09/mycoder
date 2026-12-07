@@ -103,7 +103,7 @@ Emacs-style `Ctrl+A/E/N/P/F/B` are not bound on this platform; use Home/End and 
 
 ### Preview tabs
 
-`Ctrl+Shift+V` toggles rendered Markdown / CSV / TSV views; `Ctrl+K V` shows a Markdown preview beside the source. Typing `/` at a Markdown line start inserts headings, lists, code blocks and more; front matter becomes a property table and `[toc]` a table of contents. Native WebView tabs, Web Inspector, Design Mode and the OS PDF viewer are not available in this Linux build; HTML and PDF files open as text.
+`Ctrl+Shift+V` toggles rendered Markdown / CSV / TSV views; `Ctrl+K V` shows a Markdown preview beside the source. Typing `/` at a Markdown line start inserts headings, lists, code blocks and more; front matter becomes a property table and `[toc]` a table of contents. HTML and PDF files are not rendered in-app: opening one hands it to the system default app, and http(s) links anywhere in mycoder open in your default browser.
 
 ### Inline edit, auto-save, hot exit
 

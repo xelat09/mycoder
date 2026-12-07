@@ -21,7 +21,6 @@ markdown.workspace = true
 i18n.workspace = true
 keymap_core.workspace = true
 project.workspace = true
-webview_view.workspace = true
 
 [dev-dependencies]
 # Actually render and verify table toggling (O29)

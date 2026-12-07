@@ -432,7 +432,6 @@ pub const DEFAULT_KEYMAP_JSON: &str = r#"[
       "cmd-shift-enter": "workspace::ToggleAgentFullScreen",
       "cmd-shift-m": "workspace::ToggleFleet",
       "cmd-shift-j": "workspace::ToggleChat",
-      "cmd-shift-d": "workspace::ToggleDesignMode",
       "cmd-n": "workspace::NewTask",
       "cmd-shift-1": "workspace::StageOne",
       "cmd-shift-2": "workspace::StageTwo",
@@ -694,8 +693,7 @@ mod windows_keymap_tests {
     use super::*;
 
     fn windows_sections() -> Vec<KeymapSection> {
-        parse(&default_keymap_json(KeymapPlatform::Windows))
-            .expect("non-mac default keymap parses")
+        parse(&default_keymap_json(KeymapPlatform::Windows)).expect("non-mac default keymap parses")
     }
 
     /// **The most important test**: make sure two mac bindings don't collapse onto the same Windows

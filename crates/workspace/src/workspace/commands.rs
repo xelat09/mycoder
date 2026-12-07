@@ -216,22 +216,6 @@ impl CommandRegistry {
                 action_name: "workspace::SplitRight",
             },
             CommandEntry {
-                label_key: "cmd.open_localhost_preview",
-                action_name: "workspace::OpenLocalhostPreview",
-            },
-            CommandEntry {
-                label_key: "cmd.toggle_design_mode",
-                action_name: "workspace::ToggleDesignMode",
-            },
-            CommandEntry {
-                label_key: "cmd.toggle_web_inspector",
-                action_name: "workspace::ToggleWebInspector",
-            },
-            CommandEntry {
-                label_key: "cmd.open_html_in_web_tab",
-                action_name: "workspace::OpenHtmlInWebTab",
-            },
-            CommandEntry {
                 label_key: "cmd.new_thread",
                 action_name: "workspace::NewThread",
             },
@@ -407,13 +391,13 @@ mod command_registry_tests {
             for entry in CommandRegistry.entries() {
                 assert!(
                     cx.build_action(entry.action_name, None).is_ok(),
-"unregistered action: {}",
+                    "unregistered action: {}",
                     entry.action_name
                 );
                 assert_ne!(
                     i18n::translate(entry.label_key),
                     entry.label_key,
-"label with no translation: {}",
+                    "label with no translation: {}",
                     entry.label_key
                 );
             }
@@ -472,7 +456,7 @@ mod command_registry_tests {
                 .overlays
                 .picker
                 .as_ref()
-.expect("palette")
+                .expect("palette")
                 .read(cx)
                 .matched_ids();
             let index_of = |action: &str| {
@@ -480,7 +464,7 @@ mod command_registry_tests {
                     .entries()
                     .iter()
                     .position(|entry| entry.action_name == action)
-.expect("registered")
+                    .expect("registered")
             };
             assert!(!shown.contains(&index_of("workspace::NewThreadKimi")));
             assert!(shown.contains(&index_of("workspace::NewThreadCodex")));
@@ -490,7 +474,7 @@ mod command_registry_tests {
             assert_eq!(
                 workspace.agent_panel.read(cx).active_thread(),
                 before,
-"does not open"
+                "does not open"
             );
             assert!(
                 workspace
@@ -498,7 +482,7 @@ mod command_registry_tests {
                     .toasts
                     .iter()
                     .any(|toast| toast.text.contains("Kimi CLI")),
-"shows a notification"
+                "shows a notification"
             );
         });
         let _ = std::fs::remove_dir_all(&root);

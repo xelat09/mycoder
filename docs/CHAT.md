@@ -26,7 +26,7 @@ Conversation turns, metadata, usage, and the chat folder path live in the existi
 
 ### 2.3 Artifacts
 
-Artifacts go in `artifacts/` inside the chat folder; the folder root also holds non-artifacts such as Markdown conversation exports. `▣ Preview` chips, the permanent artifact strip above the conversation, and the sandbox's serving root all use `artifacts/` only. Right-click actions: Show in file manager, open with default app/browser, Copy to project (numbered names, no overwrite). Export conversation to Markdown writes to the chat folder root, not `artifacts/`.
+Artifacts go in `artifacts/` inside the chat folder; the folder root also holds non-artifacts such as Markdown conversation exports. `▣ Preview` chips and the permanent artifact strip above the conversation use `artifacts/` only. Right-click actions: Show in file manager, open with default app/browser, Copy to project (numbered names, no overwrite). Export conversation to Markdown writes to the chat folder root, not `artifacts/`.
 
 ## 3. File handling
 
@@ -49,9 +49,9 @@ Decisions are made by `chat_core::policy::judge` in mycoder, not by the agent's 
 
 Approval cards offer "Always allow", which records a per-thread write grant and answers the agent for this request only. A checkpoint is recorded before every approved write, including auto-allowed ones, so the first checkpoint line rewinds all changes. A permission mode can be chosen in the composer (modes are the ones the agent advertises); in bypass mode mycoder stops asking, so the write-scope table has no effect. A leading `!` in the composer is different: it runs a local shell command from the chat folder and prints `⎿ output` in the transcript, with no agent involvement.
 
-### 3.3 HTML and artifact display (sandbox)
+### 3.3 HTML and artifact display
 
-Agent-written HTML is served from the chat's `artifacts/` root under the `mycoder-artifact://` scheme. The sandbox confines the view to that scheme: no `file://`, parent folders, network hosts, encoded `..`, XHR or WebSockets, and no IPC handler. Note that native WebView backing is absent in this Linux build, so the confinement is implemented in the pure-Rust sandbox modules but has no OS backend here. External http(s) links open in the default browser.
+There is no in-app web rendering. Agent-written HTML artifacts open as text in the editor (the composer is the intended consumer); to view the rendered page, use the right-click "Open with default app" / browser actions. All http(s) links open in the default browser.
 
 ## 4. Feature list
 
@@ -77,7 +77,7 @@ The same preset is applied to `session/new` and `session/load`:
 
 ## 6. Development probes
 
-`MYCODER_CHAT_PROBE` accepts `;`-separated commands in debug builds: `open` / `editor`, `seed`, `history`, `pick`, `send:<text>`, `attach:<path>`, `approve[:always|reject]`, `rollback[:first]`, `paste-image`, `edit:<text>`, `search:<word>`, `find:<word>`, `menu`, `delete`, `settings:<page>`, `source`, `state`, `wait:<ms>`. `MYCODER_CHAT_PROBE_PAGE` supplies a probe HTML artifact and `MYCODER_WEBVIEW_PROBE_LOG` records its result. Isolate with `MYCODER_HOME`, `MYCODER_GUI_SOCK` and `MYCODER_DOCUMENTS_DIR`. Checks: `cargo test -p agent_panel -p chat_core`; `cargo run -p chat_core --example probe_chat_preset [-- --codex | --opencode]`.
+`MYCODER_CHAT_PROBE` accepts `;`-separated commands in debug builds: `open` / `editor`, `seed`, `history`, `pick`, `send:<text>`, `attach:<path>`, `approve[:always|reject]`, `rollback[:first]`, `paste-image`, `edit:<text>`, `search:<word>`, `find:<word>`, `menu`, `delete`, `settings:<page>`, `source`, `state`, `wait:<ms>`. `MYCODER_CHAT_PROBE_PAGE` supplies a probe HTML artifact (the transcript "Preview" chip opens it as text; there is no in-app web rendering). Isolate with `MYCODER_HOME`, `MYCODER_GUI_SOCK` and `MYCODER_DOCUMENTS_DIR`. Checks: `cargo test -p agent_panel -p chat_core`; `cargo run -p chat_core --example probe_chat_preset [-- --codex | --opencode]`.
 
 ## 7. Connectors and agent notes
 

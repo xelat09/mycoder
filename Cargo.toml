@@ -145,7 +145,6 @@ agent_panel = { path = "crates/agent_panel" }
 review_view = { path = "crates/review_view" }
 ui = { path = "crates/ui" }
 terminal_view = { path = "crates/terminal_view" }
-webview_view = { path = "crates/webview_view" }
 workspace = { path = "crates/workspace" }
 
 # Build artifact size control (2026-07-25). With cargo's default debug = 2 (full debug info),

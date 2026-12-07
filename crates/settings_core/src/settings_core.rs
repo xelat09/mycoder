@@ -681,11 +681,6 @@ pub struct Settings {
     /// Legacy Fleet compatibility setting. Since TaskSpace-first the default action is always `+ Task`, so it is not used for behavior.
     /// Kept only as a schema field so existing settings.json files still parse.
     pub fleet_agent_worktree: bool,
-    /// Minutes an HTML preview (OS WebView) may sit hidden before being auto-evicted (default 15,
-    /// `0` = never evict). A live WebView holds tens to hundreds of MB in another process, so this is a
-    /// valve protecting the idle memory budget. Redisplay after eviction is a lazy regeneration (same route as first display),
-    /// so for local HTML the only real loss is the scroll position.
-    pub html_preview_evict_minutes: u64,
     /// Minutes of inactivity before stopping an idle thread's agent (default 15, `0` = never stop).
     /// One agent holds 350–700 MB (measured 2026-09-19: npm wrapper + adapter node + the claude binary) and
     /// lives until the thread is closed, so 20 threads left open exceed 7 GB.
@@ -766,7 +761,6 @@ impl Default for Settings {
             terminal_shell_args: Vec::new(),
             quick_commands: Vec::new(),
             fleet_agent_worktree: false,
-            html_preview_evict_minutes: 15,
             agent_idle_stop_minutes: 15,
             claude_ai_connectors: true,
             allow_terminal_send: false,
@@ -933,7 +927,6 @@ pub const DEFAULT_SETTINGS_JSON: &str = r#"{
   "agent_permission_default": "default",
   "enabled_agents": [],
   "mcp_servers": {},
-  "html_preview_evict_minutes": 15,
   "agent_idle_stop_minutes": 15,
   "claude_ai_connectors": true,
   "allow_terminal_send": false,
@@ -1014,8 +1007,8 @@ impl Default for SettingsStore {
 }
 
 impl SettingsStore {
-/// Merge and resolve a sequence of parsed JSON layers (later ones win). **Trust every layer** (defaults, user,
-/// and test layers). Layering the repository's layer on top is [`Self::load`] (which strips [`USER_ONLY_KEYS`] first).
+    /// Merge and resolve a sequence of parsed JSON layers (later ones win). **Trust every layer** (defaults, user,
+    /// and test layers). Layering the repository's layer on top is [`Self::load`] (which strips [`USER_ONLY_KEYS`] first).
     pub fn from_json_layers(layers: &[&str]) -> Result<SettingsStore> {
         let values = layers
             .iter()
@@ -1028,7 +1021,7 @@ impl SettingsStore {
         Self::from_values(values, Vec::new())
     }
 
-/// Merge and resolve a sequence of parsed layers (later ones win).
+    /// Merge and resolve a sequence of parsed layers (later ones win).
     fn from_values(layers: Vec<Value>, ignored_project_keys: Vec<String>) -> Result<SettingsStore> {
         let mut merged = Value::Object(serde_json::Map::new());
         for layer in &layers {
@@ -1043,9 +1036,9 @@ impl SettingsStore {
         })
     }
 
-/// Load defaults + user (optional) + project (`.mycoder/settings.json`, optional).
-/// Skip unreadable files; on broken JSON continue with defaults (leave a note on stderr rather than silently dropping).
-/// Do not read [`USER_ONLY_KEYS`] from the project layer (removed keys are in [`Self::ignored_project_keys`]).
+    /// Load defaults + user (optional) + project (`.mycoder/settings.json`, optional).
+    /// Skip unreadable files; on broken JSON continue with defaults (leave a note on stderr rather than silently dropping).
+    /// Do not read [`USER_ONLY_KEYS`] from the project layer (removed keys are in [`Self::ignored_project_keys`]).
     pub fn load(user_path: Option<&Path>, project_dir: Option<&Path>) -> SettingsStore {
         let parse = |label: &str, text: &str| -> Result<Value> {
             serde_json::from_str(text).with_context(|| format!("invalid JSON in {label}"))
@@ -1062,11 +1055,7 @@ impl SettingsStore {
             // project directory so existing repositories keep their settings.
             let current = dir.join(".mycoder").join("settings.json");
             let legacy = dir.join(".necoder").join("settings.json");
-            let path = if current.exists() {
-                current
-            } else {
-                legacy
-            };
+            let path = if current.exists() { current } else { legacy };
             if let Ok(text) = std::fs::read_to_string(&path) {
                 layers.push(
                     parse(&path.display().to_string(), &text).map(|mut project| {
@@ -1100,7 +1089,7 @@ impl SettingsStore {
         &self.merged
     }
 
-/// Keys written in the project layer but not read (in [`USER_ONLY_KEYS`] order).
+    /// Keys written in the project layer but not read (in [`USER_ONLY_KEYS`] order).
     pub fn ignored_project_keys(&self) -> &[String] {
         &self.ignored_project_keys
     }
@@ -1165,9 +1154,10 @@ fn write_settings_object(path: &Path, root: serde_json::Map<String, Value>) -> R
         std::fs::create_dir_all(parent)
             .with_context(|| format!("cannot create settings directory: {}", parent.display()))?;
     }
-    let text =
-        serde_json::to_string_pretty(&Value::Object(root)).context("failed to serialize settings")?;
-    std::fs::write(path, text).with_context(|| format!("cannot write settings: {}", path.display()))?;
+    let text = serde_json::to_string_pretty(&Value::Object(root))
+        .context("failed to serialize settings")?;
+    std::fs::write(path, text)
+        .with_context(|| format!("cannot write settings: {}", path.display()))?;
     Ok(())
 }
 
@@ -1429,7 +1419,10 @@ pub fn validate_oneshot_template(template: &str) -> std::result::Result<(), Stri
     if template.trim().is_empty() {
         return Err("oneshot_templates: template is empty".to_string());
     }
-    if template.chars().any(|character| matches!(character, '\n' | '\r' | '\0')) {
+    if template
+        .chars()
+        .any(|character| matches!(character, '\n' | '\r' | '\0'))
+    {
         return Err("oneshot_templates: template must be a single line".to_string());
     }
     for placeholder in ["{prompt}", "{excerpt}"] {
@@ -1443,11 +1436,7 @@ pub fn validate_oneshot_template(template: &str) -> std::result::Result<(), Stri
 /// Write a single `oneshot_templates.<agent_id>` entry (`None` removes it and restores the built-in).
 /// Like [`persist_agent_server`], this reads only the user file itself so merged project values are
 /// never baked into it.
-pub fn persist_oneshot_template(
-    path: &Path,
-    agent_id: &str,
-    template: Option<&str>,
-) -> Result<()> {
+pub fn persist_oneshot_template(path: &Path, agent_id: &str, template: Option<&str>) -> Result<()> {
     let mut root = read_settings_object(path)?;
     let templates = object_entry(&mut root, "oneshot_templates");
     match template {
@@ -1570,10 +1559,9 @@ mod tests {
     /// but kept in the merged value for writing (so writing back an unrelated key does not break it).
     #[test]
     fn stale_locale_key_is_ignored_and_preserved() {
-        let store = SettingsStore::from_json_layers(&[
-            r#"{ "locale": "ja", "density": "compact" }"#,
-        ])
-        .expect("reads even with an old locale key");
+        let store =
+            SettingsStore::from_json_layers(&[r#"{ "locale": "ja", "density": "compact" }"#])
+                .expect("reads even with an old locale key");
         assert_eq!(
             store.merged.get("locale"),
             Some(&serde_json::Value::String("ja".to_string())),
@@ -1786,7 +1774,10 @@ mod tests {
 
         let store = SettingsStore::load(Some(&user), Some(&project));
         let settings = store.settings();
-        assert_eq!(settings.theme, "mycoder-dark", "appearance is decided by the project layer");
+        assert_eq!(
+            settings.theme, "mycoder-dark",
+            "appearance is decided by the project layer"
+        );
         let (id, glm) = settings.connection_for("claude").expect("user connection");
         assert_eq!(id, "glm");
         assert_eq!(glm.base_url, "https://api.z.ai/api/anthropic");
@@ -1841,7 +1832,11 @@ mod tests {
             store.settings().connection_for("claude"),
             Some(("glm", &glm))
         );
-        assert_eq!(store.settings().theme, "mycoder-light", "other keys are kept");
+        assert_eq!(
+            store.settings().theme,
+            "mycoder-light",
+            "other keys are kept"
+        );
 
         persist_connection(&path, "glm", None).expect("removes");
         let written: Value =
@@ -2158,8 +2153,8 @@ mod tests {
             ("afterDelay", AutoSave::Off),
         ] {
             let layer = format!(r#"{{ "auto_save": "{value}" }}"#);
-            let store = SettingsStore::from_json_layers(&[DEFAULT_SETTINGS_JSON, &layer])
-                .expect("merges");
+            let store =
+                SettingsStore::from_json_layers(&[DEFAULT_SETTINGS_JSON, &layer]).expect("merges");
             assert_eq!(store.settings().auto_save_mode(), expected, "{value}");
         }
     }
@@ -2232,7 +2227,10 @@ mod tests {
         ])
         .expect("merges");
         let settings = store.settings();
-        assert_eq!(settings.terminal_font_size, 15.0, "integer values are readable");
+        assert_eq!(
+            settings.terminal_font_size, 15.0,
+            "integer values are readable"
+        );
         assert_eq!(settings.terminal_font_family, "Menlo");
         assert_eq!(settings.terminal_scrollback, 50_000);
         assert_eq!(settings.terminal_cursor, "bar");
@@ -2264,7 +2262,10 @@ mod tests {
         persist_user_value(&path, "captain_agent", Value::Null).expect("writes");
         let written: Value =
             serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("json");
-        assert!(written.get("captain_agent").is_none(), "dismissal removes the whole key");
+        assert!(
+            written.get("captain_agent").is_none(),
+            "dismissal removes the whole key"
+        );
         assert_eq!(written["theme"], "mycoder-light", "other keys are kept");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2328,7 +2329,10 @@ mod tests {
     fn oneshot_template_overrides_are_validated_and_isolated() {
         validate_oneshot_template(r#"opencode run --model fast "{prompt}" < {excerpt}"#)
             .expect("valid template");
-        assert!(validate_oneshot_template("echo hi").is_err(), "missing placeholders");
+        assert!(
+            validate_oneshot_template("echo hi").is_err(),
+            "missing placeholders"
+        );
         assert!(
             validate_oneshot_template("{prompt}\n{excerpt}").is_err(),
             "multi-line templates are unsafe for sh -c"
@@ -2457,7 +2461,10 @@ mod tests {
             "model memories are kept"
         );
         assert!(defaults["claude"].get("mode").is_none());
-        assert!(!defaults.contains_key("qwen"), "an emptied agent is removed");
+        assert!(
+            !defaults.contains_key("qwen"),
+            "an emptied agent is removed"
+        );
 
         persist_agent_config_default(&path, "claude", "mode", "plan").expect("writes");
         forget_agent_config_default(&path, "claude", "model").expect("writes");

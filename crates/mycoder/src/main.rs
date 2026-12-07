@@ -354,19 +354,12 @@ impl gpui::AssetSource for Assets {
             "icons/eye.svg" => icon!("eye.svg"),
             // Pinned tabs (in place of ×, O26).
             "icons/pin.svg" => icon!("pin.svg"),
-            // Explorer manual refresh (right end of the header) and Web tab reload.
+            // Explorer manual refresh (right end of the header).
             "icons/refresh-cw.svg" => icon!("refresh-cw.svg"),
             // Settings › Appearance individual color changes (open/close, close the picker).
             "icons/chevron-right.svg" => icon!("chevron-right.svg"),
             "icons/chevron-down.svg" => icon!("chevron-down.svg"),
             "icons/x.svg" => icon!("x.svg"),
-            // Web tab toolbar (back / forward / DevTools / open in default browser).
-            "icons/arrow-left.svg" => icon!("arrow-left.svg"),
-            "icons/arrow-right.svg" => icon!("arrow-right.svg"),
-            "icons/code-xml.svg" => icon!("code-xml.svg"),
-            "icons/external-link.svg" => icon!("external-link.svg"),
-            // Web tab Design (pick an element and pass it to AI).
-            "icons/mouse-pointer-click.svg" => icon!("mouse-pointer-click.svg"),
             // Diagnostic counts in the status bar (errors / warnings).
             "icons/circle-x.svg" => icon!("circle-x.svg"),
             "icons/triangle-alert.svg" => icon!("triangle-alert.svg"),
@@ -1234,105 +1227,6 @@ fn main() {
                                 .detach();
                             }
                         }
-                        // Development: MYCODER_WEB_PREVIEW_PROBE="open:http://127.0.0.1:8000/;wait:1500;state" drives
-                        // a Web tab (commands separated by `;`; when a command contains newlines, use newline separation, so `eval:` can contain `;`.
-                        // `wait:<ms>` waits in place). WKWebView content does not appear in offscreen images, so verify it from
-                        // the page side via the result of `eval:` (stderr).
-                        #[cfg(debug_assertions)]
-                        if let Ok(script) = std::env::var("MYCODER_WEB_PREVIEW_PROBE") {
-                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                                cx.spawn(async move |_workspace, cx| {
-                                    cx.background_executor()
-                                        .timer(std::time::Duration::from_millis(1800))
-                                        .await;
-                                    let separator = if script.contains('\n') { '\n' } else { ';' };
-                                    for command in script.split(separator).map(str::trim) {
-                                        if command.is_empty() {
-                                            continue;
-                                        }
-                                        if let Some(milliseconds) = command.strip_prefix("wait:") {
-                                            let milliseconds =
-                                                milliseconds.parse::<u64>().unwrap_or(500);
-                                            cx.background_executor()
-                                                .timer(std::time::Duration::from_millis(
-                                                    milliseconds,
-                                                ))
-                                                .await;
-                                            continue;
-                                        }
-                                        // `click:<x>,<y>` = send a click at window coordinates (logical px) (when you want to exercise real hit
-                                        // testing, e.g. a Markdown preview link). Sending while borrowing Workspace would make the listener
-                                        // borrow it again, causing a double borrow, so borrow only the window.
-                                        if let Some(coordinates) = command.strip_prefix("click:") {
-                                            let values: Vec<f32> = coordinates
-                                                .split(',')
-                                                .filter_map(|value| value.trim().parse().ok())
-                                                .collect();
-                                            if let [x, y] = values[..] {
-                                                let position = point(px(x), px(y));
-                                                let pressed = cx.update_window(
-                                                    handle.into(),
-                                                    |_, window, cx| {
-                                                        window.dispatch_event(
-                                                            gpui::PlatformInput::MouseDown(
-                                                                gpui::MouseDownEvent {
-                                                                    button: gpui::MouseButton::Left,
-                                                                    position,
-                                                                    modifiers:
-                                                                        gpui::Modifiers::none(),
-                                                                    click_count: 1,
-                                                                    first_mouse: false,
-                                                                },
-                                                            ),
-                                                            cx,
-                                                        );
-                                                    },
-                                                );
-                                                // Insert one frame between press and release (the element that remembered the press position
-                                                // installs the release handler in the next render, the same order as a real user action).
-                                                cx.background_executor()
-                                                    .timer(std::time::Duration::from_millis(150))
-                                                    .await;
-                                                let released = cx.update_window(
-                                                    handle.into(),
-                                                    |_, window, cx| {
-                                                        window.dispatch_event(
-                                                            gpui::PlatformInput::MouseUp(
-                                                                gpui::MouseUpEvent {
-                                                                    button: gpui::MouseButton::Left,
-                                                                    position,
-                                                                    modifiers:
-                                                                        gpui::Modifiers::none(),
-                                                                    click_count: 1,
-                                                                },
-                                                            ),
-                                                            cx,
-                                                        );
-                                                    },
-                                                );
-                                                if pressed.is_err() || released.is_err() {
-                                                    break; // the window closed
-                                                }
-                                            }
-                                            continue;
-                                        }
-                                        let command = command.to_string();
-                                        let delivered =
-                                            handle.update(cx, |workspace, window, cx| {
-                                                workspace
-                                                    .debug_web_preview_probe(&command, window, cx);
-                                            });
-                                        if delivered.is_err() {
-                                            break; // the window closed
-                                        }
-                                        cx.background_executor()
-                                            .timer(std::time::Duration::from_millis(250))
-                                            .await;
-                                    }
-                                })
-                                .detach();
-                            }
-                        }
                         // Development: MYCODER_EXPLORER_PROBE="expand:src;menu:src/a.rs" drives the Explorer and the search palette
                         // (commands separated by `;` run in order; `wait:<ms>` waits in place).
                         #[cfg(debug_assertions)]
@@ -1702,42 +1596,6 @@ fn main() {
                                     });
                                 })
                                 .detach();
-                            }
-                        }
-                        // Development: MYCODER_HTML_PREVIEW_PROBE=1 shows the active .html in the OS's default WebView.
-                        if std::env::var("MYCODER_HTML_PREVIEW_PROBE")
-                            .is_ok_and(|value| value == "1")
-                        {
-                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                                cx.spawn(async move |_workspace, cx| {
-                                    cx.background_executor()
-                                        .timer(std::time::Duration::from_millis(500))
-                                        .await;
-                                    let _ = handle.update(cx, |workspace, _window, cx| {
-                                        workspace.debug_html_preview(cx);
-                                    });
-                                })
-                                .detach();
-                            }
-                        }
-                        // Development: MYCODER_HTML_PREVIEW_TOGGLE_MS=3000,9000 toggles source ⇄ preview at the given times (ms)
-                        // (offscreen verification of WebView auto-eviction → lazy recreation).
-                        if let Ok(schedule) = std::env::var("MYCODER_HTML_PREVIEW_TOGGLE_MS") {
-                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                                for delay_ms in schedule
-                                    .split(',')
-                                    .filter_map(|value| value.trim().parse::<u64>().ok())
-                                {
-                                    cx.spawn(async move |_workspace, cx| {
-                                        cx.background_executor()
-                                            .timer(std::time::Duration::from_millis(delay_ms))
-                                            .await;
-                                        let _ = handle.update(cx, |workspace, _window, cx| {
-                                            workspace.debug_html_preview_toggle(cx);
-                                        });
-                                    })
-                                    .detach();
-                                }
                             }
                         }
                         // Development: MYCODER_FORMAT_PROBE=1 runs format → save after LSP initialization (after 8s by default).

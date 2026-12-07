@@ -43,9 +43,7 @@ impl Workspace {
             // Explorer touched → target ⌘W at editor tabs (lower the Agent priority).
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _, _window, _cx| {
-                    this.select_surface(SurfaceSelection::Editor)
-                }),
+                cx.listener(|this, _, _window, _cx| this.select_surface(SurfaceSelection::Editor)),
             )
             // Clicking also focuses the Explorer. Take focus on click (release), not on mouse-down,
             // so dragging a row into the composer doesn't steal focus (gpui discards the click once
@@ -704,7 +702,7 @@ impl Workspace {
                     .skip(visible_start)
                     .map(|(column_index, dir)| {
                         // Read only the cache prebuilt by the controller refresh. A cache miss shows nothing; no I/O
-        // is performed.
+                        // is performed.
                         let entries = slot.listed_dir(dir);
                         // Path selected in this column (i.e. the next level in the chain).
                         let selected_child = chain.get(column_index + 1).cloned();
@@ -1270,19 +1268,6 @@ impl Workspace {
                     }),
                 ),
             );
-            // HTML can also open in a web tab via the built-in server (Design Mode works).
-            if !self.chat_mode() && lang::language_for_path(&path) == Some(lang::LanguageId::Html) {
-                let web_path = path.clone();
-                menu_box = menu_box.child(
-                    item("ctx-open-web-tab", i18n::t!("explorer.ctx_open_web_tab")).on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| {
-                            this.hide_context_menu(cx);
-                            this.open_static_web_tab(web_path.clone(), window, cx);
-                        }),
-                    ),
-                );
-            }
         }
         // ── Git (D16): only changed files. Discarding is irreversible, so ask for confirmation.
         // Don't offer discard for conflicted files (a human decides which side to keep; staging

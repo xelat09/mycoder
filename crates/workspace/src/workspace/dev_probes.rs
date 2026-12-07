@@ -52,7 +52,7 @@ impl Workspace {
                 }
             }
             _ => {
-        // With the right dock gone, select the Agents tab to show the Agent surface.
+                // With the right dock gone, select the Agents tab to show the Agent surface.
                 self.select_surface(SurfaceSelection::Agent);
                 self.agent_panel
                     .update(cx, |panel, cx| panel.debug_shell_probe(mode, window, cx));
@@ -107,7 +107,7 @@ impl Workspace {
                     self.open_usage_popover(anchor, false, window, cx);
                 }
                 "stats" => self.open_usage_stats(&UsageStats, window, cx),
-                    other => eprintln!("MYCODER_USAGE_PROBE: unknown command {other}"),
+                other => eprintln!("MYCODER_USAGE_PROBE: unknown command {other}"),
             }
         }
         cx.notify();
@@ -196,10 +196,7 @@ impl Workspace {
         if self.notifications.news.is_empty() {
             let statuses = self.agent_panel.read(cx).statuses();
             let demo = [
-                (
-                    TaskPhase::Blocked,
-                    Some("Allow writing to workspace.rs?"),
-                ),
+                (TaskPhase::Blocked, Some("Allow writing to workspace.rs?")),
                 (
                     TaskPhase::ReviewReady,
                     Some("All 21 tests green. Next: P2."),
@@ -255,7 +252,9 @@ impl Workspace {
             "query" => self.debug_history_query(argument, cx),
             "select" => match argument.parse::<usize>() {
                 Ok(target) => self.debug_history_select(target, cx),
-                Err(error) => eprintln!("MYCODER_HISTORY_PROBE: could not read select number: {error}"),
+                Err(error) => {
+                    eprintln!("MYCODER_HISTORY_PROBE: could not read select number: {error}")
+                }
             },
             "confirm" => self.debug_history_confirm(window, cx),
             "close" => self.close_thread_history(window, cx),
@@ -270,7 +269,9 @@ impl Workspace {
                     panel.continue_in_new_session(index, cx)
                 });
                 if !continued {
-                    eprintln!("MYCODER_HISTORY_PROBE: could not hand off (no conversation or running)");
+                    eprintln!(
+                        "MYCODER_HISTORY_PROBE: could not hand off (no conversation or running)"
+                    );
                 }
             }
             "menu" => {
@@ -460,7 +461,7 @@ impl Workspace {
                 task_space: TaskSpace::for_worktree(&worktree, Some(branch)),
                 name: SharedString::from(title.to_string()),
                 branch: Some(branch.to_string()),
-                    color,
+                color,
                 identity_color: None,
                 worktree: Rc::new(worktree),
                 explorer: ExplorerProject::default(),
@@ -1395,7 +1396,7 @@ impl Workspace {
             }
             "source" => {
                 if let Some(editor) = self.active_editor() {
-                    editor.update(cx, |editor, cx| editor.set_rendered_html(false, cx));
+                    editor.update(cx, |editor, cx| editor.set_rendered_markdown(false, cx));
                 }
             }
             "state" => {
@@ -1733,25 +1734,6 @@ impl Workspace {
     pub fn debug_markdown_preview(&mut self, cx: &mut Context<Self>) {
         if let Some(editor) = self.active_editor() {
             editor.update(cx, |editor, cx| editor.set_rendered_markdown(true, cx));
-        }
-    }
-
-    /// Development: switch an active local .html to the OS default WebView preview.
-    #[cfg(debug_assertions)]
-    pub fn debug_html_preview(&mut self, cx: &mut Context<Self>) {
-        if let Some(editor) = self.active_editor() {
-            editor.update(cx, |editor, cx| editor.set_rendered_html(true, cx));
-        }
-    }
-
-    /// Development: toggle an active .html between source ⇄ preview (offscreen verification of automatic WebView eviction).
-    #[cfg(debug_assertions)]
-    pub fn debug_html_preview_toggle(&mut self, cx: &mut Context<Self>) {
-        if let Some(editor) = self.active_editor() {
-            editor.update(cx, |editor, cx| {
-                let on = !editor.rendered_html();
-                editor.set_rendered_html(on, cx);
-            });
         }
     }
 

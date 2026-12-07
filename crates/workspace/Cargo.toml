@@ -30,8 +30,6 @@ keymap_core.workspace = true
 settings_core.workspace = true
 settings.workspace = true
 terminal_view.workspace = true
-# The PDF tab (PdfView) has the OS WebView render PDFs (no in-house PDF renderer)
-webview_view.workspace = true
 chat_core.workspace = true
 serde.workspace = true
 serde_json.workspace = true

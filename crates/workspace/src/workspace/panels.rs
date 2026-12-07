@@ -173,21 +173,13 @@ impl Workspace {
     }
 
     /// The **single entry point** for opening links from the terminal (URLs, scheme-less
-    /// `localhost:3000`, OSC 8). Currently opens in the system's default browser (to open localhost
-    /// in a mycoder preview instead, replace this spot). Reports failure with a toast.
+    /// `localhost:3000`, OSC 8). Opens in the system's default browser. Reports failure with a toast.
     pub(crate) fn open_terminal_url(
         &mut self,
         session_index: usize,
         url: &str,
         cx: &mut Context<Self>,
     ) {
-        // Open localhost dev servers in a mycoder web tab (everything else follows the same line
-        // as the default browser / `open_url`).
-        // A localhost seen in a terminal of an SSH project belongs to the remote host (R06).
-        if webview_view::localhost::normalize(url).is_some() {
-            self.open_url_from_session(session_index, url, cx);
-            return;
-        }
         if let Err(error) = crate::crash::open_url(url) {
             eprintln!("Could not open URL: {error:#}");
             let color = self

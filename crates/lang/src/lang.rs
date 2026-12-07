@@ -382,7 +382,10 @@ impl Highlighter {
     /// [`grammar`] Table language highlighter.
     fn for_grammar(language: LanguageId) -> Result<Highlighter> {
         let grammar = grammar(language).with_context(|| {
-            format!("{} is not a single grammar language", language.canonical_id())
+            format!(
+                "{} is not a single grammar language",
+                language.canonical_id()
+            )
         })?;
         Self::with_query(
             grammar.language,
@@ -1662,7 +1665,10 @@ mod multilang_tests {
         ];
         // Non-core languages are only sample-tested when their feature is on.
         #[cfg(feature = "lang-cpp")]
-        samples.push(("cpp", "class Thing { public: int value() const { return 1; } };"));
+        samples.push((
+            "cpp",
+            "class Thing { public: int value() const { return 1; } };",
+        ));
         #[cfg(feature = "lang-ruby")]
         samples.push(("rb", "def f(a)\n  a + 1\nend\n"));
         #[cfg(feature = "lang-php")]
@@ -1908,7 +1914,7 @@ mod multilang_tests {
             ],
         ));
         for (language, source, expected) in cases {
-            assert_kinds(*language, source, expected);
+            assert_kinds(language, source, expected);
         }
     }
 

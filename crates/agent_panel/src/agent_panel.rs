@@ -2563,7 +2563,7 @@ pub struct AgentPanel {
     context_picker: Option<Entity<Picker>>,
     context_picker_input: Option<Entity<EditorView>>,
     _context_picker_subscriptions: Vec<gpui::Subscription>,
-    /// Overrides for names shown on attachment chips (attachment path → name). Used for Design Mode element cutouts
+    /// Overrides for names shown on attachment chips (attachment path → name).
     /// such as "◎ button#start". Otherwise use the `context_chip_label` name.
     context_labels: HashMap<SharedString, SharedString>,
     /// Current Enter-to-send setting (shown in the send hint and toggle state; also reflected in the composer).
@@ -7188,7 +7188,7 @@ PYEOF"#;
         }
     }
 
-    /// Attach an image and show `label` on the attachment chip (a Design Mode element cutout).
+    /// Attach an image and show `label` on the attachment chip.
     /// Returns `false` if it could not be attached.
     pub fn attach_labeled_image(
         &mut self,
@@ -7209,7 +7209,7 @@ PYEOF"#;
         self.composer.read(cx).plain_text()
     }
 
-    /// Append text to the end of the composer body (e.g. Design Mode element descriptions). **Does not send** —
+    /// Append text to the end of the composer body. **Does not send** —
     /// the human reviews and sends. If there is already text, insert a blank line; can be appended repeatedly (several elements in one message).
     pub fn append_to_composer(&mut self, text: &str, cx: &mut Context<Self>) {
         let text = text.trim_end();
@@ -16136,7 +16136,7 @@ mod tests {
         );
     }
 
-    /// Design Mode elements are only appended to the composer body, not sent (the human reviews and sends).
+    /// Picked-page elements are only appended to the composer body, not sent (the human reviews and sends).
     /// Adding several elements still produces a single draft.
     #[gpui::test]
     fn design_elements_are_appended_to_the_composer_without_sending(cx: &mut gpui::TestAppContext) {
@@ -16181,7 +16181,7 @@ mod tests {
         }
     }
 
-    /// A Design Mode cutout becomes an image attachment with the element's label on the chip; removing it also removes the label.
+    /// An image attachment can carry a label on the chip; removing it also removes the label.
     #[gpui::test]
     fn labeled_images_show_their_label_on_the_chip(cx: &mut gpui::TestAppContext) {
         let settings_path = init_test_settings(cx, "design_chip");

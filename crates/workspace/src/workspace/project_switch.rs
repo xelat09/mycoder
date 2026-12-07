@@ -404,12 +404,8 @@ impl Workspace {
         }
         match self.active_editor() {
             Some(editor) => {
-                if editor.read(cx).rendered_html() {
-                    editor.update(cx, |editor, cx| editor.set_surface_active(true, true, cx));
-                } else {
-                    let handle = editor.read(cx).focus_handle(cx);
-                    window.focus(&handle, cx);
-                }
+                let handle = editor.read(cx).focus_handle(cx);
+                window.focus(&handle, cx);
             }
             None => window.focus(&self.focus_handle, cx),
         }
@@ -523,11 +519,7 @@ impl Workspace {
                     if scan_host.id() == host::LocalHost::shared().id() {
                         let seen: std::collections::HashSet<std::path::PathBuf> =
                             listed.iter().map(|(path, _)| path.clone()).collect();
-                        listed.extend(project::ignored_files_local(
-                            &scan_root,
-                            &seen,
-                            500,
-                        ));
+                        listed.extend(project::ignored_files_local(&scan_root, &seen, 500));
                     }
                     listed
                         .into_iter()
@@ -585,16 +577,18 @@ mod tests {
     /// If it's empty, no candidates appear even when text is typed in the search field.
     #[gpui::test]
     fn agent_panel_gets_project_files_for_context_picker(cx: &mut gpui::TestAppContext) {
-        let root = std::env::temp_dir().join(format!(
-            "mycoder_context_files_{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("mycoder_context_files_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("src")).unwrap();
         std::fs::write(root.join("src/main.rs"), "fn main() {}").unwrap();
         std::fs::write(root.join("README.md"), "hi").unwrap();
         let settings_path = root.join("settings.json");
-        std::fs::write(&settings_path, r#"{"onboarded":true,"agent_prewarm":false}"#).unwrap();
+        std::fs::write(
+            &settings_path,
+            r#"{"onboarded":true,"agent_prewarm":false}"#,
+        )
+        .unwrap();
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
         let (workspace, cx) = cx.add_window_view(|_window, cx| {
             super::super::Workspace::new(vec![root.clone()], theme_core::Theme::dark(), None, cx)

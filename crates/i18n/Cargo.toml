@@ -9,4 +9,4 @@ publish = false
 path = "src/i18n.rs"
 
 [dependencies]
-serde_yaml.workspace = true
+toml.workspace = true

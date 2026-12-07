@@ -1232,9 +1232,14 @@ impl Workspace {
                 })
             },
         );
-        if let Err(error) = opened {
-            eprintln!("cannot open a new window: {error}");
-        }
+        // gpui-fast: open_window returns a Task (dropping it would cancel the open), so run it to
+        // completion in the background and keep the old error log.
+        cx.spawn(async move |_this, _cx| {
+            if let Err(error) = opened.await {
+                eprintln!("cannot open a new window: {error}");
+            }
+        })
+        .detach();
     }
 
     /// Copy a path to the clipboard. Since nothing appears to happen, echo the copied value in a toast.

@@ -20,10 +20,14 @@ anyhow = "1.0.86"
 ropey = { version = "=2.0.0-beta.1", features = ["metric_lines_lf", "metric_utf16"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-serde_yaml = "0.9"
-# TOML parser used only to read MCP registrations in `~/.codex/config.toml` (MIT OR Apache-2.0; shares the
-# already-locked 0.8 line). Users' config files can contain inline tables and multiline arrays, so we do not use a
-# partial hand-written parser (silently reading something else would be worst). We never write back, so only `parse` is enabled.
+# YAML is only read from third-party formats (Warp terminal themes, SKILL.md front matter).
+# serde_yaml is archived upstream ("do not use"), so use the drop-in fork serde-yaml-ng (same 0.9 API).
+# Our own locale moved to TOML (locales/en.toml), so i18n no longer needs YAML at all.
+serde_yaml_ng = "0.10"
+# TOML parser used to read MCP registrations in `~/.codex/config.toml` (MIT OR Apache-2.0; shares the
+# already-locked 0.8 line) and the bundled locale `locales/en.toml` (i18n). Users' config files can
+# contain inline tables and multiline arrays, so we do not use a partial hand-written parser
+# (silently reading something else would be worst). We never write back, so only `parse` is enabled.
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 ignore = "0.4"
 regex = "1"

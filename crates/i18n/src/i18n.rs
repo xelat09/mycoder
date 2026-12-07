@@ -14,9 +14,9 @@
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-/// Included locale (flattened to `area.key` → string). YAML is embedded at compile time.
+/// Included locale (flattened to `area.key` → string). TOML is embedded at compile time.
 static STRINGS: LazyLock<HashMap<String, String>> =
-    LazyLock::new(|| parse_or_empty(include_str!("../../../locales/en.yml")));
+    LazyLock::new(|| parse_or_empty(include_str!("../../../locales/en.toml")));
 
 /// Translate the keys. If not, returns the key itself (the screen will not become empty).
 pub fn translate(key: &str) -> String {
@@ -32,44 +32,45 @@ fn parse_or_empty(text: &str) -> HashMap<String, String> {
     match parse_locale(text) {
         Ok(map) => map,
         Err(error) => {
-            // Detect corruption in embedded YAML with parse tests. At runtime, save to an empty map,
+            // Detect corruption in embedded TOML with parse tests. At runtime, save to an empty map,
             // t! returns the key name (screen breaks but doesn't fall). Don't shut up and crush it, just leave it on standard error.
-            eprintln!("i18n: Failed to parse locale YAML (replaced by key name): {error}");
+            eprintln!("i18n: Failed to parse locale TOML (replaced by key name): {error}");
             HashMap::new()
         }
     }
 }
 
-fn parse_locale(text: &str) -> Result<HashMap<String, String>, serde_yaml::Error> {
-    let root: serde_yaml::Value = serde_yaml::from_str(text)?;
+fn parse_locale(text: &str) -> Result<HashMap<String, String>, toml::de::Error> {
+    let root: toml::Value = toml::from_str(text)?;
     let mut flattened = HashMap::new();
     flatten("", &root, &mut flattened);
     Ok(flattened)
 }
 
-/// Flatten the nested YAML map into a dot join of `area.key`. Only scalars are used for leaves.
-fn flatten(prefix: &str, value: &serde_yaml::Value, out: &mut HashMap<String, String>) {
+/// Flatten the nested TOML map into a dot join of `area.key`. Only scalars are used for leaves.
+/// (TOML table keys are always strings, unlike YAML's, so nothing is skipped on the key side.)
+fn flatten(prefix: &str, value: &toml::Value, out: &mut HashMap<String, String>) {
     match value {
-        serde_yaml::Value::Mapping(map) => {
-            for (raw_key, child) in map {
-                let Some(segment) = raw_key.as_str() else {
-                    continue;
-                };
+        toml::Value::Table(map) => {
+            for (segment, child) in map {
                 let key = if prefix.is_empty() {
-                    segment.to_string()
+                    segment.clone()
                 } else {
                     format!("{prefix}.{segment}")
                 };
                 flatten(&key, child, out);
             }
         }
-        serde_yaml::Value::String(text) => {
+        toml::Value::String(text) => {
             out.insert(prefix.to_string(), text.clone());
         }
-        serde_yaml::Value::Number(number) => {
+        toml::Value::Integer(number) => {
             out.insert(prefix.to_string(), number.to_string());
         }
-        serde_yaml::Value::Bool(flag) => {
+        toml::Value::Float(number) => {
+            out.insert(prefix.to_string(), number.to_string());
+        }
+        toml::Value::Boolean(flag) => {
             out.insert(prefix.to_string(), flag.to_string());
         }
         _ => {}
@@ -104,14 +105,14 @@ mod tests {
 
     #[test]
     fn en_locale_parses() {
-        assert!(parse_locale(include_str!("../../../locales/en.yml")).is_ok());
+        assert!(parse_locale(include_str!("../../../locales/en.toml")).is_ok());
     }
 
     /// The only replacement spelling is `%{name}`. The `{name}` that dropped `%` appears on the UI as is,
     /// Since it bypasses the test that only looks at key matches, I play it as a way to write the value.
     #[test]
     fn placeholders_are_written_with_percent() {
-        let map = parse_locale(include_str!("../../../locales/en.yml")).expect("Can be analyzed");
+        let map = parse_locale(include_str!("../../../locales/en.toml")).expect("Can be analyzed");
         for (key, value) in &map {
             let bytes: Vec<char> = value.chars().collect();
             for (index, character) in bytes.iter().enumerate() {
@@ -127,7 +128,7 @@ mod tests {
                         || !name
                             .chars()
                             .all(|candidate| candidate.is_ascii_lowercase() || candidate == '_'),
-                    "en.yml \u{306e} {key} \u{304c} `{{{name}}}` \u{3092}\u{66f8}\u{3044}\u{3066}\u{3044}\u{308b}\u{ff08}`%{{{name}}}` \u{304c}\u{6b63}\u{3057}\u{3044}\u{7db4}\u{308a}\u{ff09}"
+                    "en.toml \u{306e} {key} \u{304c} `{{{name}}}` \u{3092}\u{66f8}\u{3044}\u{3066}\u{3044}\u{308b}\u{ff08}`%{{{name}}}` \u{304c}\u{6b63}\u{3057}\u{3044}\u{7db4}\u{308a}\u{ff09}"
                 );
             }
         }
@@ -138,18 +139,18 @@ mod tests {
     /// (WINDOWS-PORT.md "mac symbol buried in locale", 2026-10-19).
     #[test]
     fn no_mac_key_symbols_in_the_locale() {
-        let map = parse_locale(include_str!("../../../locales/en.yml")).expect("Can be analyzed");
+        let map = parse_locale(include_str!("../../../locales/en.toml")).expect("Can be analyzed");
         for (key, value) in &map {
             assert!(
                 !value.contains(['⌘', '⌃', '⌥', '⇧', '⏎', '↵', '⌫']),
-                "en.yml \u{306e} {key} \u{306b} mac \u{306e}\u{30ad}\u{30fc}\u{8a18}\u{53f7}\u{304c}\u{76f4}\u{66f8}\u{304d}\u{3055}\u{308c}\u{3066}\u{3044}\u{308b}\u{ff08}`%{{key}}` + keystroke_label \u{3067}\u{5dee}\u{3057}\u{8fbc}\u{3080}\u{ff09}: {value}"
+                "en.toml \u{306e} {key} \u{306b} mac \u{306e}\u{30ad}\u{30fc}\u{8a18}\u{53f7}\u{304c}\u{76f4}\u{66f8}\u{304d}\u{3055}\u{308c}\u{3066}\u{3044}\u{308b}\u{ff08}`%{{key}}` + keystroke_label \u{3067}\u{5dee}\u{3057}\u{8fbc}\u{3080}\u{ff09}: {value}"
             );
         }
     }
 
     #[test]
     fn nested_keys_flatten_to_dotted() {
-        let text = "explorer:\n  context:\n    open: Open\n";
+        let text = "[explorer.context]\nopen = \"Open\"\n";
         let map = parse_locale(text).expect("Can be analyzed");
         assert_eq!(
             map.get("explorer.context.open").map(String::as_str),

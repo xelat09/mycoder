@@ -963,7 +963,7 @@ mod tests {
         let prefixes = helper_session_prefixes();
         for key in ["agent.summary_prompt", "control.summary_prompt"] {
             let prompt = i18n::translate(key);
-            assert!(prompt != key, "{key} is in en.yml");
+            assert!(prompt != key, "{key} is in en.toml");
             assert!(
                 prefixes
                     .iter()

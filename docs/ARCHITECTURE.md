@@ -41,7 +41,7 @@ All 29 members of `crates/*` (`Cargo.toml:1-3`), grouped by role:
 | `keymap_core` | foundation | `keymap.json` context predicates to GPUI key bindings |
 | `ui` | foundation | Shared GPUI widgets, picker, tooltip, fonts, text links |
 | `theme_core` | foundation | Theme tokens, built-in themes, project identity/color |
-| `i18n` | foundation | Bundled `en.yml`, `t!` macro |
+| `i18n` | foundation | Bundled `en.toml`, `t!` macro |
 | `host` | OS seam | Blocking `Host` trait and `LocalHost`: FS, commands, processes, PTY |
 | `paths` | OS seam | Zero-dependency platform path authority (config/data/state/cache/runtime) |
 | `child_process` | OS seam | Single entry point for constructing child-process commands |
@@ -119,7 +119,7 @@ Tables by purpose (`crates/storage/src/storage.rs:3081-3480`):
 
 Settings merge deeply defaults → user `settings.json` → the repository's `.mycoder/settings.json` (`settings_core::SettingsStore::load`). `USER_ONLY_KEYS` (connections, agent servers, MCP, permission defaults, shell settings, Captain, connectors, `chat`, `oneshot_templates`, …) are stripped from the project layer before merging and reported in `ignored_project_keys` (`crates/settings_core/src/settings_core.rs:968-983,1046-1090`). Writers only touch user files.
 
-i18n is a thin crate embedding `locales/en.yml` with `include_str!`, flattening nested YAML to `area.key`; `i18n::t!` interpolates `%{name}` and falls back to the key (`crates/i18n/src/i18n.rs:17-24,84-99`). English is the only bundled locale; another locale is added as `locales/xx.yml` plus registration.
+i18n is a thin crate embedding `locales/en.toml` with `include_str!`, flattening nested tables to `area.key`; `i18n::t!` interpolates `%{name}` and falls back to the key (`crates/i18n/src/i18n.rs:17-24,84-99`). English is the only bundled locale; another locale is added as `locales/xx.toml` plus registration.
 
 ## Pointers
 

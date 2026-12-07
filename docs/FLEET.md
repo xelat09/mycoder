@@ -9,7 +9,7 @@ Fleet runs one flow on one screen: create a Task (= worktree), watch it, judge i
 - Integrating into the integration target happens only through an explicit human action. Captain cannot integrate or approve.
 - No Git/DB/Host I/O during render: data is fetched in the background and held in controllers.
 - Color is identity; state is shape, motion, and surface. Do not collapse Task phase, thread activity, and Git health into one enum.
-- The only bundled locale is `locales/en.yml`.
+- The only bundled locale is `locales/en.toml`.
 
 ## 2. Product model
 
@@ -105,7 +105,7 @@ Windows/Linux forms; `⌘`→`Ctrl`, `⌥`→`Alt`, `⌃`→`Ctrl`. Inside a ter
 
 ## 8. i18n keys
 
-Only keys present in `locales/en.yml` are used. Fleet: `fleet.new_task`, `fleet.new_task_hint`, `fleet.new_task_start`, `fleet.new_task_details`, `fleet.new_task_branch_label`, `fleet.new_task_base_label`, `fleet.new_task_fanout`, `fleet.phase_working/blocked/failed/review/integrated`, `fleet.next_allow/next_answer/next_fix/next_review/next_resolve`, `control.integrate`, `fleet.stage_columns/stage_one/stage_two/stage_three`, `fleet.tab_diff/tab_terminal/tab_files/tab_add_thread/tab_add_terminal`, `fleet.integration_row/integration_sub/tasks_count/asked`, `fleet.tokens_total/tokens_total_tip`, `fleet.filter_placeholder/filter_none/sort_rail/sort_recent/sort_attention`, `fleet.selection_count/selection_rest_tip/selection_stage/selection_cleanup`, `fleet.external_header/external_tip/external_adopt/worktree_vanished/worktree_forget`, `fleet.creating_*`, `fleet.cleanup_*`. Captain: `captain.title/appoint/appoint_tab/log/role/facts/recent/wake_header/wake_omitted`, `captain.proposal_title/goal/done_when/scope/approve/reject`, `captain.recommend_allow/deny/ask_human/card/news/reply`, `captain.seat_denied/seat_violation/seat_violation_news`. Attention still uses `control.queue` and `control.next_badge`.
+Only keys present in `locales/en.toml` are used. Fleet: `fleet.new_task`, `fleet.new_task_hint`, `fleet.new_task_start`, `fleet.new_task_details`, `fleet.new_task_branch_label`, `fleet.new_task_base_label`, `fleet.new_task_fanout`, `fleet.phase_working/blocked/failed/review/integrated`, `fleet.next_allow/next_answer/next_fix/next_review/next_resolve`, `control.integrate`, `fleet.stage_columns/stage_one/stage_two/stage_three`, `fleet.tab_diff/tab_terminal/tab_files/tab_add_thread/tab_add_terminal`, `fleet.integration_row/integration_sub/tasks_count/asked`, `fleet.tokens_total/tokens_total_tip`, `fleet.filter_placeholder/filter_none/sort_rail/sort_recent/sort_attention`, `fleet.selection_count/selection_rest_tip/selection_stage/selection_cleanup`, `fleet.external_header/external_tip/external_adopt/worktree_vanished/worktree_forget`, `fleet.creating_*`, `fleet.cleanup_*`. Captain: `captain.title/appoint/appoint_tab/log/role/facts/recent/wake_header/wake_omitted`, `captain.proposal_title/goal/done_when/scope/approve/reject`, `captain.recommend_allow/deny/ask_human/card/news/reply`, `captain.seat_denied/seat_violation/seat_violation_news`. Attention still uses `control.queue` and `control.next_badge`.
 
 ## 9. CLI, MCP, and storage reference
 

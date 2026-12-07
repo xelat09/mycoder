@@ -515,18 +515,27 @@ fn default_window_size() -> gpui::Size<gpui::Pixels> {
 }
 
 /// Open windows according to the plan (shared by startup and reopening from the Dock). Windows after the first are slightly offset, and
-/// the last one (main window = most recently touched) is opened last and brought forward. Returns the main window.
+/// the last one (main window = most recently touched) is opened last and brought forward. `on_primary` is called with that window once it
+/// has actually opened (gpui-fast: `open_window` returns a Task — dropping it would cancel the open — so the restore runs in the task's
+/// continuation instead of inline).
 fn open_planned_windows(
     plans: Vec<WindowPlan>,
     storage: Option<storage::Storage>,
     theme: theme_core::Theme,
+    on_primary: Option<Box<dyn FnOnce(gpui::WindowHandle<Workspace>, &mut App)>>,
     cx: &mut App,
-) -> Option<gpui::WindowHandle<Workspace>> {
+) {
     let bounds = Bounds::centered(None, default_window_size(), cx);
-    let mut primary_window = None;
+    let mut on_primary = on_primary;
+    let window_count = plans.len();
     for (index, plan) in plans.into_iter().enumerate() {
         let offset = px(28.0 * index as f32);
         let plan_bounds = Bounds::new(bounds.origin + point(offset, offset), bounds.size);
+        let on_primary = if index + 1 == window_count {
+            on_primary.take()
+        } else {
+            None
+        };
         // The outer Some means "the decision to open the DB is already made in main". With storage=None, Workspace
         // does not open it a second time, avoiding a repeat of the same exclusive-lock error.
         let persistence = Some(WindowPersistence {
@@ -566,28 +575,36 @@ fn open_planned_windows(
                 })
             },
         );
-        let handle = match opened {
-            Ok(handle) => handle,
-            Err(error) => {
-                eprintln!("cannot open a window: {error}");
-                continue;
+        // gpui-fast: `open_window` returns a Task (dropping it would cancel the open), so the restore
+        // runs in the task's continuation and the primary handle reaches `on_primary` there.
+        let open_files = plan.open_files;
+        let layout_payload = plan.layout_payload;
+        cx.spawn(async move |cx| {
+            let handle = match opened.await {
+                Ok(handle) => handle,
+                Err(error) => {
+                    eprintln!("cannot open a window: {error}");
+                    return;
+                }
+            };
+            if let Err(error) = handle.update(cx, |workspace, window, cx| {
+                workspace.restore_open_file(&open_files, window, cx);
+                if let Some(payload) = &layout_payload {
+                    workspace.restore_window_state(payload, cx);
+                }
+                workspace.check_hot_exit_restore(cx);
+                let focus = workspace.focus_handle(cx);
+                window.focus(&focus, cx);
+                start_control_ipc_for_window(window, cx);
+            }) {
+                eprintln!("initialization failed: {error}");
             }
-        };
-        if let Err(error) = handle.update(cx, |workspace, window, cx| {
-            workspace.restore_open_file(&plan.open_files, window, cx);
-            if let Some(payload) = &plan.layout_payload {
-                workspace.restore_window_state(payload, cx);
+            if let Some(on_primary) = on_primary {
+                cx.update(|cx| on_primary(handle, cx));
             }
-            workspace.check_hot_exit_restore(cx);
-            let focus = workspace.focus_handle(cx);
-            window.focus(&focus, cx);
-            start_control_ipc_for_window(window, cx);
-        }) {
-            eprintln!("initialization failed: {error}");
-        }
-        primary_window = Some(handle);
+        })
+        .detach();
     }
-    primary_window
 }
 
 /// Convert a file URL from LaunchServices back to an OS path (also decodes spaces, non-ASCII characters, and #).
@@ -626,9 +643,7 @@ fn reopen_windows(cx: &mut App) {
         plans.push(current_directory_plan());
     }
     let theme = resolve_theme(cx);
-    if open_planned_windows(plans, storage, theme, cx).is_none() {
-        eprintln!("cannot reopen a window from the Dock");
-    }
+    open_planned_windows(plans, storage, theme, None, cx);
     cx.activate(true);
 }
 
@@ -791,20 +806,10 @@ fn main() {
         cx.set_global(workspace::AppStorage(storage.clone()));
 
         stage(&startup, "before_open_window");
-        let Some(window) = open_planned_windows(plans, storage.clone(), theme, cx) else {
-            eprintln!("cannot open any window");
-            return;
-        };
-
-        // ⌘Q / the menu's "Quit". Confirm if agents or terminals are running; otherwise quit immediately
-        // (`workspace::request_quit`). Cleanup on exit (discarding hot exit, tidying window sessions) is handled by
-        // `workspace::quit_now`.
-        // Quit arrives during action dispatch (while updating the frontmost window), so step out once before deciding,
-        // to make that window readable again (counting without stepping out cannot see the frontmost window).
-        cx.on_action(|_: &Quit, cx: &mut App| cx.defer(workspace::request_quit));
-
+        // gpui-fast: `open_window` completes asynchronously, so the development probes (and the
+        // screenshot capture) run once the primary (= last) window has actually opened.
         #[cfg(debug_assertions)]
-        {
+        let on_primary: Option<Box<dyn FnOnce(gpui::WindowHandle<Workspace>, &mut App)>> = {
             // Development: MYCODER_OPEN_TABS=a.rs,b.rs,… opens multiple tabs in the active project (multi-tab verification).
             let extra_tabs = std::env::var("MYCODER_OPEN_TABS").ok().map(|value| {
                 let root = sources
@@ -817,29 +822,926 @@ fn main() {
                     .map(|entry| root.join(entry))
                     .collect::<Vec<_>>()
             });
-            if let Err(error) = window.update(cx, |workspace, window, cx| {
-                // Development: MYCODER_NAMING_CONFIRM=1 confirms the naming input with Enter after 1s (file creation verification).
-                if std::env::var_os("MYCODER_NAMING_CONFIRM").is_some() {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(1000))
-                                .await;
-                            let _ = handle.update(cx, |workspace, window, cx| {
-                                workspace.debug_confirm_naming(window, cx);
-                            });
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_RENAME_PROBE="row:col:newname" runs rename (after 8s by default).
-                if let Ok(probe) = std::env::var("MYCODER_RENAME_PROBE") {
-                    let parts: Vec<&str> = probe.splitn(3, ':').collect();
-                    if let [row, column, name] = parts[..] {
-                        if let (Ok(row), Ok(column)) =
-                            (row.parse::<usize>(), column.parse::<usize>())
+            Some(Box::new(
+                move |window: gpui::WindowHandle<Workspace>, cx: &mut App| {
+                    if let Err(error) = window.update(cx, |workspace, window, cx| {
+                        // Development: MYCODER_NAMING_CONFIRM=1 confirms the naming input with Enter after 1s (file creation verification).
+                        if std::env::var_os("MYCODER_NAMING_CONFIRM").is_some() {
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(1000))
+                                        .await;
+                                    let _ = handle.update(cx, |workspace, window, cx| {
+                                        workspace.debug_confirm_naming(window, cx);
+                                    });
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_RENAME_PROBE="row:col:newname" runs rename (after 8s by default).
+                        if let Ok(probe) = std::env::var("MYCODER_RENAME_PROBE") {
+                            let parts: Vec<&str> = probe.splitn(3, ':').collect();
+                            if let [row, column, name] = parts[..] {
+                                if let (Ok(row), Ok(column)) =
+                                    (row.parse::<usize>(), column.parse::<usize>())
+                                {
+                                    let name = name.to_string();
+                                    if let Some(handle) =
+                                        window.window_handle().downcast::<Workspace>()
+                                    {
+                                        let delay_ms = std::env::var("MYCODER_TYPE_PROBE_DELAY_MS")
+                                            .ok()
+                                            .and_then(|value| value.parse::<u64>().ok())
+                                            .unwrap_or(8000);
+                                        cx.spawn(async move |_workspace, cx| {
+                                            cx.background_executor()
+                                                .timer(std::time::Duration::from_millis(delay_ms))
+                                                .await;
+                                            let _ = handle.update(cx, |workspace, window, cx| {
+                                                workspace.debug_rename_probe(
+                                                    row, column, name, window, cx,
+                                                );
+                                            });
+                                        })
+                                        .detach();
+                                    }
+                                }
+                            }
+                        }
+                        // Development: MYCODER_INLINE_PROBE="<instruction>" selects all → ⌘I → run (after 2s, M12-8).
+                        // With MYCODER_INLINE_ACCEPT=1, wait for the suggestion and apply + save (accept round trip).
+                        if let Ok(instruction) = std::env::var("MYCODER_INLINE_PROBE") {
+                            if !instruction.trim().is_empty() {
+                                let accept = std::env::var("MYCODER_INLINE_ACCEPT")
+                                    .is_ok_and(|value| value == "1");
+                                if let Some(handle) = window.window_handle().downcast::<Workspace>()
+                                {
+                                    cx.spawn(async move |_workspace, cx| {
+                                        cx.background_executor()
+                                            .timer(std::time::Duration::from_millis(2000))
+                                            .await;
+                                        let _ = handle.update(cx, |workspace, window, cx| {
+                                            workspace.debug_inline_probe(
+                                                instruction,
+                                                accept,
+                                                window,
+                                                cx,
+                                            );
+                                        });
+                                    })
+                                    .detach();
+                                }
+                            }
+                        }
+                        // Development: MYCODER_SWITCHER_PROBE=<ms>[;<filter>] opens the ⌘O switcher (M12-12 render
+                        // verification; combined with ACP_PROBE it also captures running dots). After `;` is text typed once open
+                        // (to capture the selected row's destination lighting up on the rail, 2026-10-01).
+                        if let Ok(probe) = std::env::var("MYCODER_SWITCHER_PROBE") {
+                            let (delay, query) = match probe.split_once(';') {
+                                Some((delay, query)) => {
+                                    (delay.to_string(), Some(query.to_string()))
+                                }
+                                None => (probe, None),
+                            };
+                            if let Ok(delay_ms) = delay.parse::<u64>() {
+                                if let Some(handle) = window.window_handle().downcast::<Workspace>()
+                                {
+                                    cx.spawn(async move |_workspace, cx| {
+                                        cx.background_executor()
+                                            .timer(std::time::Duration::from_millis(delay_ms))
+                                            .await;
+                                        let _ = handle.update(cx, |workspace, window, cx| {
+                                            workspace.debug_open_switcher(
+                                                query.as_deref(),
+                                                window,
+                                                cx,
+                                            );
+                                        });
+                                    })
+                                    .detach();
+                                }
+                            }
+                        }
+                        // Development: MYCODER_LAUNCHER_PROBE=<ms>[;<filter>] opens the rail's "+" launcher
+                        // (render verification of filtering in the input field and recent items). After `;` is text to type into the field.
+                        if let Ok(probe) = std::env::var("MYCODER_LAUNCHER_PROBE") {
+                            let (delay, query) = match probe.split_once(';') {
+                                Some((delay, query)) => {
+                                    (delay.to_string(), Some(query.to_string()))
+                                }
+                                None => (probe, None),
+                            };
+                            if let Ok(delay_ms) = delay.parse::<u64>() {
+                                if let Some(handle) = window.window_handle().downcast::<Workspace>()
+                                {
+                                    cx.spawn(async move |_workspace, cx| {
+                                        cx.background_executor()
+                                            .timer(std::time::Duration::from_millis(delay_ms))
+                                            .await;
+                                        let _ = handle.update(cx, |workspace, window, cx| {
+                                            workspace.debug_open_launcher(
+                                                query.as_deref(),
+                                                window,
+                                                cx,
+                                            );
+                                        });
+                                    })
+                                    .detach();
+                                }
+                            }
+                        }
+                        // Development: MYCODER_FLASH_PROBE=<ms> repeatedly shows the project-switch flash
+                        // (loops at <ms> intervals so offscreen capture can catch it at any time; render verification only).
+                        if let Ok(interval) = std::env::var("MYCODER_FLASH_PROBE") {
+                            if let Ok(interval_ms) = interval.parse::<u64>() {
+                                if let Some(handle) = window.window_handle().downcast::<Workspace>()
+                                {
+                                    cx.spawn(async move |_workspace, cx| loop {
+                                        cx.background_executor()
+                                            .timer(std::time::Duration::from_millis(interval_ms))
+                                            .await;
+                                        if handle
+                                            .update(cx, |workspace, _window, cx| {
+                                                workspace.debug_project_flash(cx);
+                                            })
+                                            .is_err()
+                                        {
+                                            break;
+                                        }
+                                    })
+                                    .detach();
+                                }
+                            }
+                        }
+                        // Development: MYCODER_TAB_RENAME_PROBE=1 opens the Agent tab rename modal (after 2s, #4 render verification).
+                        if std::env::var("MYCODER_TAB_RENAME_PROBE").is_ok_and(|value| value == "1")
                         {
-                            let name = name.to_string();
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(2000))
+                                        .await;
+                                    let _ = handle.update(cx, |workspace, _window, cx| {
+                                        workspace.debug_tab_rename(cx);
+                                    });
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_TEAROFF_PROBE=1 directly drives a simulated tear-off (after 2s, mechanical verification of new-window creation).
+                        if std::env::var("MYCODER_TEAROFF_PROBE").is_ok_and(|value| value == "1") {
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(2000))
+                                        .await;
+                                    let _ = handle.update(cx, |workspace, window, cx| {
+                                        workspace.debug_tear_off(window, cx);
+                                    });
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_ACTIVITY_PROBE=1 seeds states on threads (after 2s, render verification of status display, #).
+                        if std::env::var("MYCODER_ACTIVITY_PROBE").is_ok_and(|value| value == "1") {
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(2000))
+                                        .await;
+                                    let _ = handle.update(cx, |workspace, _window, cx| {
+                                        workspace.debug_set_activities(cx);
+                                    });
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_QUESTION_PROBE=<ms> opens Fleet after <ms> and delivers a question to a thread
+                        // (O12: captures whether awaiting a question shows as needs-attention, toast, and status bar).
+                        if let Some(delay_ms) = std::env::var("MYCODER_QUESTION_PROBE")
+                            .ok()
+                            .and_then(|value| value.parse::<u64>().ok())
+                        {
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(delay_ms))
+                                        .await;
+                                    if let Err(error) =
+                                        handle.update(cx, |workspace, window, cx| {
+                                            workspace.debug_question_probe(window, cx);
+                                        })
+                                    {
+                                        eprintln!("question probe: {error:#}");
+                                    }
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_QUIT_PROBE=<ms> hits the same entry point as ⌘Q after <ms> (captures the O4 confirmation).
+                        // If nothing is running it really quits, so combine with MYCODER_ACTIVITY_PROBE=1.
+                        if let Some(delay_ms) = std::env::var("MYCODER_QUIT_PROBE")
+                            .ok()
+                            .and_then(|value| value.parse::<u64>().ok())
+                        {
+                            cx.spawn(async move |_workspace, cx| {
+                                cx.background_executor()
+                                    .timer(std::time::Duration::from_millis(delay_ms))
+                                    .await;
+                                cx.update(workspace::request_quit);
+                            })
+                            .detach();
+                        }
+                        // Development: MYCODER_CONTROL_PROBE=1 synthesizes the Control tab acceptance scenario (5 simulated TaskSpaces, P3).
+                        if std::env::var("MYCODER_CONTROL_PROBE").is_ok_and(|value| value == "1") {
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(2000))
+                                        .await;
+                                    let _ = handle.update(cx, |workspace, _window, cx| {
+                                        workspace.debug_seed_control(cx);
+                                    });
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_FLEET_PROBE=<menu|menu-armed|terminal|tall|close-all> drives Fleet's
+                        // cleanup UI / bottom dock (acceptance verification of 2026-07-27). Run after CONTROL_PROBE.
+                        if let Ok(probe) = std::env::var("MYCODER_FLEET_PROBE") {
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(2600))
+                                        .await;
+                                    let _ = handle.update(cx, |workspace, window, cx| {
+                                        workspace.debug_fleet_probe(&probe, window, cx);
+                                    });
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_WORKTREE_DELETE_PROBE=worktree|branch opens the deletion confirmation dialog.
+                        if let Ok(mode) = std::env::var("MYCODER_WORKTREE_DELETE_PROBE") {
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(2600))
+                                        .await;
+                                    let _ = handle.update(cx, |workspace, window, cx| {
+                                        workspace.debug_worktree_delete(&mode, window, cx);
+                                    });
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_REVIEW_PROBE="open;wait:1500;expand" drives the change review
+                        // (commands separated by `;` run in order; `wait:<ms>` waits in place). Run after FLEET_PROBE.
+                        #[cfg(debug_assertions)]
+                        if let Ok(script) = std::env::var("MYCODER_REVIEW_PROBE") {
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(3200))
+                                        .await;
+                                    for command in script.split(';').map(str::trim) {
+                                        if let Some(milliseconds) = command.strip_prefix("wait:") {
+                                            let milliseconds =
+                                                milliseconds.parse::<u64>().unwrap_or(500);
+                                            cx.background_executor()
+                                                .timer(std::time::Duration::from_millis(
+                                                    milliseconds,
+                                                ))
+                                                .await;
+                                            continue;
+                                        }
+                                        let command = command.to_string();
+                                        if let Err(error) =
+                                            handle.update(cx, |workspace, window, cx| {
+                                                workspace.debug_review_probe(&command, window, cx);
+                                            })
+                                        {
+                                            eprintln!("review probe: {error:#}");
+                                        }
+                                        cx.background_executor()
+                                            .timer(std::time::Duration::from_millis(250))
+                                            .await;
+                                    }
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_CHAT_PROBE="open;seed;wait:800;state" drives Chat mode
+                        // (commands separated by `;` run in order; `wait:<ms>` waits in place).
+                        #[cfg(debug_assertions)]
+                        if let Ok(script) = std::env::var("MYCODER_CHAT_PROBE") {
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(1800))
+                                        .await;
+                                    for command in script.split(';').map(str::trim) {
+                                        if let Some(milliseconds) = command.strip_prefix("wait:") {
+                                            let milliseconds =
+                                                milliseconds.parse::<u64>().unwrap_or(500);
+                                            cx.background_executor()
+                                                .timer(std::time::Duration::from_millis(
+                                                    milliseconds,
+                                                ))
+                                                .await;
+                                            continue;
+                                        }
+                                        let command = command.to_string();
+                                        let _ = handle.update(cx, |workspace, window, cx| {
+                                            workspace.debug_chat_probe(&command, window, cx);
+                                        });
+                                        cx.background_executor()
+                                            .timer(std::time::Duration::from_millis(250))
+                                            .await;
+                                    }
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_GIT_PROBE="open;row:0;type:fix;commit;wait:800;details" drives the Source Control
+                        // panel (commands separated by `;` run in order; `wait:<ms>` waits in place).
+                        #[cfg(debug_assertions)]
+                        if let Ok(script) = std::env::var("MYCODER_GIT_PROBE") {
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(1800))
+                                        .await;
+                                    for command in script.split(';').map(str::trim) {
+                                        if let Some(milliseconds) = command.strip_prefix("wait:") {
+                                            let milliseconds =
+                                                milliseconds.parse::<u64>().unwrap_or(500);
+                                            cx.background_executor()
+                                                .timer(std::time::Duration::from_millis(
+                                                    milliseconds,
+                                                ))
+                                                .await;
+                                            continue;
+                                        }
+                                        let command = command.to_string();
+                                        let _ = handle.update(cx, |workspace, window, cx| {
+                                            workspace.debug_git_probe(&command, window, cx);
+                                        });
+                                        cx.background_executor()
+                                            .timer(std::time::Duration::from_millis(250))
+                                            .await;
+                                    }
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_TERMINAL_PROBE="open;wait:1500;select:1,0-1,30;find:hit" drives the terminal in the bottom
+                        // dock (commands separated by `;` run in order; `wait:<ms>` waits in place). To send text to the terminal,
+                        // combine it with MYCODER_TERM_SCRIPT (statements run by sh at startup).
+                        #[cfg(debug_assertions)]
+                        if let Ok(script) = std::env::var("MYCODER_TERMINAL_PROBE") {
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(600))
+                                        .await;
+                                    for command in script.split(';').map(str::trim) {
+                                        if let Some(milliseconds) = command.strip_prefix("wait:") {
+                                            let milliseconds =
+                                                milliseconds.parse::<u64>().unwrap_or(500);
+                                            cx.background_executor()
+                                                .timer(std::time::Duration::from_millis(
+                                                    milliseconds,
+                                                ))
+                                                .await;
+                                            continue;
+                                        }
+                                        let command = command.to_string();
+                                        if let Err(error) =
+                                            handle.update(cx, |workspace, window, cx| {
+                                                workspace
+                                                    .debug_terminal_probe(&command, window, cx);
+                                            })
+                                        {
+                                            eprintln!("TERMINAL_PROBE: no window: {error:#}");
+                                        }
+                                        cx.background_executor()
+                                            .timer(std::time::Duration::from_millis(250))
+                                            .await;
+                                    }
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_WEB_PREVIEW_PROBE="open:http://127.0.0.1:8000/;wait:1500;state" drives
+                        // a Web tab (commands separated by `;`; when a command contains newlines, use newline separation, so `eval:` can contain `;`.
+                        // `wait:<ms>` waits in place). WKWebView content does not appear in offscreen images, so verify it from
+                        // the page side via the result of `eval:` (stderr).
+                        #[cfg(debug_assertions)]
+                        if let Ok(script) = std::env::var("MYCODER_WEB_PREVIEW_PROBE") {
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(1800))
+                                        .await;
+                                    let separator = if script.contains('\n') { '\n' } else { ';' };
+                                    for command in script.split(separator).map(str::trim) {
+                                        if command.is_empty() {
+                                            continue;
+                                        }
+                                        if let Some(milliseconds) = command.strip_prefix("wait:") {
+                                            let milliseconds =
+                                                milliseconds.parse::<u64>().unwrap_or(500);
+                                            cx.background_executor()
+                                                .timer(std::time::Duration::from_millis(
+                                                    milliseconds,
+                                                ))
+                                                .await;
+                                            continue;
+                                        }
+                                        // `click:<x>,<y>` = send a click at window coordinates (logical px) (when you want to exercise real hit
+                                        // testing, e.g. a Markdown preview link). Sending while borrowing Workspace would make the listener
+                                        // borrow it again, causing a double borrow, so borrow only the window.
+                                        if let Some(coordinates) = command.strip_prefix("click:") {
+                                            let values: Vec<f32> = coordinates
+                                                .split(',')
+                                                .filter_map(|value| value.trim().parse().ok())
+                                                .collect();
+                                            if let [x, y] = values[..] {
+                                                let position = point(px(x), px(y));
+                                                let pressed = cx.update_window(
+                                                    handle.into(),
+                                                    |_, window, cx| {
+                                                        window.dispatch_event(
+                                                            gpui::PlatformInput::MouseDown(
+                                                                gpui::MouseDownEvent {
+                                                                    button: gpui::MouseButton::Left,
+                                                                    position,
+                                                                    modifiers:
+                                                                        gpui::Modifiers::none(),
+                                                                    click_count: 1,
+                                                                    first_mouse: false,
+                                                                },
+                                                            ),
+                                                            cx,
+                                                        );
+                                                    },
+                                                );
+                                                // Insert one frame between press and release (the element that remembered the press position
+                                                // installs the release handler in the next render, the same order as a real user action).
+                                                cx.background_executor()
+                                                    .timer(std::time::Duration::from_millis(150))
+                                                    .await;
+                                                let released = cx.update_window(
+                                                    handle.into(),
+                                                    |_, window, cx| {
+                                                        window.dispatch_event(
+                                                            gpui::PlatformInput::MouseUp(
+                                                                gpui::MouseUpEvent {
+                                                                    button: gpui::MouseButton::Left,
+                                                                    position,
+                                                                    modifiers:
+                                                                        gpui::Modifiers::none(),
+                                                                    click_count: 1,
+                                                                },
+                                                            ),
+                                                            cx,
+                                                        );
+                                                    },
+                                                );
+                                                if pressed.is_err() || released.is_err() {
+                                                    break; // the window closed
+                                                }
+                                            }
+                                            continue;
+                                        }
+                                        let command = command.to_string();
+                                        let delivered =
+                                            handle.update(cx, |workspace, window, cx| {
+                                                workspace
+                                                    .debug_web_preview_probe(&command, window, cx);
+                                            });
+                                        if delivered.is_err() {
+                                            break; // the window closed
+                                        }
+                                        cx.background_executor()
+                                            .timer(std::time::Duration::from_millis(250))
+                                            .await;
+                                    }
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_EXPLORER_PROBE="expand:src;menu:src/a.rs" drives the Explorer and the search palette
+                        // (commands separated by `;` run in order; `wait:<ms>` waits in place).
+                        #[cfg(debug_assertions)]
+                        if let Ok(script) = std::env::var("MYCODER_EXPLORER_PROBE") {
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(1800))
+                                        .await;
+                                    for command in script.split(';').map(str::trim) {
+                                        if let Some(milliseconds) = command.strip_prefix("wait:") {
+                                            let milliseconds =
+                                                milliseconds.parse::<u64>().unwrap_or(500);
+                                            cx.background_executor()
+                                                .timer(std::time::Duration::from_millis(
+                                                    milliseconds,
+                                                ))
+                                                .await;
+                                            continue;
+                                        }
+                                        let command = command.to_string();
+                                        if let Err(error) =
+                                            handle.update(cx, |workspace, window, cx| {
+                                                workspace
+                                                    .debug_explorer_probe(&command, window, cx);
+                                            })
+                                        {
+                                            eprintln!("EXPLORER_PROBE: no window: {error:#}");
+                                            return;
+                                        }
+                                        cx.background_executor()
+                                            .timer(std::time::Duration::from_millis(250))
+                                            .await;
+                                    }
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_AGENT_FULLSCREEN_PROBE=1 drives the AI full-screen mode (⌘⇧⏎).
+                        if std::env::var("MYCODER_AGENT_FULLSCREEN_PROBE")
+                            .is_ok_and(|value| value == "1")
+                        {
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(2600))
+                                        .await;
+                                    let _ = handle.update(cx, |workspace, window, cx| {
+                                        workspace.debug_agent_full_screen(window, cx);
+                                    });
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_HISTORY_PROBE="seed;open;query:rope" drives thread history (⌘⇧H, O15)
+                        // (after 2s; commands separated by `;` run in order; `wait:<ms>` waits in place). `1` = just open.
+                        #[cfg(debug_assertions)]
+                        if let Ok(script) = std::env::var("MYCODER_HISTORY_PROBE") {
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(2000))
+                                        .await;
+                                    for command in script.split(';').map(str::trim) {
+                                        if command.is_empty() {
+                                            continue;
+                                        }
+                                        if let Some(milliseconds) = command.strip_prefix("wait:") {
+                                            let milliseconds =
+                                                milliseconds.parse::<u64>().unwrap_or(500);
+                                            cx.background_executor()
+                                                .timer(std::time::Duration::from_millis(
+                                                    milliseconds,
+                                                ))
+                                                .await;
+                                            continue;
+                                        }
+                                        let command = command.to_string();
+                                        if let Err(error) =
+                                            handle.update(cx, |workspace, window, cx| {
+                                                workspace.debug_history_probe(&command, window, cx);
+                                            })
+                                        {
+                                            eprintln!(
+                                                "MYCODER_HISTORY_PROBE: no window: {error:#}"
+                                            );
+                                        }
+                                        cx.background_executor()
+                                            .timer(std::time::Duration::from_millis(250))
+                                            .await;
+                                    }
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_TERM_LINK_PROBE="path:line" opens the terminal and fires a link-click-equivalent
+                        // event directly (verifies the emit → jump wiring, M13; coordinate-to-link hit testing is manual).
+                        if let Ok(probe) = std::env::var("MYCODER_TERM_LINK_PROBE") {
+                            if let Some((path, line)) = probe.rsplit_once(':') {
+                                if let (path, Ok(line)) = (path.to_string(), line.parse::<u32>()) {
+                                    if let Some(handle) =
+                                        window.window_handle().downcast::<Workspace>()
+                                    {
+                                        cx.spawn(async move |_workspace, cx| {
+                                            cx.background_executor()
+                                                .timer(std::time::Duration::from_millis(2500))
+                                                .await;
+                                            let _ = handle.update(cx, |workspace, window, cx| {
+                                                workspace
+                                                    .debug_terminal_link(path, line, window, cx);
+                                            });
+                                        })
+                                        .detach();
+                                    }
+                                }
+                            }
+                        }
+                        // Development: MYCODER_PALETTE_PROBE="<query>" opens ⌘⇧P (after 2s, M13 render verification).
+                        // With MYCODER_PALETTE_CONFIRM=1, confirm the first candidate (all the way through dispatch).
+                        if let Ok(query) = std::env::var("MYCODER_PALETTE_PROBE") {
+                            let confirm =
+                                std::env::var("MYCODER_PALETTE_CONFIRM").is_ok_and(|v| v == "1");
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(2000))
+                                        .await;
+                                    let _ = handle.update(cx, |workspace, window, cx| {
+                                        workspace.debug_palette_probe(query, confirm, window, cx);
+                                    });
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_CONTEXT_PICKER=1 opens the Agents + context picker (render verification).
+                        #[cfg(debug_assertions)]
+                        if std::env::var("MYCODER_CONTEXT_PICKER").is_ok_and(|v| v == "1") {
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(2000))
+                                        .await;
+                                    let _ = handle.update(cx, |workspace, window, cx| {
+                                        workspace.debug_open_context_picker(window, cx);
+                                    });
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_SLASH_PROBE="/co" types into the Agent panel's composer to open `/` completion
+                        // (after 2s, O2 render verification). MYCODER_SLASH_PROBE_FAKE=1 uses a fake command list
+                        // (otherwise the real list comes from a pre-attached session; nothing is sent).
+                        #[cfg(debug_assertions)]
+                        if let Ok(text) = std::env::var("MYCODER_SLASH_PROBE") {
+                            let fake =
+                                std::env::var("MYCODER_SLASH_PROBE_FAKE").is_ok_and(|v| v == "1");
+                            let delay_ms = std::env::var("MYCODER_SLASH_PROBE_DELAY_MS")
+                                .ok()
+                                .and_then(|value| value.parse::<u64>().ok())
+                                .unwrap_or(2000);
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(delay_ms))
+                                        .await;
+                                    if let Err(error) =
+                                        handle.update(cx, |workspace, window, cx| {
+                                            workspace.debug_slash_probe(&text, fake, window, cx);
+                                        })
+                                    {
+                                        eprintln!("MYCODER_SLASH_PROBE: no window: {error:#}");
+                                    }
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_SHELL_PROBE=1|expanded runs the composer's `!` (shell mode, #37)
+                        // through the real path and captures the `!` line, hints, and intended chip (after 2s).
+                        #[cfg(debug_assertions)]
+                        if let Ok(mode) = std::env::var("MYCODER_SHELL_PROBE") {
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(2000))
+                                        .await;
+                                    if let Err(error) =
+                                        handle.update(cx, |workspace, window, cx| {
+                                            workspace.debug_shell_probe(&mode, window, cx);
+                                        })
+                                    {
+                                        eprintln!("MYCODER_SHELL_PROBE: no window: {error:#}");
+                                    }
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_USAGE_PROBE="limits;codex;seed;popover" assembles the usage display (O11)
+                        // (after 2s). Rate limits go through the thread's on_event; Codex values are set without starting app-server.
+                        // `seed` writes to the DB only when isolated via MYCODER_HOME.
+                        #[cfg(debug_assertions)]
+                        if let Ok(commands) = std::env::var("MYCODER_USAGE_PROBE") {
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(2000))
+                                        .await;
+                                    if let Err(error) =
+                                        handle.update(cx, |workspace, window, cx| {
+                                            workspace.debug_usage_probe(&commands, window, cx);
+                                        })
+                                    {
+                                        eprintln!("MYCODER_USAGE_PROBE: no window: {error:#}");
+                                    }
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_FINDER_PROBE=1 opens the ⌘P file finder (after 2s;
+                        // verifies the create action in an empty project). MYCODER_FINDER_CONFIRM=1 confirms the first candidate.
+                        if std::env::var("MYCODER_FINDER_PROBE").is_ok_and(|v| v == "1") {
+                            let confirm =
+                                std::env::var("MYCODER_FINDER_CONFIRM").is_ok_and(|v| v == "1");
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(2000))
+                                        .await;
+                                    let _ = handle.update(cx, |workspace, window, cx| {
+                                        workspace.debug_file_finder_probe(confirm, window, cx);
+                                    });
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_DROP_PROBE="move:<src>:<dir>"|"copy:<abs-src>:<dir>" directly exercises
+                        // the Explorer's drag-and-drop handling (after 2s, wiring verification).
+                        if let Ok(spec) = std::env::var("MYCODER_DROP_PROBE") {
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(2000))
+                                        .await;
+                                    let _ = handle.update(cx, |workspace, window, cx| {
+                                        workspace.debug_drop_probe(&spec, window, cx);
+                                    });
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_TODOS_PROBE=1 opens the Todo board (after 2s, M12-10 render verification).
+                        if std::env::var_os("MYCODER_TODOS_PROBE").is_some() {
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(2000))
+                                        .await;
+                                    let _ = handle.update(cx, |workspace, window, cx| {
+                                        workspace.debug_open_todo_board(window, cx);
+                                    });
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_DIFF_PROBE=1 opens a diff tab for the active file (after 2s).
+                        if std::env::var_os("MYCODER_DIFF_PROBE").is_some() {
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(2000))
+                                        .await;
+                                    let _ = handle.update(cx, |workspace, window, cx| {
+                                        workspace.debug_open_diff(window, cx);
+                                    });
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_OUTLINE_PROBE=1 opens the ⌘⇧O outline (after 2s, no LSP needed).
+                        if std::env::var_os("MYCODER_OUTLINE_PROBE").is_some() {
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(2000))
+                                        .await;
+                                    let _ = handle.update(cx, |workspace, window, cx| {
+                                        workspace.debug_outline_probe(window, cx);
+                                    });
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_REFERENCES_PROBE="row:col" runs a ⇧F12 find-references (after 8s by default).
+                        if let Ok(probe) = std::env::var("MYCODER_REFERENCES_PROBE") {
+                            if let Some((row, column)) = probe.split_once(':').and_then(|(r, c)| {
+                                Some((r.parse::<usize>().ok()?, c.parse::<usize>().ok()?))
+                            }) {
+                                if let Some(handle) = window.window_handle().downcast::<Workspace>()
+                                {
+                                    let delay_ms = std::env::var("MYCODER_TYPE_PROBE_DELAY_MS")
+                                        .ok()
+                                        .and_then(|value| value.parse::<u64>().ok())
+                                        .unwrap_or(8000);
+                                    cx.spawn(async move |_workspace, cx| {
+                                        cx.background_executor()
+                                            .timer(std::time::Duration::from_millis(delay_ms))
+                                            .await;
+                                        let _ = handle.update(cx, |workspace, window, cx| {
+                                            workspace
+                                                .debug_references_probe(row, column, window, cx);
+                                        });
+                                    })
+                                    .detach();
+                                }
+                            }
+                        }
+                        // Development: MYCODER_CODEACTION_PROBE="row:col" opens ⌘. (after 8s by default).
+                        if let Ok(probe) = std::env::var("MYCODER_CODEACTION_PROBE") {
+                            if let Some((row, column)) = probe.split_once(':').and_then(|(r, c)| {
+                                Some((r.parse::<usize>().ok()?, c.parse::<usize>().ok()?))
+                            }) {
+                                if let Some(handle) = window.window_handle().downcast::<Workspace>()
+                                {
+                                    let delay_ms = std::env::var("MYCODER_TYPE_PROBE_DELAY_MS")
+                                        .ok()
+                                        .and_then(|value| value.parse::<u64>().ok())
+                                        .unwrap_or(8000);
+                                    let confirm =
+                                        std::env::var_os("MYCODER_CODEACTION_CONFIRM").is_some();
+                                    cx.spawn(async move |_workspace, cx| {
+                                        cx.background_executor()
+                                            .timer(std::time::Duration::from_millis(delay_ms))
+                                            .await;
+                                        let _ = handle.update(cx, |workspace, window, cx| {
+                                            workspace
+                                                .debug_code_actions_probe(row, column, window, cx);
+                                        });
+                                        if confirm {
+                                            cx.background_executor()
+                                                .timer(std::time::Duration::from_millis(2500))
+                                                .await;
+                                            let _ = handle.update(cx, |workspace, window, cx| {
+                                                workspace.debug_confirm_code_action(window, cx);
+                                            });
+                                            // the tail of resolve → apply → save.
+                                            cx.background_executor()
+                                                .timer(std::time::Duration::from_millis(1500))
+                                                .await;
+                                            let _ = handle.update(cx, |workspace, window, cx| {
+                                                workspace.debug_confirm_code_action(window, cx);
+                                            });
+                                        }
+                                    })
+                                    .detach();
+                                }
+                            }
+                        }
+                        // Development: MYCODER_MD_PREVIEW_PROBE=1 turns the active .md into a rendered preview.
+                        if std::env::var("MYCODER_MD_PREVIEW_PROBE").is_ok_and(|value| value == "1")
+                        {
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(500))
+                                        .await;
+                                    let _ = handle.update(cx, |workspace, _window, cx| {
+                                        workspace.debug_markdown_preview(cx);
+                                    });
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_HTML_PREVIEW_PROBE=1 shows the active .html in the OS's default WebView.
+                        if std::env::var("MYCODER_HTML_PREVIEW_PROBE")
+                            .is_ok_and(|value| value == "1")
+                        {
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(500))
+                                        .await;
+                                    let _ = handle.update(cx, |workspace, _window, cx| {
+                                        workspace.debug_html_preview(cx);
+                                    });
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_HTML_PREVIEW_TOGGLE_MS=3000,9000 toggles source ⇄ preview at the given times (ms)
+                        // (offscreen verification of WebView auto-eviction → lazy recreation).
+                        if let Ok(schedule) = std::env::var("MYCODER_HTML_PREVIEW_TOGGLE_MS") {
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                for delay_ms in schedule
+                                    .split(',')
+                                    .filter_map(|value| value.trim().parse::<u64>().ok())
+                                {
+                                    cx.spawn(async move |_workspace, cx| {
+                                        cx.background_executor()
+                                            .timer(std::time::Duration::from_millis(delay_ms))
+                                            .await;
+                                        let _ = handle.update(cx, |workspace, _window, cx| {
+                                            workspace.debug_html_preview_toggle(cx);
+                                        });
+                                    })
+                                    .detach();
+                                }
+                            }
+                        }
+                        // Development: MYCODER_FORMAT_PROBE=1 runs format → save after LSP initialization (after 8s by default).
+                        if std::env::var_os("MYCODER_FORMAT_PROBE").is_some() {
                             if let Some(handle) = window.window_handle().downcast::<Workspace>() {
                                 let delay_ms = std::env::var("MYCODER_TYPE_PROBE_DELAY_MS")
                                     .ok()
@@ -850,917 +1752,132 @@ fn main() {
                                         .timer(std::time::Duration::from_millis(delay_ms))
                                         .await;
                                     let _ = handle.update(cx, |workspace, window, cx| {
-                                        workspace.debug_rename_probe(row, column, name, window, cx);
+                                        workspace.debug_format_probe(window, cx);
                                     });
                                 })
                                 .detach();
                             }
                         }
-                    }
-                }
-                // Development: MYCODER_INLINE_PROBE="<instruction>" selects all → ⌘I → run (after 2s, M12-8).
-                // With MYCODER_INLINE_ACCEPT=1, wait for the suggestion and apply + save (accept round trip).
-                if let Ok(instruction) = std::env::var("MYCODER_INLINE_PROBE") {
-                    if !instruction.trim().is_empty() {
-                        let accept =
-                            std::env::var("MYCODER_INLINE_ACCEPT").is_ok_and(|value| value == "1");
-                        if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                            cx.spawn(async move |_workspace, cx| {
-                                cx.background_executor()
-                                    .timer(std::time::Duration::from_millis(2000))
-                                    .await;
-                                let _ = handle.update(cx, |workspace, window, cx| {
-                                    workspace.debug_inline_probe(instruction, accept, window, cx);
-                                });
-                            })
-                            .detach();
-                        }
-                    }
-                }
-                // Development: MYCODER_SWITCHER_PROBE=<ms>[;<filter>] opens the ⌘O switcher (M12-12 render
-                // verification; combined with ACP_PROBE it also captures running dots). After `;` is text typed once open
-                // (to capture the selected row's destination lighting up on the rail, 2026-10-01).
-                if let Ok(probe) = std::env::var("MYCODER_SWITCHER_PROBE") {
-                    let (delay, query) = match probe.split_once(';') {
-                        Some((delay, query)) => (delay.to_string(), Some(query.to_string())),
-                        None => (probe, None),
-                    };
-                    if let Ok(delay_ms) = delay.parse::<u64>() {
-                        if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                            cx.spawn(async move |_workspace, cx| {
-                                cx.background_executor()
-                                    .timer(std::time::Duration::from_millis(delay_ms))
-                                    .await;
-                                let _ = handle.update(cx, |workspace, window, cx| {
-                                    workspace.debug_open_switcher(query.as_deref(), window, cx);
-                                });
-                            })
-                            .detach();
-                        }
-                    }
-                }
-                // Development: MYCODER_LAUNCHER_PROBE=<ms>[;<filter>] opens the rail's "+" launcher
-                // (render verification of filtering in the input field and recent items). After `;` is text to type into the field.
-                if let Ok(probe) = std::env::var("MYCODER_LAUNCHER_PROBE") {
-                    let (delay, query) = match probe.split_once(';') {
-                        Some((delay, query)) => (delay.to_string(), Some(query.to_string())),
-                        None => (probe, None),
-                    };
-                    if let Ok(delay_ms) = delay.parse::<u64>() {
-                        if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                            cx.spawn(async move |_workspace, cx| {
-                                cx.background_executor()
-                                    .timer(std::time::Duration::from_millis(delay_ms))
-                                    .await;
-                                let _ = handle.update(cx, |workspace, window, cx| {
-                                    workspace.debug_open_launcher(query.as_deref(), window, cx);
-                                });
-                            })
-                            .detach();
-                        }
-                    }
-                }
-                // Development: MYCODER_FLASH_PROBE=<ms> repeatedly shows the project-switch flash
-                // (loops at <ms> intervals so offscreen capture can catch it at any time; render verification only).
-                if let Ok(interval) = std::env::var("MYCODER_FLASH_PROBE") {
-                    if let Ok(interval_ms) = interval.parse::<u64>() {
-                        if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                            cx.spawn(async move |_workspace, cx| loop {
-                                cx.background_executor()
-                                    .timer(std::time::Duration::from_millis(interval_ms))
-                                    .await;
-                                if handle
-                                    .update(cx, |workspace, _window, cx| {
-                                        workspace.debug_project_flash(cx);
-                                    })
-                                    .is_err()
-                                {
-                                    break;
-                                }
-                            })
-                            .detach();
-                        }
-                    }
-                }
-                // Development: MYCODER_TAB_RENAME_PROBE=1 opens the Agent tab rename modal (after 2s, #4 render verification).
-                if std::env::var("MYCODER_TAB_RENAME_PROBE").is_ok_and(|value| value == "1") {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(2000))
-                                .await;
-                            let _ = handle.update(cx, |workspace, _window, cx| {
-                                workspace.debug_tab_rename(cx);
-                            });
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_TEAROFF_PROBE=1 directly drives a simulated tear-off (after 2s, mechanical verification of new-window creation).
-                if std::env::var("MYCODER_TEAROFF_PROBE").is_ok_and(|value| value == "1") {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(2000))
-                                .await;
-                            let _ = handle.update(cx, |workspace, window, cx| {
-                                workspace.debug_tear_off(window, cx);
-                            });
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_ACTIVITY_PROBE=1 seeds states on threads (after 2s, render verification of status display, #).
-                if std::env::var("MYCODER_ACTIVITY_PROBE").is_ok_and(|value| value == "1") {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(2000))
-                                .await;
-                            let _ = handle.update(cx, |workspace, _window, cx| {
-                                workspace.debug_set_activities(cx);
-                            });
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_QUESTION_PROBE=<ms> opens Fleet after <ms> and delivers a question to a thread
-                // (O12: captures whether awaiting a question shows as needs-attention, toast, and status bar).
-                if let Some(delay_ms) = std::env::var("MYCODER_QUESTION_PROBE")
-                    .ok()
-                    .and_then(|value| value.parse::<u64>().ok())
-                {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(delay_ms))
-                                .await;
-                            if let Err(error) = handle.update(cx, |workspace, window, cx| {
-                                workspace.debug_question_probe(window, cx);
-                            }) {
-                                eprintln!("question probe: {error:#}");
-                            }
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_QUIT_PROBE=<ms> hits the same entry point as ⌘Q after <ms> (captures the O4 confirmation).
-                // If nothing is running it really quits, so combine with MYCODER_ACTIVITY_PROBE=1.
-                if let Some(delay_ms) = std::env::var("MYCODER_QUIT_PROBE")
-                    .ok()
-                    .and_then(|value| value.parse::<u64>().ok())
-                {
-                    cx.spawn(async move |_workspace, cx| {
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_millis(delay_ms))
-                            .await;
-                        cx.update(workspace::request_quit);
-                    })
-                    .detach();
-                }
-                // Development: MYCODER_CONTROL_PROBE=1 synthesizes the Control tab acceptance scenario (5 simulated TaskSpaces, P3).
-                if std::env::var("MYCODER_CONTROL_PROBE").is_ok_and(|value| value == "1") {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(2000))
-                                .await;
-                            let _ = handle.update(cx, |workspace, _window, cx| {
-                                workspace.debug_seed_control(cx);
-                            });
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_FLEET_PROBE=<menu|menu-armed|terminal|tall|close-all> drives Fleet's
-                // cleanup UI / bottom dock (acceptance verification of 2026-07-27). Run after CONTROL_PROBE.
-                if let Ok(probe) = std::env::var("MYCODER_FLEET_PROBE") {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(2600))
-                                .await;
-                            let _ = handle.update(cx, |workspace, window, cx| {
-                                workspace.debug_fleet_probe(&probe, window, cx);
-                            });
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_WORKTREE_DELETE_PROBE=worktree|branch opens the deletion confirmation dialog.
-                if let Ok(mode) = std::env::var("MYCODER_WORKTREE_DELETE_PROBE") {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(2600))
-                                .await;
-                            let _ = handle.update(cx, |workspace, window, cx| {
-                                workspace.debug_worktree_delete(&mode, window, cx);
-                            });
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_REVIEW_PROBE="open;wait:1500;expand" drives the change review
-                // (commands separated by `;` run in order; `wait:<ms>` waits in place). Run after FLEET_PROBE.
-                #[cfg(debug_assertions)]
-                if let Ok(script) = std::env::var("MYCODER_REVIEW_PROBE") {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(3200))
-                                .await;
-                            for command in script.split(';').map(str::trim) {
-                                if let Some(milliseconds) = command.strip_prefix("wait:") {
-                                    let milliseconds = milliseconds.parse::<u64>().unwrap_or(500);
-                                    cx.background_executor()
-                                        .timer(std::time::Duration::from_millis(milliseconds))
-                                        .await;
-                                    continue;
-                                }
-                                let command = command.to_string();
-                                if let Err(error) = handle.update(cx, |workspace, window, cx| {
-                                    workspace.debug_review_probe(&command, window, cx);
-                                }) {
-                                    eprintln!("review probe: {error:#}");
-                                }
-                                cx.background_executor()
-                                    .timer(std::time::Duration::from_millis(250))
-                                    .await;
-                            }
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_CHAT_PROBE="open;seed;wait:800;state" drives Chat mode
-                // (commands separated by `;` run in order; `wait:<ms>` waits in place).
-                #[cfg(debug_assertions)]
-                if let Ok(script) = std::env::var("MYCODER_CHAT_PROBE") {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(1800))
-                                .await;
-                            for command in script.split(';').map(str::trim) {
-                                if let Some(milliseconds) = command.strip_prefix("wait:") {
-                                    let milliseconds = milliseconds.parse::<u64>().unwrap_or(500);
-                                    cx.background_executor()
-                                        .timer(std::time::Duration::from_millis(milliseconds))
-                                        .await;
-                                    continue;
-                                }
-                                let command = command.to_string();
-                                let _ = handle.update(cx, |workspace, window, cx| {
-                                    workspace.debug_chat_probe(&command, window, cx);
-                                });
-                                cx.background_executor()
-                                    .timer(std::time::Duration::from_millis(250))
-                                    .await;
-                            }
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_GIT_PROBE="open;row:0;type:fix;commit;wait:800;details" drives the Source Control
-                // panel (commands separated by `;` run in order; `wait:<ms>` waits in place).
-                #[cfg(debug_assertions)]
-                if let Ok(script) = std::env::var("MYCODER_GIT_PROBE") {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(1800))
-                                .await;
-                            for command in script.split(';').map(str::trim) {
-                                if let Some(milliseconds) = command.strip_prefix("wait:") {
-                                    let milliseconds = milliseconds.parse::<u64>().unwrap_or(500);
-                                    cx.background_executor()
-                                        .timer(std::time::Duration::from_millis(milliseconds))
-                                        .await;
-                                    continue;
-                                }
-                                let command = command.to_string();
-                                let _ = handle.update(cx, |workspace, window, cx| {
-                                    workspace.debug_git_probe(&command, window, cx);
-                                });
-                                cx.background_executor()
-                                    .timer(std::time::Duration::from_millis(250))
-                                    .await;
-                            }
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_TERMINAL_PROBE="open;wait:1500;select:1,0-1,30;find:hit" drives the terminal in the bottom
-                // dock (commands separated by `;` run in order; `wait:<ms>` waits in place). To send text to the terminal,
-                // combine it with MYCODER_TERM_SCRIPT (statements run by sh at startup).
-                #[cfg(debug_assertions)]
-                if let Ok(script) = std::env::var("MYCODER_TERMINAL_PROBE") {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(600))
-                                .await;
-                            for command in script.split(';').map(str::trim) {
-                                if let Some(milliseconds) = command.strip_prefix("wait:") {
-                                    let milliseconds = milliseconds.parse::<u64>().unwrap_or(500);
-                                    cx.background_executor()
-                                        .timer(std::time::Duration::from_millis(milliseconds))
-                                        .await;
-                                    continue;
-                                }
-                                let command = command.to_string();
-                                if let Err(error) = handle.update(cx, |workspace, window, cx| {
-                                    workspace.debug_terminal_probe(&command, window, cx);
-                                }) {
-                                    eprintln!("TERMINAL_PROBE: no window: {error:#}");
-                                }
-                                cx.background_executor()
-                                    .timer(std::time::Duration::from_millis(250))
-                                    .await;
-                            }
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_WEB_PREVIEW_PROBE="open:http://127.0.0.1:8000/;wait:1500;state" drives
-                // a Web tab (commands separated by `;`; when a command contains newlines, use newline separation, so `eval:` can contain `;`.
-                // `wait:<ms>` waits in place). WKWebView content does not appear in offscreen images, so verify it from
-                // the page side via the result of `eval:` (stderr).
-                #[cfg(debug_assertions)]
-                if let Ok(script) = std::env::var("MYCODER_WEB_PREVIEW_PROBE") {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(1800))
-                                .await;
-                            let separator = if script.contains('\n') { '\n' } else { ';' };
-                            for command in script.split(separator).map(str::trim) {
-                                if command.is_empty() {
-                                    continue;
-                                }
-                                if let Some(milliseconds) = command.strip_prefix("wait:") {
-                                    let milliseconds = milliseconds.parse::<u64>().unwrap_or(500);
-                                    cx.background_executor()
-                                        .timer(std::time::Duration::from_millis(milliseconds))
-                                        .await;
-                                    continue;
-                                }
-                                // `click:<x>,<y>` = send a click at window coordinates (logical px) (when you want to exercise real hit
-                                // testing, e.g. a Markdown preview link). Sending while borrowing Workspace would make the listener
-                                // borrow it again, causing a double borrow, so borrow only the window.
-                                if let Some(coordinates) = command.strip_prefix("click:") {
-                                    let values: Vec<f32> = coordinates
-                                        .split(',')
-                                        .filter_map(|value| value.trim().parse().ok())
-                                        .collect();
-                                    if let [x, y] = values[..] {
-                                        let position = point(px(x), px(y));
-                                        let pressed =
-                                            cx.update_window(handle.into(), |_, window, cx| {
-                                                window.dispatch_event(
-                                                    gpui::PlatformInput::MouseDown(
-                                                        gpui::MouseDownEvent {
-                                                            button: gpui::MouseButton::Left,
-                                                            position,
-                                                            modifiers: gpui::Modifiers::none(),
-                                                            click_count: 1,
-                                                            first_mouse: false,
-                                                        },
-                                                    ),
-                                                    cx,
-                                                );
-                                            });
-                                        // Insert one frame between press and release (the element that remembered the press position
-                                        // installs the release handler in the next render, the same order as a real user action).
-                                        cx.background_executor()
-                                            .timer(std::time::Duration::from_millis(150))
-                                            .await;
-                                        let released =
-                                            cx.update_window(handle.into(), |_, window, cx| {
-                                                window.dispatch_event(
-                                                    gpui::PlatformInput::MouseUp(
-                                                        gpui::MouseUpEvent {
-                                                            button: gpui::MouseButton::Left,
-                                                            position,
-                                                            modifiers: gpui::Modifiers::none(),
-                                                            click_count: 1,
-                                                        },
-                                                    ),
-                                                    cx,
-                                                );
-                                            });
-                                        if pressed.is_err() || released.is_err() {
-                                            break; // the window closed
-                                        }
-                                    }
-                                    continue;
-                                }
-                                let command = command.to_string();
-                                let delivered = handle.update(cx, |workspace, window, cx| {
-                                    workspace.debug_web_preview_probe(&command, window, cx);
-                                });
-                                if delivered.is_err() {
-                                    break; // the window closed
-                                }
-                                cx.background_executor()
-                                    .timer(std::time::Duration::from_millis(250))
-                                    .await;
-                            }
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_EXPLORER_PROBE="expand:src;menu:src/a.rs" drives the Explorer and the search palette
-                // (commands separated by `;` run in order; `wait:<ms>` waits in place).
-                #[cfg(debug_assertions)]
-                if let Ok(script) = std::env::var("MYCODER_EXPLORER_PROBE") {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(1800))
-                                .await;
-                            for command in script.split(';').map(str::trim) {
-                                if let Some(milliseconds) = command.strip_prefix("wait:") {
-                                    let milliseconds = milliseconds.parse::<u64>().unwrap_or(500);
-                                    cx.background_executor()
-                                        .timer(std::time::Duration::from_millis(milliseconds))
-                                        .await;
-                                    continue;
-                                }
-                                let command = command.to_string();
-                                if let Err(error) = handle.update(cx, |workspace, window, cx| {
-                                    workspace.debug_explorer_probe(&command, window, cx);
-                                }) {
-                                    eprintln!("EXPLORER_PROBE: no window: {error:#}");
-                                    return;
-                                }
-                                cx.background_executor()
-                                    .timer(std::time::Duration::from_millis(250))
-                                    .await;
-                            }
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_AGENT_FULLSCREEN_PROBE=1 drives the AI full-screen mode (⌘⇧⏎).
-                if std::env::var("MYCODER_AGENT_FULLSCREEN_PROBE").is_ok_and(|value| value == "1") {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(2600))
-                                .await;
-                            let _ = handle.update(cx, |workspace, window, cx| {
-                                workspace.debug_agent_full_screen(window, cx);
-                            });
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_HISTORY_PROBE="seed;open;query:rope" drives thread history (⌘⇧H, O15)
-                // (after 2s; commands separated by `;` run in order; `wait:<ms>` waits in place). `1` = just open.
-                #[cfg(debug_assertions)]
-                if let Ok(script) = std::env::var("MYCODER_HISTORY_PROBE") {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(2000))
-                                .await;
-                            for command in script.split(';').map(str::trim) {
-                                if command.is_empty() {
-                                    continue;
-                                }
-                                if let Some(milliseconds) = command.strip_prefix("wait:") {
-                                    let milliseconds = milliseconds.parse::<u64>().unwrap_or(500);
-                                    cx.background_executor()
-                                        .timer(std::time::Duration::from_millis(milliseconds))
-                                        .await;
-                                    continue;
-                                }
-                                let command = command.to_string();
-                                if let Err(error) = handle.update(cx, |workspace, window, cx| {
-                                    workspace.debug_history_probe(&command, window, cx);
-                                }) {
-                                    eprintln!("MYCODER_HISTORY_PROBE: no window: {error:#}");
-                                }
-                                cx.background_executor()
-                                    .timer(std::time::Duration::from_millis(250))
-                                    .await;
-                            }
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_TERM_LINK_PROBE="path:line" opens the terminal and fires a link-click-equivalent
-                // event directly (verifies the emit → jump wiring, M13; coordinate-to-link hit testing is manual).
-                if let Ok(probe) = std::env::var("MYCODER_TERM_LINK_PROBE") {
-                    if let Some((path, line)) = probe.rsplit_once(':') {
-                        if let (path, Ok(line)) = (path.to_string(), line.parse::<u32>()) {
+                        // Development: MYCODER_HOTEXIT_AUTORESTORE=1 auto-clicks "Restore" on the restore bar (after 1.5s).
+                        if std::env::var_os("MYCODER_HOTEXIT_AUTORESTORE").is_some() {
                             if let Some(handle) = window.window_handle().downcast::<Workspace>() {
                                 cx.spawn(async move |_workspace, cx| {
-                                    cx.background_executor()
-                                        .timer(std::time::Duration::from_millis(2500))
-                                        .await;
-                                    let _ = handle.update(cx, |workspace, window, cx| {
-                                        workspace.debug_terminal_link(path, line, window, cx);
-                                    });
-                                })
-                                .detach();
-                            }
-                        }
-                    }
-                }
-                // Development: MYCODER_PALETTE_PROBE="<query>" opens ⌘⇧P (after 2s, M13 render verification).
-                // With MYCODER_PALETTE_CONFIRM=1, confirm the first candidate (all the way through dispatch).
-                if let Ok(query) = std::env::var("MYCODER_PALETTE_PROBE") {
-                    let confirm = std::env::var("MYCODER_PALETTE_CONFIRM").is_ok_and(|v| v == "1");
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(2000))
-                                .await;
-                            let _ = handle.update(cx, |workspace, window, cx| {
-                                workspace.debug_palette_probe(query, confirm, window, cx);
-                            });
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_CONTEXT_PICKER=1 opens the Agents + context picker (render verification).
-                #[cfg(debug_assertions)]
-                if std::env::var("MYCODER_CONTEXT_PICKER").is_ok_and(|v| v == "1") {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(2000))
-                                .await;
-                            let _ = handle.update(cx, |workspace, window, cx| {
-                                workspace.debug_open_context_picker(window, cx);
-                            });
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_SLASH_PROBE="/co" types into the Agent panel's composer to open `/` completion
-                // (after 2s, O2 render verification). MYCODER_SLASH_PROBE_FAKE=1 uses a fake command list
-                // (otherwise the real list comes from a pre-attached session; nothing is sent).
-                #[cfg(debug_assertions)]
-                if let Ok(text) = std::env::var("MYCODER_SLASH_PROBE") {
-                    let fake = std::env::var("MYCODER_SLASH_PROBE_FAKE").is_ok_and(|v| v == "1");
-                    let delay_ms = std::env::var("MYCODER_SLASH_PROBE_DELAY_MS")
-                        .ok()
-                        .and_then(|value| value.parse::<u64>().ok())
-                        .unwrap_or(2000);
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(delay_ms))
-                                .await;
-                            if let Err(error) = handle.update(cx, |workspace, window, cx| {
-                                workspace.debug_slash_probe(&text, fake, window, cx);
-                            }) {
-                                eprintln!("MYCODER_SLASH_PROBE: no window: {error:#}");
-                            }
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_SHELL_PROBE=1|expanded runs the composer's `!` (shell mode, #37)
-                // through the real path and captures the `!` line, hints, and intended chip (after 2s).
-                #[cfg(debug_assertions)]
-                if let Ok(mode) = std::env::var("MYCODER_SHELL_PROBE") {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(2000))
-                                .await;
-                            if let Err(error) = handle.update(cx, |workspace, window, cx| {
-                                workspace.debug_shell_probe(&mode, window, cx);
-                            }) {
-                                eprintln!("MYCODER_SHELL_PROBE: no window: {error:#}");
-                            }
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_USAGE_PROBE="limits;codex;seed;popover" assembles the usage display (O11)
-                // (after 2s). Rate limits go through the thread's on_event; Codex values are set without starting app-server.
-                // `seed` writes to the DB only when isolated via MYCODER_HOME.
-                #[cfg(debug_assertions)]
-                if let Ok(commands) = std::env::var("MYCODER_USAGE_PROBE") {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(2000))
-                                .await;
-                            if let Err(error) = handle.update(cx, |workspace, window, cx| {
-                                workspace.debug_usage_probe(&commands, window, cx);
-                            }) {
-                                eprintln!("MYCODER_USAGE_PROBE: no window: {error:#}");
-                            }
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_FINDER_PROBE=1 opens the ⌘P file finder (after 2s;
-                // verifies the create action in an empty project). MYCODER_FINDER_CONFIRM=1 confirms the first candidate.
-                if std::env::var("MYCODER_FINDER_PROBE").is_ok_and(|v| v == "1") {
-                    let confirm = std::env::var("MYCODER_FINDER_CONFIRM").is_ok_and(|v| v == "1");
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(2000))
-                                .await;
-                            let _ = handle.update(cx, |workspace, window, cx| {
-                                workspace.debug_file_finder_probe(confirm, window, cx);
-                            });
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_DROP_PROBE="move:<src>:<dir>"|"copy:<abs-src>:<dir>" directly exercises
-                // the Explorer's drag-and-drop handling (after 2s, wiring verification).
-                if let Ok(spec) = std::env::var("MYCODER_DROP_PROBE") {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(2000))
-                                .await;
-                            let _ = handle.update(cx, |workspace, window, cx| {
-                                workspace.debug_drop_probe(&spec, window, cx);
-                            });
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_TODOS_PROBE=1 opens the Todo board (after 2s, M12-10 render verification).
-                if std::env::var_os("MYCODER_TODOS_PROBE").is_some() {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(2000))
-                                .await;
-                            let _ = handle.update(cx, |workspace, window, cx| {
-                                workspace.debug_open_todo_board(window, cx);
-                            });
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_DIFF_PROBE=1 opens a diff tab for the active file (after 2s).
-                if std::env::var_os("MYCODER_DIFF_PROBE").is_some() {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(2000))
-                                .await;
-                            let _ = handle.update(cx, |workspace, window, cx| {
-                                workspace.debug_open_diff(window, cx);
-                            });
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_OUTLINE_PROBE=1 opens the ⌘⇧O outline (after 2s, no LSP needed).
-                if std::env::var_os("MYCODER_OUTLINE_PROBE").is_some() {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(2000))
-                                .await;
-                            let _ = handle.update(cx, |workspace, window, cx| {
-                                workspace.debug_outline_probe(window, cx);
-                            });
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_REFERENCES_PROBE="row:col" runs a ⇧F12 find-references (after 8s by default).
-                if let Ok(probe) = std::env::var("MYCODER_REFERENCES_PROBE") {
-                    if let Some((row, column)) = probe.split_once(':').and_then(|(r, c)| {
-                        Some((r.parse::<usize>().ok()?, c.parse::<usize>().ok()?))
-                    }) {
-                        if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                            let delay_ms = std::env::var("MYCODER_TYPE_PROBE_DELAY_MS")
-                                .ok()
-                                .and_then(|value| value.parse::<u64>().ok())
-                                .unwrap_or(8000);
-                            cx.spawn(async move |_workspace, cx| {
-                                cx.background_executor()
-                                    .timer(std::time::Duration::from_millis(delay_ms))
-                                    .await;
-                                let _ = handle.update(cx, |workspace, window, cx| {
-                                    workspace.debug_references_probe(row, column, window, cx);
-                                });
-                            })
-                            .detach();
-                        }
-                    }
-                }
-                // Development: MYCODER_CODEACTION_PROBE="row:col" opens ⌘. (after 8s by default).
-                if let Ok(probe) = std::env::var("MYCODER_CODEACTION_PROBE") {
-                    if let Some((row, column)) = probe.split_once(':').and_then(|(r, c)| {
-                        Some((r.parse::<usize>().ok()?, c.parse::<usize>().ok()?))
-                    }) {
-                        if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                            let delay_ms = std::env::var("MYCODER_TYPE_PROBE_DELAY_MS")
-                                .ok()
-                                .and_then(|value| value.parse::<u64>().ok())
-                                .unwrap_or(8000);
-                            let confirm = std::env::var_os("MYCODER_CODEACTION_CONFIRM").is_some();
-                            cx.spawn(async move |_workspace, cx| {
-                                cx.background_executor()
-                                    .timer(std::time::Duration::from_millis(delay_ms))
-                                    .await;
-                                let _ = handle.update(cx, |workspace, window, cx| {
-                                    workspace.debug_code_actions_probe(row, column, window, cx);
-                                });
-                                if confirm {
-                                    cx.background_executor()
-                                        .timer(std::time::Duration::from_millis(2500))
-                                        .await;
-                                    let _ = handle.update(cx, |workspace, window, cx| {
-                                        workspace.debug_confirm_code_action(window, cx);
-                                    });
-                                    // the tail of resolve → apply → save.
                                     cx.background_executor()
                                         .timer(std::time::Duration::from_millis(1500))
                                         .await;
                                     let _ = handle.update(cx, |workspace, window, cx| {
-                                        workspace.debug_confirm_code_action(window, cx);
+                                        workspace.debug_restore_hot_exit(window, cx);
                                     });
+                                })
+                                .detach();
+                            }
+                        }
+                        if let Some(paths) = extra_tabs {
+                            workspace.open_paths(paths, window, cx);
+                        }
+                        // Development: MYCODER_BUFFER_SEARCH=<query> captures with the ⌘F bar open
+                        // (with MYCODER_BUFFER_REPLACE=<text>, also opens the replace row).
+                        if let Ok(query) = std::env::var("MYCODER_BUFFER_SEARCH") {
+                            let replace = std::env::var("MYCODER_BUFFER_REPLACE").ok();
+                            workspace.debug_open_buffer_search(query, replace, window, cx);
+                        } else {
+                            let handle = workspace.focus_handle(cx);
+                            window.focus(&handle, cx);
+                        }
+                    }) {
+                        eprintln!("initialization failed: {error}");
+                    }
+                    // Development: MYCODER_TYPE_PROBE="row:col:text" (0-based) injects typing after startup
+                    // (verifies completion auto-trigger; waits for LSP init via MYCODER_TYPE_PROBE_DELAY_MS, default 5000).
+                    if let Ok(probe) = std::env::var("MYCODER_TYPE_PROBE") {
+                        let parts: Vec<&str> = probe.splitn(3, ':').collect();
+                        if let [row, column, text] = parts[..] {
+                            if let (Ok(row), Ok(column)) =
+                                (row.parse::<usize>(), column.parse::<usize>())
+                            {
+                                let text = text.to_string();
+                                let delay_ms = std::env::var("MYCODER_TYPE_PROBE_DELAY_MS")
+                                    .ok()
+                                    .and_then(|value| value.parse::<u64>().ok())
+                                    .unwrap_or(5000);
+                                let probe_window = window;
+                                cx.spawn(async move |cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(delay_ms))
+                                        .await;
+                                    let result =
+                                        probe_window.update(cx, |workspace, window, cx| {
+                                            workspace
+                                                .debug_type_probe(row, column, text, window, cx);
+                                        });
+                                    if let Err(error) = result {
+                                        eprintln!("type probe failed: {error:?}");
+                                    }
+                                })
+                                .detach();
+                            }
+                        }
+                    }
+                    // Development: MYCODER_HOVER_PROBE="row:col" (0-based) places the caret and shows a ⌘K ⌘I-equivalent hover.
+                    if let Ok(probe) = std::env::var("MYCODER_HOVER_PROBE") {
+                        if let Some((row, column)) =
+                            probe.split_once(':').and_then(|(row, column)| {
+                                Some((row.parse::<usize>().ok()?, column.parse::<usize>().ok()?))
+                            })
+                        {
+                            let delay_ms = std::env::var("MYCODER_TYPE_PROBE_DELAY_MS")
+                                .ok()
+                                .and_then(|value| value.parse::<u64>().ok())
+                                .unwrap_or(5000);
+                            let probe_window = window;
+                            cx.spawn(async move |cx| {
+                                cx.background_executor()
+                                    .timer(std::time::Duration::from_millis(delay_ms))
+                                    .await;
+                                let result = probe_window.update(cx, |workspace, window, cx| {
+                                    workspace.debug_hover_probe(row, column, window, cx);
+                                });
+                                if let Err(error) = result {
+                                    eprintln!("hover probe failed: {error:?}");
                                 }
                             })
                             .detach();
                         }
                     }
-                }
-                // Development: MYCODER_MD_PREVIEW_PROBE=1 turns the active .md into a rendered preview.
-                if std::env::var("MYCODER_MD_PREVIEW_PROBE").is_ok_and(|value| value == "1") {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(500))
-                                .await;
-                            let _ = handle.update(cx, |workspace, _window, cx| {
-                                workspace.debug_markdown_preview(cx);
-                            });
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_HTML_PREVIEW_PROBE=1 shows the active .html in the OS's default WebView.
-                if std::env::var("MYCODER_HTML_PREVIEW_PROBE").is_ok_and(|value| value == "1") {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(500))
-                                .await;
-                            let _ = handle.update(cx, |workspace, _window, cx| {
-                                workspace.debug_html_preview(cx);
-                            });
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_HTML_PREVIEW_TOGGLE_MS=3000,9000 toggles source ⇄ preview at the given times (ms)
-                // (offscreen verification of WebView auto-eviction → lazy recreation).
-                if let Ok(schedule) = std::env::var("MYCODER_HTML_PREVIEW_TOGGLE_MS") {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        for delay_ms in schedule
-                            .split(',')
-                            .filter_map(|value| value.trim().parse::<u64>().ok())
-                        {
-                            cx.spawn(async move |_workspace, cx| {
-                                cx.background_executor()
-                                    .timer(std::time::Duration::from_millis(delay_ms))
-                                    .await;
-                                let _ = handle.update(cx, |workspace, _window, cx| {
-                                    workspace.debug_html_preview_toggle(cx);
-                                });
-                            })
-                            .detach();
-                        }
-                    }
-                }
-                // Development: MYCODER_FORMAT_PROBE=1 runs format → save after LSP initialization (after 8s by default).
-                if std::env::var_os("MYCODER_FORMAT_PROBE").is_some() {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        let delay_ms = std::env::var("MYCODER_TYPE_PROBE_DELAY_MS")
+                    // Development: MYCODER_RAIL_PROBE=open-branch:<name>|remove-active drives rail flows for real (M10-2 verification).
+                    if let Ok(probe) = std::env::var("MYCODER_RAIL_PROBE") {
+                        let delay_ms = std::env::var("MYCODER_RAIL_PROBE_DELAY_MS")
                             .ok()
                             .and_then(|value| value.parse::<u64>().ok())
-                            .unwrap_or(8000);
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(delay_ms))
-                                .await;
-                            let _ = handle.update(cx, |workspace, window, cx| {
-                                workspace.debug_format_probe(window, cx);
-                            });
-                        })
-                        .detach();
-                    }
-                }
-                // Development: MYCODER_HOTEXIT_AUTORESTORE=1 auto-clicks "Restore" on the restore bar (after 1.5s).
-                if std::env::var_os("MYCODER_HOTEXIT_AUTORESTORE").is_some() {
-                    if let Some(handle) = window.window_handle().downcast::<Workspace>() {
-                        cx.spawn(async move |_workspace, cx| {
-                            cx.background_executor()
-                                .timer(std::time::Duration::from_millis(1500))
-                                .await;
-                            let _ = handle.update(cx, |workspace, window, cx| {
-                                workspace.debug_restore_hot_exit(window, cx);
-                            });
-                        })
-                        .detach();
-                    }
-                }
-                if let Some(paths) = extra_tabs {
-                    workspace.open_paths(paths, window, cx);
-                }
-                // Development: MYCODER_BUFFER_SEARCH=<query> captures with the ⌘F bar open
-                // (with MYCODER_BUFFER_REPLACE=<text>, also opens the replace row).
-                if let Ok(query) = std::env::var("MYCODER_BUFFER_SEARCH") {
-                    let replace = std::env::var("MYCODER_BUFFER_REPLACE").ok();
-                    workspace.debug_open_buffer_search(query, replace, window, cx);
-                } else {
-                    let handle = workspace.focus_handle(cx);
-                    window.focus(&handle, cx);
-                }
-            }) {
-                eprintln!("initialization failed: {error}");
-            }
-            // Development: MYCODER_TYPE_PROBE="row:col:text" (0-based) injects typing after startup
-            // (verifies completion auto-trigger; waits for LSP init via MYCODER_TYPE_PROBE_DELAY_MS, default 5000).
-            if let Ok(probe) = std::env::var("MYCODER_TYPE_PROBE") {
-                let parts: Vec<&str> = probe.splitn(3, ':').collect();
-                if let [row, column, text] = parts[..] {
-                    if let (Ok(row), Ok(column)) = (row.parse::<usize>(), column.parse::<usize>()) {
-                        let text = text.to_string();
-                        let delay_ms = std::env::var("MYCODER_TYPE_PROBE_DELAY_MS")
-                            .ok()
-                            .and_then(|value| value.parse::<u64>().ok())
-                            .unwrap_or(5000);
+                            .unwrap_or(400);
                         let probe_window = window;
                         cx.spawn(async move |cx| {
                             cx.background_executor()
                                 .timer(std::time::Duration::from_millis(delay_ms))
                                 .await;
                             let result = probe_window.update(cx, |workspace, window, cx| {
-                                workspace.debug_type_probe(row, column, text, window, cx);
+                                workspace.debug_rail_probe(&probe, window, cx);
                             });
                             if let Err(error) = result {
-                                eprintln!("type probe failed: {error:?}");
+                                eprintln!("rail probe failed: {error:?}");
                             }
                         })
                         .detach();
                     }
-                }
-            }
-            // Development: MYCODER_HOVER_PROBE="row:col" (0-based) places the caret and shows a ⌘K ⌘I-equivalent hover.
-            if let Ok(probe) = std::env::var("MYCODER_HOVER_PROBE") {
-                if let Some((row, column)) = probe.split_once(':').and_then(|(row, column)| {
-                    Some((row.parse::<usize>().ok()?, column.parse::<usize>().ok()?))
-                }) {
-                    let delay_ms = std::env::var("MYCODER_TYPE_PROBE_DELAY_MS")
-                        .ok()
-                        .and_then(|value| value.parse::<u64>().ok())
-                        .unwrap_or(5000);
-                    let probe_window = window;
-                    cx.spawn(async move |cx| {
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_millis(delay_ms))
-                            .await;
-                        let result = probe_window.update(cx, |workspace, window, cx| {
-                            workspace.debug_hover_probe(row, column, window, cx);
-                        });
-                        if let Err(error) = result {
-                            eprintln!("hover probe failed: {error:?}");
-                        }
-                    })
-                    .detach();
-                }
-            }
-            // Development: MYCODER_RAIL_PROBE=open-branch:<name>|remove-active drives rail flows for real (M10-2 verification).
-            if let Ok(probe) = std::env::var("MYCODER_RAIL_PROBE") {
-                let delay_ms = std::env::var("MYCODER_RAIL_PROBE_DELAY_MS")
-                    .ok()
-                    .and_then(|value| value.parse::<u64>().ok())
-                    .unwrap_or(400);
-                let probe_window = window;
-                cx.spawn(async move |cx| {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_millis(delay_ms))
-                        .await;
-                    let result = probe_window.update(cx, |workspace, window, cx| {
-                        workspace.debug_rail_probe(&probe, window, cx);
-                    });
-                    if let Err(error) = result {
-                        eprintln!("rail probe failed: {error:?}");
-                    }
-                })
-                .detach();
-            }
-        }
+                    maybe_capture_screenshot(window, cx);
+                },
+            ))
+        };
+        #[cfg(not(debug_assertions))]
+        let on_primary: Option<Box<dyn FnOnce(gpui::WindowHandle<Workspace>, &mut App)>> =
+            Some(Box::new(maybe_capture_screenshot));
+        open_planned_windows(plans, storage.clone(), theme, on_primary, cx);
+        // ⌘Q / the menu's "Quit". Confirm if agents or terminals are running; otherwise quit immediately
+        // (`workspace::request_quit`). Cleanup on exit (discarding hot exit, tidying window sessions) is handled by
+        // `workspace::quit_now`.
+        // Quit arrives during action dispatch (while updating the frontmost window), so step out once before deciding,
+        // to make that window readable again (counting without stepping out cannot see the frontmost window).
+        cx.on_action(|_: &Quit, cx: &mut App| cx.defer(workspace::request_quit));
         // Document open is a different event from Dock reopen. Even after closing the last window, restore a window and
         // deliver to the currently frontmost Workspace, not the one captured at startup.
         let mut open_urls_rx = open_urls_rx;
@@ -1794,7 +1911,6 @@ fn main() {
             println!("startup_ms={:.1}", startup.elapsed().as_secs_f64() * 1000.0);
         }
         cx.activate(true);
-        maybe_capture_screenshot(window, cx);
     });
 }
 

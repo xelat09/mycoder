@@ -5,7 +5,7 @@ This is the contract the implementation must satisfy. It is deliberately short: 
 - Defaults, contexts and key precedence: `crates/keymap_core/src/keymap_core.rs` (mac source `DEFAULT_KEYMAP_JSON`; the effective map on this build is `default_keymap_json(KeymapPlatform::current())`) and `crates/keymap_core/src/os_shortcuts.rs`.
 - Color tokens and palettes: `crates/theme_core/src/theme_core.rs`.
 - Setting names, defaults and merge rules: `crates/settings_core/src/settings_core.rs`; settings pages and layout: `crates/settings/src/`.
-- Visible strings: `locales/en.yml` (the only bundled locale; every label goes through `t!`).
+- Visible strings: `locales/en.toml` (the only bundled locale; every label goes through `t!`).
 - User steps and commands: `docs/MANUAL.md`. Architecture and canonical terms: `docs/ARCHITECTURE.md` (§ Glossary). Fleet: `docs/FLEET.md`. Chat: `docs/CHAT.md`.
 
 ## 1. Design tokens
@@ -146,5 +146,5 @@ Agent status is carried by surfaces and lines, not hue:
 - Settings rows write user `settings.json` or a project's `.mycoder/settings.json`. Connections, launch methods, permission defaults, shell settings and similar security-sensitive keys are read only from user settings.
 - Manual JSON edits propagate through a short poll; unreadable JSON is never overwritten.
 - Right-clicking the statusbar edits `statusbar_hidden` the same way.
-- Every visible label goes through `t!` from `locales/en.yml`. `en` is the only bundled locale and the UI is always English.
+- Every visible label goes through `t!` from `locales/en.toml`. `en` is the only bundled locale and the UI is always English.
 - Product terms use the canonical glossary in `docs/ARCHITECTURE.md` (§ Glossary).

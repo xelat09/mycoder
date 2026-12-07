@@ -240,7 +240,7 @@ fn intercept_terminal_keys(cx: &mut Context<TerminalView>) -> Subscription {
             return;
         };
         // Where there is no receiver (places that do not put the terminal in a tab), fall through to the input field's bindings.
-        if !window.is_action_available_in(action.as_ref(), &terminal_focus) {
+        if !window.is_action_available_in(action.as_ref(), &terminal_focus, cx) {
             return;
         }
         terminal_focus.dispatch_action(action.as_ref(), window, cx);

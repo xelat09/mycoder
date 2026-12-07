@@ -385,7 +385,7 @@ pub fn parse_front_matter(text: &str) -> Result<FrontMatter, FrontMatterError> {
     if yaml.trim().is_empty() {
         return Err(FrontMatterError::NoDescription);
     }
-    let raw: RawFrontMatter = serde_yaml::from_str(&yaml)
+    let raw: RawFrontMatter = serde_yaml_ng::from_str(&yaml)
         .map_err(|error| FrontMatterError::Invalid(error.to_string()))?;
     let description = raw
         .description

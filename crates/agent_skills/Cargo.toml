@@ -13,4 +13,4 @@ path = "src/agent_skills.rs"
 anyhow.workspace = true
 paths.workspace = true
 serde.workspace = true
-serde_yaml.workspace = true
+serde_yaml_ng.workspace = true

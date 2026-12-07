@@ -7,6 +7,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · [Semantic Versioning]
 - The Agents tab is a Workbench: one fused header band carries thread tabs, history, the all-threads drawer, the work-gutter toggle and the token meter; a collapsible work gutter holds Todos, queued prompts, the goal and context, and each thread has a one-line live digest.
 - The UI is English-only; the Japanese locale and OS-locale following were removed.
 - The user and architecture docs were rewritten to match the current build; the release pipeline was repaired.
+- Internals: the bundled locale moved from `locales/en.yml` to `locales/en.toml` (parsed with the `toml` crate already in the tree), and the archived `serde_yaml` dependency was replaced by the maintained drop-in fork `serde-yaml-ng` for the remaining third-party YAML (Warp terminal themes, SKILL.md front matter). No behavior change.
 
 ## [0.1.40] - 2026-11-19
 

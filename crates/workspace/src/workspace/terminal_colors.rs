@@ -160,7 +160,7 @@ fn parse_windows_terminal(text: &str) -> anyhow::Result<TerminalColors> {
 }
 
 fn parse_warp(text: &str) -> anyhow::Result<TerminalColors> {
-    let theme: serde_yaml::Value = serde_yaml::from_str(text)?;
+    let theme: serde_yaml_ng::Value = serde_yaml_ng::from_str(text)?;
     let terminal = theme.get("terminal_colors");
     let mut colors = TerminalColors::default();
     for (offset, group) in [(0, "normal"), (8, "bright")] {
@@ -177,10 +177,10 @@ fn parse_warp(text: &str) -> anyhow::Result<TerminalColors> {
 }
 
 /// A Warp color (`'#rrggbb'`). Gradients use the first color (`top` or `left`).
-fn warp_color(value: &serde_yaml::Value) -> Option<Rgb> {
+fn warp_color(value: &serde_yaml_ng::Value) -> Option<Rgb> {
     match value {
-        serde_yaml::Value::String(text) => hex_color(text),
-        serde_yaml::Value::Mapping(_) => ["top", "left"]
+        serde_yaml_ng::Value::String(text) => hex_color(text),
+        serde_yaml_ng::Value::Mapping(_) => ["top", "left"]
             .into_iter()
             .find_map(|key| value.get(key))
             .and_then(warp_color),

@@ -11,10 +11,10 @@ license = "AGPL-3.0-or-later"
 # GPUI comes from longbridge/gpui-fast (a fork of Zed GPUI with retained rendering) on crates.io, pinned.
 # Swapped in on 2026-11-20 to replace the zed git dependency (rev b2d9c2e122fbc408d42276b4456243ba4f90f181). Experimental adoption;
 # verification followed later. Upstream base is Zed around mid-November 2026. Rendering differences can be reverted to upstream-like behavior with GPUI_VIEW_RETENTION=0.
-gpui = { package = "gpui-fast", version = "=0.1.19" }
+gpui = { package = "gpui-fast", version = "=0.1.22" }
 # wayland / x11 must be enabled explicitly as gpui_platform features. Always go through gpui_platform.
 # Without them, gpui_linux hits an unreachable! on Linux startup.
-gpui_platform = { package = "gpui-fast-platform", version = "=0.1.19", features = ["wayland", "x11"] }
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.22", features = ["wayland", "x11"] }
 # Share the versions already in Cargo.lock to avoid duplicate builds
 anyhow = "1.0.86"
 ropey = { version = "=2.0.0-beta.1", features = ["metric_lines_lf", "metric_utf16"] }

@@ -18,3 +18,7 @@ host.workspace = true
 # Read `task_base` from `.mycoder/settings.json` (per-repo Task root, O20)
 serde_json.workspace = true
 notify.workspace = true
+
+[dev-dependencies]
+# Keep the built-in commit-message instruction honest against the settings validator (project.rs test).
+settings_core.workspace = true

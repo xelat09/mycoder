@@ -335,6 +335,18 @@ impl Workspace {
     /// Commits (stages everything first if nothing is staged). git hooks can take a while → background + busy.
     /// Failures (e.g. a hook blocked the commit) are shown as a toast with the reason.
     pub(crate) fn git_commit(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_then_maybe_push(false, cx);
+    }
+
+    /// Commit & Push button: commits, then pushes when the commit succeeded.
+    pub(crate) fn git_commit_and_push(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_then_maybe_push(true, cx);
+    }
+
+    /// Shared commit path. With `push`, chains `git push` after a successful commit; a push failure is
+    /// toasted as such (the commit landed and the composer is cleared anyway). A pull is **not** chained
+    /// (it can change files and reload the project — an explicit pull stays a deliberate act).
+    fn commit_then_maybe_push(&mut self, push: bool, cx: &mut Context<Self>) {
         if self.git_is_busy(cx) {
             return;
         }
@@ -347,33 +359,58 @@ impl Workspace {
             return;
         }
         let git_panel = self.git_panel.clone();
-        git_panel.update(cx, |panel, cx| panel.set_busy(true, cx));
+        git_panel.update(cx, |panel, cx| {
+            panel.disarm_discard(cx);
+            panel.set_busy(true, cx);
+        });
         let host = worktree.host().clone();
         let root = worktree.root().to_path_buf();
+        // `Err((true, _))` = the **push** failed (the commit landed); `(false, _)` = the commit failed.
         cx.spawn(async move |workspace, cx| {
-            let result = cx
+            let result: Result<(), (bool, anyhow::Error)> = cx
                 .background_executor()
                 .spawn(async move {
                     let changes = project::git_changes_on(host.as_ref(), &root);
                     if changes.is_empty() {
-                        anyhow::bail!("{}", i18n::t!("git.no_commit_changes"));
+                        return Err((
+                            false,
+                            anyhow::anyhow!("{}", i18n::t!("git.no_commit_changes")),
+                        ));
                     }
                     if !changes.iter().any(|change| change.staged.is_some()) {
-                        project::stage_all_on(host.as_ref(), &root)?;
+                        project::stage_all_on(host.as_ref(), &root)
+                            .map_err(|error| (false, error))?;
                     }
                     project::commit_on(host.as_ref(), &root, &message)
+                        .map_err(|error| (false, error))?;
+                    if push {
+                        project::push_on(host.as_ref(), &root).map_err(|error| (true, error))?;
+                    }
+                    Ok(())
                 })
                 .await;
             let _ = workspace.update(cx, |workspace, cx| {
                 git_panel.update(cx, |panel, cx| panel.set_busy(false, cx));
                 match result {
                     Ok(()) => message_editor.update(cx, |editor, cx| editor.clear(cx)),
-                    Err(error) => workspace.toast_git_failure(
-                        i18n::t!("git.commit_failed"),
-                        "git commit",
-                        &error,
-                        cx,
-                    ),
+                    Err((push_failed, error)) => {
+                        if push_failed {
+                            message_editor.update(cx, |editor, cx| editor.clear(cx));
+                            workspace.toast_git_failure(
+                                i18n::t!("git.push_failed"),
+                                "git push",
+                                &error,
+                                cx,
+                            );
+                        } else {
+                            workspace.toast_git_failure(
+                                i18n::t!("git.commit_failed"),
+                                "git commit",
+                                &error,
+                                cx,
+                            );
+                        }
+                    }
                 }
                 workspace.refresh_git_status(cx);
                 cx.notify();
@@ -422,6 +459,8 @@ impl Workspace {
         };
         let host = worktree.host().clone();
         let root = worktree.root().to_path_buf();
+        self.git_panel
+            .update(cx, |panel, cx| panel.disarm_discard(cx));
         cx.spawn(async move |workspace, cx| {
             let result = cx
                 .background_executor()
@@ -466,6 +505,64 @@ impl Workspace {
             |host, root| project::stage_all_on(host.as_ref(), &root),
             cx,
         );
+    }
+
+    /// Arms / disarms the two-step discard confirm on an unstaged row (first click arms red, the
+    /// second one discards). The confirm state lives on the panel (`discard_pending`).
+    pub(crate) fn toggle_git_discard(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.git_panel
+            .update(cx, |panel, cx| panel.toggle_discard_pending(&path, cx));
+    }
+
+    /// Discards one file's changes (unstaged rows; [`project::discard_path_on`] = restore to HEAD).
+    /// Untracked files are never deleted here (an agent may have just created them) — a toast points
+    /// to the explorer instead.
+    pub(crate) fn git_discard(&mut self, path: PathBuf, kind: StatusKind, cx: &mut Context<Self>) {
+        if kind == StatusKind::Untracked {
+            self.push_toast(
+                SharedString::from(i18n::t!("git.discard_untracked")),
+                self.accent(),
+                cx,
+            );
+            return;
+        }
+        self.git_panel
+            .update(cx, |panel, cx| panel.disarm_discard(cx));
+        let Some(worktree) = self.active_worktree() else {
+            return;
+        };
+        let host = worktree.host().clone();
+        let root = worktree.root().to_path_buf();
+        let git_panel = self.git_panel.clone();
+        git_panel.update(cx, |panel, cx| panel.set_busy(true, cx));
+        cx.spawn(async move |workspace, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { project::discard_path_on(host.as_ref(), &root, &path) })
+                .await;
+            let _ = workspace.update(cx, |workspace, cx| {
+                git_panel.update(cx, |panel, cx| panel.set_busy(false, cx));
+                match result {
+                    Ok(project::DiscardOutcome::Restored) => {}
+                    Ok(project::DiscardOutcome::Untracked) => {
+                        workspace.push_toast(
+                            SharedString::from(i18n::t!("git.discard_untracked")),
+                            workspace.accent(),
+                            cx,
+                        );
+                    }
+                    Err(error) => workspace.toast_git_failure(
+                        i18n::t!("git.discard_failed"),
+                        "git restore",
+                        &error,
+                        cx,
+                    ),
+                }
+                workspace.refresh_git_status(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Pushes (in the background). Does not block the UI.
@@ -592,6 +689,9 @@ impl Workspace {
                 return;
             }
         };
+        // Instruction: the `commit_message_prompt` setting, or the built-in Conventional Commits text.
+        let prompt =
+            project::commit_message_prompt(&settings::get(cx).commit_message_prompt).to_string();
         let Some(worktree) = self.active_worktree() else {
             return;
         };
@@ -605,9 +705,9 @@ impl Workspace {
         cx.spawn(async move |_workspace, cx| {
             let result = cx
                 .background_executor()
-                .spawn(
-                    async move { project::ai_commit_message_on(host.as_ref(), &root, &template) },
-                )
+                .spawn(async move {
+                    project::ai_commit_message_on(host.as_ref(), &root, &template, &prompt)
+                })
                 .await;
             let _ = handle.update(cx, |workspace, _window, cx| {
                 git_panel.update(cx, |panel, cx| panel.set_busy(false, cx));

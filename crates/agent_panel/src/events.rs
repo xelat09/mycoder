@@ -115,6 +115,13 @@ pub enum PanelEvent {
     SettingsSaveFailed {
         message: SharedString,
     },
+    /// A selector changed via a **blind keyboard cycle** (Shift+Tab / ⌃⇧T …): a one-line HUD toast
+    /// ("Agent → Codex") so the result is visible without looking at the pill. `selector` is the
+    /// kind ("agent" / "variant" / "mode"), `label` the display name now active.
+    SelectorChanged {
+        selector: SharedString,
+        label: SharedString,
+    },
 }
 
 /// How a turn ended (`PanelEvent::TurnEnded`, O12). Distinguishes OS notification wording.
@@ -188,6 +195,21 @@ impl RunningRegistry {
         }
     }
 }
+
+/// Process-wide stock of agent advertisements and checked login fingerprints.
+///
+/// Advertisements are properties of an agent + connection + login, not of a conversation, so a
+/// session opened in one panel must be able to unlock the pills in every other panel and project.
+/// Keeping this per panel made newly created tabs/projects show locked model/mode pills until they
+/// opened a session of their own (and Chat, which never prewarms, until the first send).
+#[derive(Default)]
+pub(crate) struct AgentStock {
+    pub(crate) catalog: HashMap<StockKey, AgentAdvertisement>,
+    pub(crate) harness: HashMap<SharedString, HarnessStock>,
+    pub(crate) logins: HashMap<usage::UsageKey, u64>,
+}
+
+impl gpui::Global for AgentStock {}
 
 /// Stock of choices advertised by an agent (models, thinking effort, permission modes).
 ///

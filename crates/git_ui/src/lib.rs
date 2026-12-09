@@ -6,7 +6,7 @@ use gpui::{
     SharedString, Window,
 };
 use project::{DiffHunk, GitWorktree, GraphCommit, WorkingChange};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone)]
 pub struct BranchMenu {
@@ -21,6 +21,11 @@ pub struct RepositorySnapshot {
     pub changes: Vec<WorkingChange>,
     pub history: Vec<GraphCommit>,
     pub github_slug: Option<String>,
+    /// Commits ahead of / behind upstream (0/0 = no chips shown; `gh`-less repos still get the branch).
+    pub ahead: usize,
+    pub behind: usize,
+    /// Whether the worktree has uncommitted changes (a subtle dot on the branch name).
+    pub dirty: bool,
 }
 
 pub enum GitPanelEvent {
@@ -47,6 +52,9 @@ pub struct GitPanel {
     pub focus: FocusHandle,
     pub busy: bool,
     pub branch_menu: Option<BranchMenu>,
+    /// Unstaged row armed for discard (first click arms, second click runs `git restore`).
+    /// Any other action (stage/unstage/commit/row click) disarms it.
+    pub discard_pending: Option<PathBuf>,
     snapshot: RepositorySnapshot,
 }
 
@@ -60,12 +68,28 @@ impl GitPanel {
             focus: cx.focus_handle(),
             busy: false,
             branch_menu: None,
+            discard_pending: None,
             snapshot: RepositorySnapshot::default(),
         }
     }
 
     pub fn snapshot(&self) -> RepositorySnapshot {
         self.snapshot.clone()
+    }
+
+    /// Arms (or disarms, when already armed for the same path) the discard confirmation on an unstaged row.
+    pub fn toggle_discard_pending(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.discard_pending = match &self.discard_pending {
+            Some(pending) if pending == path => None,
+            _ => Some(path.to_path_buf()),
+        };
+        cx.notify();
+    }
+
+    pub fn disarm_discard(&mut self, cx: &mut Context<Self>) {
+        if self.discard_pending.take().is_some() {
+            cx.notify();
+        }
     }
 
     pub fn set_snapshot(&mut self, snapshot: RepositorySnapshot, cx: &mut Context<Self>) {

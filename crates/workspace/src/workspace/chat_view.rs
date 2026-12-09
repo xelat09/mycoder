@@ -387,6 +387,9 @@ impl Workspace {
             agent_panel::PanelEvent::SettingsSaveFailed { message } => {
                 self.push_failure_toast(message.clone(), None, cx);
             }
+            agent_panel::PanelEvent::SelectorChanged { selector, label } => {
+                self.push_selector_changed_toast(selector.as_ref(), label.as_ref(), cx);
+            }
             _ => {}
         }
     }

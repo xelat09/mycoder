@@ -3068,14 +3068,16 @@ fn the_model_menu_follows_the_connection(cx: &mut gpui::TestAppContext) {
             .collect()
     };
     // Press the model pill again (opens if closed; closes then reopens if open).
-    let reopen_model_menu = |panel: &mut AgentPanel, cx: &mut Context<AgentPanel>| {
-        panel.open_menu = None;
-        panel.toggle_menu(Selector::Model, cx);
-        assert_eq!(panel.open_menu, Some(Selector::Model));
-    };
-    panel.update(cx, |panel, cx| {
+    let reopen_model_menu =
+        |panel: &mut AgentPanel, window: &mut Window, cx: &mut Context<AgentPanel>| {
+            panel.open_menu = None;
+            panel.close_selector_menu_state(cx);
+            panel.toggle_menu(Selector::Model, window, cx);
+            assert_eq!(panel.open_menu, Some(Selector::Model));
+        };
+    panel.update_in(cx, |panel, window, cx| {
         // Our own login's tab (no session yet); opening the menu records the checked login.
-        reopen_model_menu(panel, cx);
+        reopen_model_menu(panel, window, cx);
         let active = panel.active;
         panel.on_event(
             active,
@@ -3086,15 +3088,15 @@ fn the_model_menu_follows_the_connection(cx: &mut gpui::TestAppContext) {
             )]),
             cx,
         );
-        reopen_model_menu(panel, cx);
+        reopen_model_menu(panel, window, cx);
         assert_eq!(menu_models(panel, cx), vec!["Opus", "Fable"]);
         assert_eq!(panel.active_connection_name(cx), None);
     });
     cx.update(|_window, cx| {
         settings::set_agent_connection(cx, "claude", Some("glm")).expect("writable")
     });
-    panel.update(cx, |panel, cx| {
-        reopen_model_menu(panel, cx);
+    panel.update_in(cx, |panel, window, cx| {
+        reopen_model_menu(panel, window, cx);
         assert!(
             menu_models(panel, cx).is_empty(),
             "menu does not show another connection's models either"
@@ -3791,7 +3793,7 @@ fn advertisement_stock_feeds_tabs_without_a_session(cx: &mut gpui::TestAppContex
 fn agent_pill_opens_after_entries_and_switches_in_a_new_thread(cx: &mut gpui::TestAppContext) {
     let path = init_test_settings(cx, "agent-pill-entries");
     let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new(Theme::dark(), cx));
-    panel.update(cx, |panel, cx| {
+    panel.update_in(cx, |panel, window, cx| {
         let old_thread = panel.active;
         let old_agent = panel.threads[old_thread].agent.clone();
         panel.threads[old_thread]
@@ -3800,7 +3802,7 @@ fn agent_pill_opens_after_entries_and_switches_in_a_new_thread(cx: &mut gpui::Te
         assert!(panel.agent_selector_locked(), "conversation has started");
 
         // Clicking the pill opens the menu. The early return here was the bug.
-        panel.toggle_menu(Selector::Agent, cx);
+        panel.toggle_menu(Selector::Agent, window, cx);
         assert_eq!(
             panel.open_menu,
             Some(Selector::Agent),
@@ -3945,7 +3947,7 @@ fn a_replaced_session_cannot_touch_the_thread(cx: &mut gpui::TestAppContext) {
 fn selectors_are_empty_before_advertisement(cx: &mut gpui::TestAppContext) {
     let path = init_test_settings(cx, "no-advertisement");
     let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new(Theme::dark(), cx));
-    panel.update(cx, |panel, cx| {
+    panel.update_in(cx, |panel, window, cx| {
         assert!(panel.selector_choices(Selector::Model, cx).is_empty());
         assert!(panel.selector_choices(Selector::Effort, cx).is_empty());
         assert!(panel.selector_choices(Selector::Mode, cx).is_empty());
@@ -3956,7 +3958,7 @@ fn selectors_are_empty_before_advertisement(cx: &mut gpui::TestAppContext) {
         );
         // Only Agent is selectable before connection (built from the authenticated list).
         assert!(!panel.selector_choices(Selector::Agent, cx).is_empty());
-        panel.toggle_menu(Selector::Model, cx);
+        panel.toggle_menu(Selector::Model, window, cx);
         assert_eq!(panel.open_menu, Some(Selector::Model));
     });
     let _ = std::fs::remove_file(path);
@@ -4886,7 +4888,7 @@ fn agent_title_names_the_thread_unless_a_human_renamed_it(cx: &mut gpui::TestApp
     panel.update(cx, |panel, cx| {
         let index = panel.active;
         assert!(is_placeholder_name(&panel.threads[index].name));
-        assert!(panel.needs_own_auto_name(&panel.threads[index]));
+        assert!(panel.needs_own_auto_name(&panel.threads[index], cx));
 
         panel.on_event(
             index,
@@ -4895,7 +4897,7 @@ fn agent_title_names_the_thread_unless_a_human_renamed_it(cx: &mut gpui::TestApp
         );
         assert_eq!(panel.threads[index].name.as_ref(), "Login Fix");
         assert!(
-            !panel.needs_own_auto_name(&panel.threads[index]),
+            !panel.needs_own_auto_name(&panel.threads[index], cx),
             "named = no need for our own naming"
         );
         // Another thread of the same agent (still default-named) also shows this agent self-names.
@@ -4903,7 +4905,7 @@ fn agent_title_names_the_thread_unless_a_human_renamed_it(cx: &mut gpui::TestApp
         let fresh = panel.active;
         assert!(is_placeholder_name(&panel.threads[fresh].name));
         assert!(
-            !panel.needs_own_auto_name(&panel.threads[fresh]),
+            !panel.needs_own_auto_name(&panel.threads[fresh], cx),
             "do not run claude -p for an agent that sends its own title"
         );
 
@@ -5103,18 +5105,18 @@ fn recipes_show_up_in_slash_completion_and_insert_their_text(cx: &mut gpui::Test
         });
     });
     cx.run_until_parked();
-    let items = panel.read_with(cx, |panel, _cx| {
+    let items = panel.read_with(cx, |panel, cx| {
         panel
-            .slash_popup_items()
+            .slash_popup_items(cx)
             .into_iter()
-            .map(|index| panel.slash_commands()[index].clone())
+            .map(|index| panel.slash_commands(cx)[index].clone())
             .collect::<Vec<_>>()
     });
     assert_eq!(items.len(), 1, "{items:?}");
     assert_eq!(items[0].name, "mycoder:review");
     assert_eq!(items[0].description, "Review the changes and comment");
     panel.update_in(cx, |panel, _window, cx| {
-        let index = panel.slash_popup_items()[0];
+        let index = panel.slash_popup_items(cx)[0];
         panel.accept_slash_command(index, cx);
     });
     assert_eq!(
@@ -5166,11 +5168,11 @@ fn slash_popup_keys_choose_and_insert_a_command(cx: &mut gpui::TestAppContext) {
     });
     set_text(cx, "/co");
     let names = |cx: &mut gpui::VisualTestContext| -> Vec<String> {
-        panel.read_with(cx, |panel, _cx| {
+        panel.read_with(cx, |panel, cx| {
             panel
-                .slash_popup_items()
+                .slash_popup_items(cx)
                 .into_iter()
-                .map(|index| panel.slash_commands()[index].name.clone())
+                .map(|index| panel.slash_commands(cx)[index].name.clone())
                 .collect()
         })
     };
@@ -6016,4 +6018,329 @@ fn markdown_export_renders_a_turn() {
     assert!(resp.contains("fix the bug"));
     assert!(!resp.contains("thanks"));
     assert!(resp.contains("done"));
+}
+
+// ── Keyboard agent/model switching (opencode CLI conventions) ──
+
+/// Shift+Tab (`agent::CycleAgent`) switches to the **next** enabled agent and wraps around after
+/// the last. Agent availability depends on the environment, so the expectation is derived from the
+/// panel's own choice list (fewer than two choices = nothing to cycle, the call must be a no-op).
+#[gpui::test]
+fn cycle_agent_switches_to_the_next_enabled_agent(cx: &mut gpui::TestAppContext) {
+    let path = init_test_settings(cx, "cycle-agent");
+    let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new(Theme::dark(), cx));
+    panel.update(cx, |panel, cx| {
+        let choices = panel.selector_choices(Selector::Agent, cx);
+        if choices.len() < 2 {
+            panel.cycle_agent(cx);
+            return; // nothing to cycle on this machine; the call must simply not panic
+        }
+        let start_value = panel.selector_value(Selector::Agent);
+        let position = choices
+            .iter()
+            .position(|choice| choice.value == start_value)
+            .unwrap_or(0);
+        panel.cycle_agent(cx);
+        assert_eq!(
+            panel.selector_value(Selector::Agent),
+            choices[(position + 1) % choices.len()].value,
+            "one Shift+Tab = the next agent in the pill's order"
+        );
+        // Cycling through every choice lands back on the starting agent (wrap-around).
+        for _ in 1..choices.len() {
+            panel.cycle_agent(cx);
+        }
+        assert_eq!(panel.selector_value(Selector::Agent), start_value);
+    });
+    let _ = std::fs::remove_file(path);
+}
+
+/// On a thread whose conversation has started, cycling does **not** swap the agent in place
+/// (transcripts would mix): it opens a new thread for the chosen agent, exactly like the pill.
+#[gpui::test]
+fn cycle_agent_on_a_started_thread_opens_a_new_thread(cx: &mut gpui::TestAppContext) {
+    let path = init_test_settings(cx, "cycle-agent-started");
+    let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new(Theme::dark(), cx));
+    panel.update(cx, |panel, cx| {
+        let choices = panel.selector_choices(Selector::Agent, cx);
+        if choices.len() < 2 {
+            return; // environment-dependent: nothing to switch to
+        }
+        let active = panel.active;
+        panel.threads[active].entries.push(Entry::User("hi".into()));
+        let original_agent = panel.threads[active].agent.clone();
+        let expected = {
+            let position = choices
+                .iter()
+                .position(|choice| choice.value == original_agent)
+                .unwrap_or(0);
+            choices[(position + 1) % choices.len()].value.clone()
+        };
+        let before = panel.threads.len();
+        panel.cycle_agent(cx);
+        assert_eq!(panel.threads.len(), before + 1, "a new thread was opened");
+        assert_eq!(panel.active, before, "the new thread is in front");
+        assert_eq!(panel.threads[before].agent, expected);
+        assert_eq!(
+            panel.threads[active].agent, original_agent,
+            "the started conversation keeps its agent"
+        );
+    });
+    let _ = std::fs::remove_file(path);
+}
+
+/// ⌃⇧T cycles to the next advertised variant (wrapping), ⌃X M toggles the model menu, and locked
+/// pills are no-ops (opencode CLI conventions, real key dispatch with the non-mac keymap the
+/// Linux/Windows builds actually use). ⌃T stays NewThread (see the keymap_core derivation test).
+#[gpui::test]
+fn model_and_variant_keys_open_the_menus(cx: &mut gpui::TestAppContext) {
+    let path = init_test_settings(cx, "agent-selector-keys");
+    cx.update(|cx| {
+        let json = keymap_core::default_keymap_json(keymap_core::KeymapPlatform::Windows);
+        let bindings = keymap_core::load_bindings(&json, cx).expect("the default keymap loads");
+        cx.bind_keys(bindings);
+    });
+    let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new(Theme::dark(), cx));
+    panel.update_in(cx, |panel, window, cx| {
+        // Locked: no advertisements in stock yet → both keys must be no-ops.
+        assert!(panel.selector_choices(Selector::Model, cx).is_empty());
+        panel.toggle_selector_menu_from_key(Selector::Model, window, cx);
+        assert_eq!(panel.open_menu, None);
+        panel.toggle_selector_menu_from_key(Selector::Effort, window, cx);
+        assert_eq!(panel.open_menu, None);
+    });
+    // Seed the advertisement stock the way a real session would (Configs event under the
+    // launch-time key), then drop the session so the stock path is the one being tested. The
+    // login fingerprint is refreshed first so the seeded key matches the key the menu-open path
+    // re-derives (`toggle_menu` rechecks the login, issue #38 H3).
+    panel.update(cx, |panel, cx| {
+        let active = panel.active;
+        panel.refresh_login_fingerprint(cx);
+        let key = panel.prospective_stock_key(&panel.threads[active], cx);
+        let (command_tx, _command_rx) = futures::channel::mpsc::unbounded();
+        panel.threads[active].stock_key = Some(key);
+        panel.threads[active].command_tx = Some(command_tx);
+        panel.on_event(
+            active,
+            AgentEvent::Configs(vec![
+                config(
+                    ConfigCategory::Model,
+                    "fable",
+                    &[("fable", "Fable"), ("opus", "Opus")],
+                ),
+                config(
+                    ConfigCategory::ThoughtLevel,
+                    "medium",
+                    &[("low", "Low"), ("high", "High")],
+                ),
+            ]),
+            cx,
+        );
+        panel.threads[active].command_tx = None;
+    });
+    panel.update_in(cx, |panel, window, cx| panel.focus_composer(window, cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+    cx.simulate_keystrokes("ctrl-shift-t");
+    panel.read_with(cx, |panel, _| {
+        assert_eq!(
+            panel.selector_value(Selector::Effort),
+            SharedString::from("low"),
+            "unset effort: ctrl-shift-t picks the first advertised variant"
+        );
+    });
+    cx.simulate_keystrokes("ctrl-shift-t");
+    cx.simulate_keystrokes("ctrl-shift-t");
+    panel.read_with(cx, |panel, _| {
+        assert_eq!(
+            panel.selector_value(Selector::Effort),
+            SharedString::from("low"),
+            "cycling wraps around after the last variant"
+        );
+    });
+    panel.read_with(cx, |panel, _| {
+        assert_eq!(panel.open_menu, None, "cycling does not open a menu");
+    });
+    // ⌃X T opens the variant menu; Esc closes it (while the menu is open the panel owns the keys,
+    // so Esc reaches the menu instead of the composer / transcript).
+    cx.simulate_keystrokes("ctrl-x t");
+    panel.read_with(cx, |panel, _| {
+        assert_eq!(
+            panel.open_menu,
+            Some(Selector::Effort),
+            "ctrl-x t opens variant"
+        );
+    });
+    cx.simulate_keystrokes("escape");
+    panel.read_with(cx, |panel, _| {
+        assert_eq!(panel.open_menu, None, "esc closes the selector menu");
+    });
+    // ⌃X P cycles the permission mode; nothing advertised here → a no-op.
+    cx.simulate_keystrokes("ctrl-x p");
+    panel.read_with(cx, |panel, _| {
+        assert_eq!(
+            panel.open_menu, None,
+            "nothing advertised = nothing happens"
+        );
+    });
+    // ⌃X M + type-to-filter + Enter accepts. The typed letters must NOT reach the composer.
+    cx.simulate_keystrokes("ctrl-x m");
+    panel.read_with(cx, |panel, _| {
+        assert_eq!(
+            panel.open_menu,
+            Some(Selector::Model),
+            "ctrl-x m opens model"
+        );
+    });
+    cx.simulate_keystrokes("op");
+    panel.read_with(cx, |panel, cx| {
+        assert_eq!(
+            panel
+                .selector_filter
+                .as_ref()
+                .map(|(filter, _)| filter.clone()),
+            Some("op".to_string()),
+            "typing filters the open menu"
+        );
+        assert_eq!(
+            panel.composer.read(cx).plain_text(),
+            "",
+            "filtering must not leak into the composer"
+        );
+    });
+    cx.simulate_keystrokes("enter");
+    panel.read_with(cx, |panel, cx| {
+        assert_eq!(panel.open_menu, None, "enter accepts the highlighted row");
+        assert_eq!(
+            panel.selector_value(Selector::Model),
+            SharedString::from("opus")
+        );
+        assert_eq!(
+            panel.composer.read(cx).plain_text(),
+            "",
+            "enter in the menu must not submit the composer"
+        );
+    });
+    // ⌃X A opens the agent menu (needs at least one usable agent on this machine).
+    let agent_choices =
+        panel.read_with(cx, |panel, cx| panel.selector_choices(Selector::Agent, cx));
+    if !agent_choices.is_empty() {
+        cx.simulate_keystrokes("ctrl-x a");
+        panel.read_with(cx, |panel, _| {
+            assert_eq!(
+                panel.open_menu,
+                Some(Selector::Agent),
+                "ctrl-x a opens agent"
+            );
+        });
+        cx.simulate_keystrokes("escape");
+        panel.read_with(cx, |panel, _| {
+            assert_eq!(panel.open_menu, None);
+        });
+    }
+    // Shift+Tab cycles the agent from the composer as well (needs ≥2 usable agents).
+    let choices = panel.read_with(cx, |panel, cx| panel.selector_choices(Selector::Agent, cx));
+    if choices.len() >= 2 {
+        let before = panel.read_with(cx, |panel, _| panel.selector_value(Selector::Agent));
+        let position = choices
+            .iter()
+            .position(|choice| choice.value == before)
+            .unwrap_or(0);
+        cx.simulate_keystrokes("shift-tab");
+        panel.read_with(cx, |panel, _| {
+            assert_eq!(
+                panel.selector_value(Selector::Agent),
+                choices[(position + 1) % choices.len()].value,
+                "shift-tab switches the agent with the composer focused"
+            );
+        });
+    }
+    let _ = std::fs::remove_file(path);
+}
+
+/// ⌃⌥⇧T (`agent::CycleVariantBackward`) walks to the **previous** variant, wrapping from the
+/// first advertised variant back to the last (seeded stock; no keymap needed).
+#[gpui::test]
+fn cycle_variant_backward_walks_backwards(cx: &mut gpui::TestAppContext) {
+    let path = init_test_settings(cx, "cycle-variant-backward");
+    let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new(Theme::dark(), cx));
+    panel.update(cx, |panel, cx| {
+        let active = panel.active;
+        panel.refresh_login_fingerprint(cx);
+        let key = panel.prospective_stock_key(&panel.threads[active], cx);
+        let (command_tx, _command_rx) = futures::channel::mpsc::unbounded();
+        panel.threads[active].stock_key = Some(key);
+        panel.threads[active].command_tx = Some(command_tx);
+        panel.on_event(
+            active,
+            AgentEvent::Configs(vec![config(
+                ConfigCategory::ThoughtLevel,
+                "medium",
+                &[("low", "Low"), ("high", "High")],
+            )]),
+            cx,
+        );
+        panel.threads[active].command_tx = None;
+        panel.threads[active].effort = "low".into();
+        panel.cycle_variant_backward(cx);
+        assert_eq!(
+            panel.selector_value(Selector::Effort),
+            SharedString::from("high"),
+            "backward from the first choice wraps to the last"
+        );
+        panel.cycle_variant_backward(cx);
+        assert_eq!(
+            panel.selector_value(Selector::Effort),
+            SharedString::from("low"),
+            "backward moves to the previous variant"
+        );
+    });
+    let _ = std::fs::remove_file(path);
+}
+
+/// Cycling emits `PanelEvent::SelectorChanged` with the new display name, so workspace can flash
+/// the one-line HUD ("Variant → High") while the user is looking at the prompt, not the pill.
+#[gpui::test]
+fn cycling_emits_the_selector_changed_hud_event(cx: &mut gpui::TestAppContext) {
+    let path = init_test_settings(cx, "cycle-hud");
+    let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new(Theme::dark(), cx));
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let recorder = seen.clone();
+    cx.update(|_window, cx| {
+        cx.subscribe(&panel, move |_panel, event: &PanelEvent, _cx| {
+            if let PanelEvent::SelectorChanged { selector, label } = event {
+                recorder.borrow_mut().push(format!("{selector} {label}"));
+            }
+        })
+        .detach();
+    });
+    panel.update(cx, |panel, cx| {
+        let active = panel.active;
+        panel.refresh_login_fingerprint(cx);
+        let key = panel.prospective_stock_key(&panel.threads[active], cx);
+        let (command_tx, _command_rx) = futures::channel::mpsc::unbounded();
+        panel.threads[active].stock_key = Some(key);
+        panel.threads[active].command_tx = Some(command_tx);
+        panel.on_event(
+            active,
+            AgentEvent::Configs(vec![config(
+                ConfigCategory::ThoughtLevel,
+                "medium",
+                &[("low", "Low"), ("high", "High")],
+            )]),
+            cx,
+        );
+        panel.threads[active].command_tx = None;
+        panel.cycle_variant(cx);
+        panel.cycle_variant(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        seen.borrow().as_slice(),
+        ["variant Low", "variant High"],
+        "each cycle surfaces the new value as the HUD"
+    );
+    let _ = std::fs::remove_file(path);
 }

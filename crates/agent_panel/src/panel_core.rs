@@ -519,6 +519,8 @@ PYEOF"#;
             hovered_link: None,
             pressed_link: None,
             open_menu: None,
+            selector_filter: None,
+            _selector_keys: None,
             thread_menu: None,
             link_menu: None,
             context_files: Vec::new(),
@@ -886,7 +888,7 @@ PYEOF"#;
         let Some(thread) = self.threads.get(thread_index) else {
             return;
         };
-        if !self.needs_own_auto_name(thread) || self.auto_naming.contains(&thread.id) {
+        if !self.needs_own_auto_name(thread, cx) || self.auto_naming.contains(&thread.id) {
             return;
         }
         // Use the opening of the conversation (first user utterance + head of the first agent response) as the excerpt.
@@ -920,11 +922,11 @@ PYEOF"#;
             // sends titles, do not run our own naming (do not spawn a child process).
             cx.background_executor().timer(AGENT_TITLE_GRACE).await;
             let still_needed = panel
-                .update(cx, |panel, _cx| {
+                .update(cx, |panel, cx| {
                     let needed = panel
                         .thread_index_by_id(&thread_id)
                         .and_then(|index| panel.threads.get(index))
-                        .is_some_and(|thread| panel.needs_own_auto_name(thread));
+                        .is_some_and(|thread| panel.needs_own_auto_name(thread, cx));
                     if !needed {
                         panel.auto_naming.remove(&thread_id);
                     }
@@ -966,13 +968,23 @@ PYEOF"#;
     }
 
     /// Whether a thread needs mycoder's own naming (`claude -p` etc.): the human has not named it, it is still the default, and
-    /// the agent does not send its own conversation title (O2).
-    pub(crate) fn needs_own_auto_name(&self, thread: &Thread) -> bool {
-        let agent_names_itself = self
-            .harness_stock
-            .get(&thread.agent)
-            .is_some_and(|stock| stock.sends_titles);
+    /// the agent does not send its own conversation title (O2). "Sends titles" may be known from
+    /// another panel's session (shared [`AgentStock`]).
+    pub(crate) fn needs_own_auto_name(&self, thread: &Thread, cx: &App) -> bool {
+        let agent_names_itself = self.harness_sends_titles(&thread.agent, cx);
         !thread.name_is_custom && is_placeholder_name(&thread.name) && !agent_names_itself
+    }
+
+    /// Whether this agent sends its own conversation title (this panel's stock first, then the
+    /// shared stock received by another panel's session).
+    pub(crate) fn harness_sends_titles(&self, agent: &SharedString, cx: &App) -> bool {
+        if let Some(stock) = self.harness_stock.get(agent) {
+            return stock.sends_titles;
+        }
+        cx.try_global::<AgentStock>()
+            .and_then(|stock| stock.harness.get(agent))
+            .map(|stock| stock.sends_titles)
+            .unwrap_or(false)
     }
 
     /// Color of the thread that touched this path (colored links, M12-4); the most recent thread if several did.
@@ -1028,6 +1040,10 @@ PYEOF"#;
             // A new destination means a new cwd, i.e. a different session. Clear prewarm attempt history and start fresh.
             self.prewarmed.clear();
             self.prewarm_order.clear();
+            // Seed this panel's login fingerprint for the new destination now (a few file stats):
+            // without it a never-launched panel derives `login = 0` and would not match the shared
+            // stock another panel (or this one later) recorded under the real fingerprint.
+            self.refresh_login_fingerprint(cx);
             self.schedule_prewarm(cx);
             // Recipes are also per-destination (O16).
             self.recipes.clear();

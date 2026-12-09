@@ -111,6 +111,7 @@ impl AgentPanel {
         self.context_picker = Some(picker);
         self.context_picker_input = Some(input);
         self.open_menu = None; // mutually exclusive with the selector menu
+        self.close_selector_menu_state(cx);
         cx.notify();
     }
 

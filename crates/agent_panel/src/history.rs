@@ -32,13 +32,16 @@ const HANDOFF_FILES: usize = 20;
 /// Leading text of titles from conversations mycoder's helper tasks asked the agent CLI for
 /// (summaries, naming, inline edits, command generation, ...). They also appear in `session/list`,
 /// so the history view hides sessions starting with these prefixes. Only the prefix is compared
-/// because agents may truncate the title.
-pub(crate) fn helper_session_prefixes() -> Vec<String> {
+/// because agents may truncate the title. A custom `commit_message_prompt` setting opens helper
+/// conversations too, so its prefix is included (the built-in is already in [`project::helper_prompts`]).
+pub(crate) fn helper_session_prefixes(cx: &App) -> Vec<String> {
     const PREFIX_CHARS: usize = 16;
     let mut prompts: Vec<String> = project::helper_prompts()
         .iter()
         .map(|prompt| prompt.to_string())
         .collect();
+    prompts
+        .push(project::commit_message_prompt(&settings::get(cx).commit_message_prompt).to_string());
     for key in ["agent.summary_prompt", "control.summary_prompt"] {
         prompts.push(i18n::translate(key));
     }
@@ -58,11 +61,12 @@ pub(crate) fn helper_session_prefixes() -> Vec<String> {
 pub fn fresh_agent_sessions(
     listed: Vec<AgentSessionSummary>,
     known: &HashSet<String>,
+    cx: &App,
 ) -> Vec<AgentSessionSummary> {
     acp_client::history::fresh_sessions(
         listed,
         known,
-        &helper_session_prefixes(),
+        &helper_session_prefixes(cx),
         AGENT_SESSION_LIMIT,
     )
 }
@@ -328,6 +332,7 @@ impl AgentPanel {
             return;
         }
         self.open_menu = None;
+        self.close_selector_menu_state(cx);
         self.link_menu = None;
         self.thread_menu = Some(ThreadMenu { index, position });
         cx.notify();
@@ -996,9 +1001,9 @@ mod tests {
     }
 
     /// Conversations that mycoder requests from CLI for his own business can be identified by the beginning of the subject.
-    #[test]
-    fn helper_sessions_are_recognized_by_their_title_prefix() {
-        let prefixes = helper_session_prefixes();
+    #[gpui::test]
+    fn helper_sessions_are_recognized_by_their_title_prefix(cx: &mut gpui::TestAppContext) {
+        let prefixes = cx.update(|cx| helper_session_prefixes(cx));
         for key in ["agent.summary_prompt", "control.summary_prompt"] {
             let prompt = i18n::translate(key);
             assert!(prompt != key, "{key} is in en.toml");
@@ -1020,6 +1025,26 @@ mod tests {
             ),
             "\u{4eba}\u{306e}\u{4f1a}\u{8a71}\u{306f}\u{96a0}\u{3055}\u{306a}\u{3044}"
         );
+
+        // A custom commit_message_prompt also opens helper conversations, so its prefix joins the list.
+        let root = std::env::temp_dir().join(format!(
+            "mycoder_history_commit_prompt_{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&root).expect("working directory");
+        let settings_path = root.join("settings.json");
+        let custom = "Write a KARASHI style commit note: title only, no body";
+        std::fs::write(
+            &settings_path,
+            format!(r#"{{"commit_message_prompt":"{custom}"}}"#),
+        )
+        .expect("seed settings");
+        cx.update(|cx| settings::init(Some(settings_path), None, cx));
+        let prefixes = cx.update(|cx| helper_session_prefixes(cx));
+        assert!(prefixes
+            .iter()
+            .any(|prefix| custom.starts_with(prefix.as_str())));
+        std::fs::remove_dir_all(&root).expect("Cleaned up");
     }
 
     #[test]

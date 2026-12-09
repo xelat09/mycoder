@@ -58,7 +58,7 @@ impl AgentPanel {
             return None;
         }
         let theme = self.theme.clone();
-        let commands = self.slash_commands();
+        let commands = self.slash_commands(cx);
         let display_name = |name: &str| -> SharedString {
             if name.starts_with('$') {
                 SharedString::from(name.to_string())
@@ -87,7 +87,7 @@ impl AgentPanel {
         };
         let body = match &self.slash.input {
             SlashInput::Query(_) => {
-                let items = self.slash_popup_items();
+                let items = self.slash_popup_items(cx);
                 if items.is_empty() {
                     return None;
                 }

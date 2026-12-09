@@ -36,6 +36,7 @@ impl AgentPanel {
             return false;
         };
         self.open_menu = None;
+        self.close_selector_menu_state(cx);
         self.thread_menu = None;
         self.link_menu = Some(LinkMenu {
             destination,

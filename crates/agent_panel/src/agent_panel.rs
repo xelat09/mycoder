@@ -146,7 +146,23 @@ use std::sync::Arc;
 use theme_core::{claude_bullet, thread_color, Theme};
 use ui::{rank_items, DraggedFile, Picker, PickerEvent, PickerItem, Tooltip};
 
-actions!(agent, [SubmitPrompt, CloseActiveThread, FindInTranscript]);
+actions!(
+    agent,
+    [
+        SubmitPrompt,
+        CloseActiveThread,
+        FindInTranscript,
+        CycleAgent,
+        CycleAgentBackward,
+        CycleVariant,
+        CycleVariantBackward,
+        CycleMode,
+        AgentSelector,
+        ModelSelector,
+        VariantSelector,
+        ResumeSession
+    ]
+);
 
 const THREAD_TABS_HEIGHT: f32 = 30.0;
 /// Keep transcript and composer body text from forming extremely long lines even in a full-width pane; only those bodies
@@ -274,6 +290,12 @@ pub struct AgentPanel {
     pressed_link: Option<(RegionId, Range<usize>)>,
     /// Open menu among the composer's bottom selector pills (None = closed).
     open_menu: Option<Selector>,
+    /// While a selector menu is open: the typed filter (lowercased) and the highlighted row index
+    /// **into the filtered list** (type-to-filter; the keystroke interceptor owns the keys).
+    selector_filter: Option<(String, usize)>,
+    /// The keystroke interceptor that feeds [`Self::on_selector_menu_key`]; registered while a
+    /// selector menu is open (None = closed), so Enter/arrows/letters reach the menu, not the composer.
+    _selector_keys: Option<gpui::Subscription>,
     /// Right-click menu of a thread tab (or list row) (O15, None = closed).
     thread_menu: Option<history::ThreadMenu>,
     /// Right-click menu of a transcript link (None = closed).
@@ -444,6 +466,33 @@ impl Render for AgentPanel {
             .on_action(cx.listener(Self::on_submit))
             .on_action(cx.listener(Self::open_transcript_search))
             .on_action(cx.listener(Self::on_close_thread))
+            // Shift+Tab = next agent, ⌃⇧T (non-mac) = next variant, ⌃X M/A/T = model/agent/variant
+            // menus, ⌃X P = next permission mode, ⌃X R = resume, ⌃X F = find, ⌃X N = new thread
+            // (opencode CLI conventions; work with the composer focused and when the panel is selected).
+            .on_action(cx.listener(|this, _: &CycleAgent, _, cx| this.cycle_agent(cx)))
+            .on_action(
+                cx.listener(|this, _: &CycleAgentBackward, _, cx| this.cycle_agent_backward(cx)),
+            )
+            .on_action(cx.listener(|this, _: &CycleVariant, _, cx| this.cycle_variant(cx)))
+            .on_action(
+                cx.listener(|this, _: &CycleVariantBackward, _, cx| {
+                    this.cycle_variant_backward(cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &CycleMode, _, cx| this.cycle_mode(cx)))
+            .on_action(cx.listener(|this, _: &AgentSelector, window, cx| {
+                this.toggle_selector_menu_from_key(Selector::Agent, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ModelSelector, window, cx| {
+                this.toggle_selector_menu_from_key(Selector::Model, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &VariantSelector, window, cx| {
+                this.toggle_selector_menu_from_key(Selector::Effort, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ResumeSession, _, cx| {
+                let active = this.active;
+                this.resume_session(active, cx)
+            }))
             // ⌘A while the transcript has focus. When the composer has focus, EditorView consumes it first.
             .on_action(cx.listener(Self::on_select_all_transcript))
             // ⌘C for transcript selection (root receives Copy yielded by an empty composer selection, M13).

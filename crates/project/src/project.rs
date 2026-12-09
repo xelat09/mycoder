@@ -1693,14 +1693,33 @@ pub fn github_slug_on(host: &dyn Host, dir: &Path) -> Option<String> {
     parse_github_slug(String::from_utf8_lossy(&output.stdout).trim())
 }
 
-/// Extract `owner/repo` from a GitHub remote URL (https and ssh forms). Pure function for tests.
+/// Extract `owner/repo` from a GitHub remote URL. Accepts **github.com and GitHub Enterprise Server**
+/// hosts — any host whose name contains "github" (e.g. `github.acme.com`) or a `ghe.` domain segment
+/// (e.g. `ghe.acme.com`) — in https, http, ssh, git and scp (`git@host:owner/repo.git`) forms. Other
+/// forges (GitLab, Bitbucket, ...) return None — the PR actions shell out to `gh`, which only speaks
+/// GitHub. Pure function for tests.
 fn parse_github_slug(url: &str) -> Option<String> {
-    let rest = url
-        .strip_prefix("https://github.com/")
-        .or_else(|| url.strip_prefix("http://github.com/"))
-        .or_else(|| url.strip_prefix("git@github.com:"))
-        .or_else(|| url.strip_prefix("ssh://git@github.com/"))?;
-    let slug = rest.trim_end_matches('/').trim_end_matches(".git");
+    let stripped = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .or_else(|| url.strip_prefix("ssh://"))
+        .or_else(|| url.strip_prefix("git://"));
+    let had_scheme = stripped.is_some();
+    let rest = stripped.unwrap_or(url);
+    // Separator: the scp form has `user@host:owner/repo` (colon before any slash); a URL's colon is
+    // only ever a port, so there the slash always separates (the port is stripped from the host below).
+    let (host, path) = match rest.split_once(':') {
+        Some((before, after)) if !had_scheme && !before.contains('/') => (before, after),
+        _ => rest.split_once('/')?,
+    };
+    let host = host.rsplit('@').next().unwrap_or(host); // strip a `git@` / `ssh://git@` user
+    let host = host.split(':').next().unwrap_or(host); // strip a `:port`
+    let host = host.to_ascii_lowercase();
+    // github.com / github.acme.com / git.ghe.acme.com — but not a host that merely embeds "ghe" ("meghen.com").
+    if !host.contains("github") && !host.contains("ghe.") {
+        return None;
+    }
+    let slug = path.trim_end_matches('/').trim_end_matches(".git");
     let mut parts = slug.split('/');
     let owner = parts.next().filter(|part| !part.is_empty())?;
     let repo = parts.next().filter(|part| !part.is_empty())?;
@@ -1742,9 +1761,15 @@ pub fn open_pr_web_on(host: &dyn Host, dir: &Path) -> Result<()> {
 
 /// Generate one commit message by passing tracked changes (`git diff HEAD`) to the default agent's CLI.
 /// `template` = the default agent's one-shot template ([`oneshot_text_on`]; Claude Code / Codex / OpenCode).
-/// Returns Err when there is no diff, the CLI is missing, or generation fails. It runs through `host`, so it
-/// also works on remote projects (as long as the CLI is installed there).
-pub fn ai_commit_message_on(host: &dyn Host, dir: &Path, template: &str) -> Result<String> {
+/// `prompt` = the instruction, usually resolved from the `commit_message_prompt` setting via
+/// [`commit_message_prompt`]. Returns Err when there is no diff, the CLI is missing, or generation fails.
+/// It runs through `host`, so it also works on remote projects (as long as the CLI is installed there).
+pub fn ai_commit_message_on(
+    host: &dyn Host,
+    dir: &Path,
+    template: &str,
+    prompt: &str,
+) -> Result<String> {
     let output = run_git(host, dir, ["diff", "HEAD"]).context("can't run git diff")?;
     ensure_command_success(&output, "can't get the diff")?;
     let diff = String::from_utf8_lossy(&output.stdout).to_string();
@@ -1753,7 +1778,7 @@ pub fn ai_commit_message_on(host: &dyn Host, dir: &Path, template: &str) -> Resu
         "no diff (stage or edit something first)"
     );
     let diff = bound_diff_for_commit_message(&diff);
-    let message = oneshot_text_on(host, dir, &diff, template, COMMIT_MESSAGE_PROMPT)?;
+    let message = oneshot_text_on(host, dir, &diff, template, prompt)?;
     anyhow::ensure!(!message.trim().is_empty(), "generated result is empty");
     Ok(message.trim().to_string())
 }
@@ -1879,12 +1904,30 @@ const INLINE_COMMAND_PROMPT: &str =
      Answer immediately without using tools. Output only the command: no explanation, preamble \
      or code fences.";
 
-/// Instruction for AI commit messages ([`ai_commit_message_on`]).
+/// Instruction for AI commit messages ([`ai_commit_message_on`]). Follows Conventional Commits 1.0.0
+/// (https://www.conventionalcommits.org/en/v1.0.0/). Embedded in a shell command as the template's
+/// `{prompt}`, so it must stay one line without double quotes, `$` or backticks
+/// ([`settings_core::validate_commit_message_prompt`]; a project test keeps this const honest).
+/// Its first characters are also a session-list hiding prefix ([`helper_prompts`]), so keep the opening.
 const COMMIT_MESSAGE_PROMPT: &str =
-    "Read the git diff below and write one concise commit message in English. First line: a short \
-     summary. If there are several changes, add a blank line and a short bulleted body. The diff may \
-     be truncated; summarize only what you can see. Answer immediately without using tools. Output \
-     only the message body: no preamble, explanation, quotation marks or code fences.";
+    "Read the git diff below and write one commit message in English that follows Conventional \
+     Commits 1.0.0. First line: type(scope): short summary in the imperative mood, at most 72 \
+     characters, no trailing period. type is one of feat, fix, docs, style, refactor, perf, test, \
+     build, ci, chore or revert; the scope is optional. Mark breaking changes with an exclamation \
+     mark after type(scope) or a BREAKING CHANGE: footer. After a blank line you may add a short \
+     body explaining what and why. The diff may be truncated; summarize only what you can see. \
+     Answer immediately without using tools. Output only the message body: no preamble, \
+     explanation, quotation marks or code fences.";
+
+/// The commit-message instruction in use: the user's `commit_message_prompt` setting when set,
+/// otherwise the built-in Conventional Commits instruction ([`COMMIT_MESSAGE_PROMPT`]).
+pub fn commit_message_prompt(custom: &str) -> &str {
+    if custom.trim().is_empty() {
+        COMMIT_MESSAGE_PROMPT
+    } else {
+        custom
+    }
+}
 
 /// Instruction for automatic thread titles ([`name_thread_on`]).
 const THREAD_TITLE_PROMPT: &str =
@@ -2245,6 +2288,8 @@ pub struct GraphCommit {
     pub summary: String,
     /// Ref labels (`HEAD -> main`, `origin/main`, tags, etc.).
     pub refs: Vec<String>,
+    /// Commit time as a unix timestamp in **seconds** (0 when unknown) → relative "2h ago" labels.
+    pub time_unix_secs: i64,
     /// Lane the commit dot sits in.
     pub dot_lane: usize,
     /// Lanes of vertical lines extending into the top half (lines descending from the row above).
@@ -2261,6 +2306,7 @@ struct RawCommit {
     parents: Vec<String>,
     summary: String,
     refs: Vec<String>,
+    time_unix_secs: i64,
 }
 
 /// Return the commit graph for the last `limit` commits (`git log` → lane assignment). Empty outside a repo.
@@ -2279,8 +2325,9 @@ pub fn git_log_graph_on(host: &dyn Host, dir: &Path, limit: usize) -> Vec<GraphC
             count.as_str(),
             // topo order guarantees "children always before parents" (a lane-assumption) = same order as git log --graph.
             "--topo-order",
-            // %h=short hash %p=short parents %s=summary %D=ref names. 0x1f separated, one line per commit.
-            "--pretty=format:%h%x1f%p%x1f%s%x1f%D",
+            // %h=short hash %p=short parents %s=summary %D=ref names %ct=committer time (unix secs).
+            // 0x1f separated, one line per commit.
+            "--pretty=format:%h%x1f%p%x1f%s%x1f%D%x1f%ct",
         ],
     );
     let Ok(output) = output else {
@@ -2311,11 +2358,16 @@ pub fn git_log_graph_on(host: &dyn Host, dir: &Path, limit: usize) -> Vec<GraphC
             .map(|item| item.trim().to_string())
             .filter(|item| !item.is_empty())
             .collect();
+        let time_unix_secs = parts
+            .next()
+            .and_then(|time| time.trim().parse::<i64>().ok())
+            .unwrap_or(0);
         raws.push(RawCommit {
             hash,
             parents,
             summary,
             refs,
+            time_unix_secs,
         });
     }
     layout_graph(&raws)
@@ -2393,6 +2445,7 @@ fn layout_graph(raws: &[RawCommit]) -> Vec<GraphCommit> {
             short_hash: raw.hash.clone(),
             summary: raw.summary.clone(),
             refs: raw.refs.clone(),
+            time_unix_secs: raw.time_unix_secs,
             dot_lane,
             lanes_in,
             lanes_out,
@@ -3147,6 +3200,25 @@ mod tests {
 
         let huge_line = format!("+{}\n", "x".repeat(600));
         assert!(bound_diff_for_commit_message(&huge_line).contains("... diff truncated ..."));
+    }
+
+    /// The built-in commit-message instruction must survive the shell embedding (double-quoted
+    /// `{prompt}` of the one-shot template), and the resolver prefers a non-empty custom setting.
+    #[test]
+    fn commit_message_prompt_is_shell_safe_and_resolved() {
+        settings_core::validate_commit_message_prompt(COMMIT_MESSAGE_PROMPT)
+            .expect("built-in instruction is shell-safe");
+        assert_eq!(
+            commit_message_prompt(""),
+            COMMIT_MESSAGE_PROMPT,
+            "empty setting = built-in Conventional Commits instruction"
+        );
+        assert_eq!(
+            commit_message_prompt("  "),
+            COMMIT_MESSAGE_PROMPT,
+            "blank setting counts as empty"
+        );
+        assert_eq!(commit_message_prompt("KARASHI style"), "KARASHI style");
     }
 
     /// Watch events arrive with paths of files **under ignored directories** (e.g., `target/debug/x.d`).
@@ -4541,6 +4613,7 @@ mod tests {
             parents: parents.iter().map(|parent| parent.to_string()).collect(),
             summary: String::new(),
             refs: Vec::new(),
+            time_unix_secs: 0,
         };
         // C(merge B,D) / B(A) / D(A) / A(root) → diamond
         let rows = layout_graph(&[
@@ -4621,6 +4694,38 @@ mod tests {
             None
         );
         assert_eq!(parse_github_slug("git@github.com:owner"), None);
+    }
+
+    /// GitHub Enterprise Server hosts (any host name containing "github") are detected too, so the
+    /// PR buttons appear for `github.acme.com` remotes. `gh` itself resolves the host from the remote.
+    #[test]
+    fn parse_github_slug_accepts_enterprise_hosts() {
+        assert_eq!(
+            parse_github_slug("https://github.acme.com/owner/repo.git").as_deref(),
+            Some("owner/repo")
+        );
+        assert_eq!(
+            parse_github_slug("git@ghe.acme.com:owner/repo.git").as_deref(),
+            Some("owner/repo")
+        );
+        assert_eq!(
+            parse_github_slug("ssh://git@GitHub.Acme.com/owner/repo.git").as_deref(),
+            Some("owner/repo")
+        );
+        // A port in an https URL must not swallow the path (colon before slash rule).
+        assert_eq!(
+            parse_github_slug("https://github.acme.com:8443/owner/repo.git").as_deref(),
+            Some("owner/repo")
+        );
+        // Other forges stay rejected even with a user / port present.
+        assert_eq!(
+            parse_github_slug("git@gitlab.acme.com:owner/repo.git"),
+            None
+        );
+        assert_eq!(
+            parse_github_slug("https://bitbucket.acme.com:8443/owner/repo.git"),
+            None
+        );
     }
 
     /// O23 (A23): rename an automatically named branch, adding a number if the name is taken; refuse when a human switched

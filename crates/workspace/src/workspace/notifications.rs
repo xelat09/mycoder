@@ -82,6 +82,11 @@ impl Workspace {
         }
         match event {
             agent_panel::PanelEvent::ThreadViewed { .. } => {} // already handled above
+            agent_panel::PanelEvent::SelectorChanged { selector, label } => {
+                // Blind keyboard cycling (Shift+Tab / ⌃⇧T / ⌃X P): identical toasts replace each
+                // other (rapid cycling does not stack), see `push_toast_entry`.
+                self.push_selector_changed_toast(selector.as_ref(), label.as_ref(), cx);
+            }
             agent_panel::PanelEvent::HumanSend { thread, text } => {
                 if is_captain_thread_name(thread.as_ref()) {
                     self.refresh_captain_context(session_index, &panel, thread, cx);
@@ -639,6 +644,26 @@ impl Workspace {
         let color = self.accent();
         let action = details.map(|(title, text)| ToastAction::OpenDetails { title, text });
         self.push_toast_entry(text, color, action, FAILURE_TOAST_LIFETIME, cx);
+    }
+
+    /// One-line HUD for a blind keyboard cycle (Shift+Tab / ⌃⇧T / ⌃X P): the new agent/variant/mode
+    /// as a toast, so the result is visible without looking at the pill. Rapid cycling replaces the
+    /// previous line instead of stacking (identical texts only; other toasts are untouched).
+    pub(crate) fn push_selector_changed_toast(
+        &mut self,
+        selector: &str,
+        label: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let text = match selector {
+            "agent" => i18n::t!("agent.toast_selector_agent", "agent" => label),
+            "variant" => i18n::t!("agent.toast_selector_variant", "variant" => label),
+            "mode" => i18n::t!("agent.toast_selector_mode", "mode" => label),
+            other => format!("{other} → {label}"),
+        };
+        let text = SharedString::from(text);
+        self.notifications.toasts.retain(|toast| toast.text != text);
+        self.push_toast(text, self.accent(), cx);
     }
 
     /// A toast that opens a page when clicked (shown longer because it takes time to read).

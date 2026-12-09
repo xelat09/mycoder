@@ -924,14 +924,32 @@ impl AgentPanel {
         }
         if let Some((key, configs)) = stocked_configs {
             let key = key.unwrap_or_else(|| self.prospective_stock_key_at(thread_index, cx));
-            self.catalog.entry(key).or_default().configs = configs;
+            self.catalog.entry(key.clone()).or_default().configs = configs.clone();
+            cx.default_global::<AgentStock>()
+                .catalog
+                .entry(key)
+                .or_default()
+                .configs = configs;
         }
         if let Some((key, modes)) = stocked_modes {
             let key = key.unwrap_or_else(|| self.prospective_stock_key_at(thread_index, cx));
-            self.catalog.entry(key).or_default().modes = modes;
+            self.catalog.entry(key.clone()).or_default().modes = modes.clone();
+            cx.default_global::<AgentStock>()
+                .catalog
+                .entry(key)
+                .or_default()
+                .modes = modes;
         }
         if let Some((agent, commands)) = stocked_commands {
-            self.harness_stock.entry(agent).or_default().commands = commands;
+            self.harness_stock
+                .entry(agent.clone())
+                .or_default()
+                .commands = commands.clone();
+            cx.default_global::<AgentStock>()
+                .harness
+                .entry(agent)
+                .or_default()
+                .commands = commands;
         }
         if let Some((key, limits)) = rate_limits {
             // The key is "agent + location + auth environment" (R08; do not mix in SSH-host or other-environment values).
@@ -943,7 +961,15 @@ impl AgentPanel {
                 .record(key, limits, now_unix_ms());
         }
         if let Some(agent) = titled_by_agent {
-            self.harness_stock.entry(agent).or_default().sends_titles = true;
+            self.harness_stock
+                .entry(agent.clone())
+                .or_default()
+                .sends_titles = true;
+            cx.default_global::<AgentStock>()
+                .harness
+                .entry(agent)
+                .or_default()
+                .sends_titles = true;
         }
         if let Some(name) = agent_renamed {
             // Same exit path as auto-naming (Task name handoff, list refresh). Save metadata only — a title may arrive

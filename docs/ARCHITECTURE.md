@@ -116,7 +116,7 @@ Tables by purpose (`crates/storage/src/storage.rs:3081-3480`):
 
 ## Settings and i18n
 
-Settings merge deeply defaults → user `settings.json` → the repository's `.mycoder/settings.json` (`settings_core::SettingsStore::load`). `USER_ONLY_KEYS` (connections, agent servers, MCP, permission defaults, shell settings, Captain, connectors, `chat`, `oneshot_templates`, …) are stripped from the project layer before merging and reported in `ignored_project_keys` (`crates/settings_core/src/settings_core.rs:968-983,1046-1090`). Writers only touch user files.
+Settings merge deeply defaults → user `settings.json` → the repository's `.mycoder/settings.json` (`settings_core::SettingsStore::load`). `USER_ONLY_KEYS` (connections, agent servers, MCP, permission defaults, shell settings, Captain, connectors, `chat`, `oneshot_templates`, `commit_message_prompt`, …) are stripped from the project layer before merging and reported in `ignored_project_keys` (`crates/settings_core/src/settings_core.rs:968-983,1046-1090`). Writers only touch user files.
 
 i18n is a thin crate embedding `locales/en.toml` with `include_str!`, flattening nested tables to `area.key`; `i18n::t!` interpolates `%{name}` and falls back to the key (`crates/i18n/src/i18n.rs:17-24,84-99`). English is the only bundled locale; another locale is added as `locales/xx.toml` plus registration.
 

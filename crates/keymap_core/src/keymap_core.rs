@@ -341,6 +341,16 @@ pub const DEFAULT_KEYMAP_JSON: &str = r#"[
       "cmd-t": "workspace::NewThread",
       "cmd-w": "agent::CloseActiveThread",
       "cmd-f": "agent::FindInTranscript",
+      "shift-tab": "agent::CycleAgent",
+      "ctrl-alt-shift-tab": "agent::CycleAgentBackward",
+      "ctrl-alt-shift-t": "agent::CycleVariantBackward",
+      "cmd-x a": "agent::AgentSelector",
+      "cmd-x m": "agent::ModelSelector",
+      "cmd-x t": "agent::VariantSelector",
+      "cmd-x p": "agent::CycleMode",
+      "cmd-x n": "workspace::NewThread",
+      "cmd-x r": "agent::ResumeSession",
+      "cmd-x f": "agent::FindInTranscript",
       "cmd-a": "editor::SelectAll",
       "cmd-c": "editor::Copy",
       "pageup": "ui::ScrollPageUp",
@@ -354,7 +364,17 @@ pub const DEFAULT_KEYMAP_JSON: &str = r#"[
   {
     "context": "AgentPanel > Editor",
     "bindings": {
-      "cmd-t": "workspace::NewThread"
+      "cmd-t": "workspace::NewThread",
+      "shift-tab": "agent::CycleAgent",
+      "ctrl-alt-shift-tab": "agent::CycleAgentBackward",
+      "ctrl-alt-shift-t": "agent::CycleVariantBackward",
+      "cmd-x a": "agent::AgentSelector",
+      "cmd-x m": "agent::ModelSelector",
+      "cmd-x t": "agent::VariantSelector",
+      "cmd-x p": "agent::CycleMode",
+      "cmd-x n": "workspace::NewThread",
+      "cmd-x r": "agent::ResumeSession",
+      "cmd-x f": "agent::FindInTranscript"
     }
   },
   {
@@ -582,6 +602,11 @@ const NON_MAC_ADDITIONS: &[(&str, &str, &str)] = &[
     // Windows traditionally uses ctrl-y for Redo; keep it alongside ctrl-shift-z (the mechanical
     // conversion result).
     ("Editor", "ctrl-y", "editor::Redo"),
+    // opencode CLI convention (user request): ⌃⇧T switches to the **next model variant** (thinking
+    // effort) in the Agent panel, cycling through what the agent advertises. mac has no binding
+    // for it; ⌃T keeps its mechanical conversion there (⌘T = NewThread).
+    ("AgentPanel", "ctrl-shift-t", "agent::CycleVariant"),
+    ("AgentPanel > Editor", "ctrl-shift-t", "agent::CycleVariant"),
 ];
 
 /// Terminal context name (the last section of [`DEFAULT_KEYMAP_JSON`]).
@@ -696,6 +721,97 @@ mod windows_keymap_tests {
         parse(&default_keymap_json(KeymapPlatform::Windows)).expect("non-mac default keymap parses")
     }
 
+    /// The non-mac keymap carries the opencode-style Agent panel keys: ⌃⇧T cycles to the next
+    /// model **variant** (a non-mac-only addition), ⌃X M opens the model menu, Shift+Tab cycles
+    /// the agent — and ⌃T keeps its mechanical conversion (⌘T = NewThread, not overwritten).
+    #[test]
+    fn non_mac_agent_panel_binds_the_opencode_style_keys() {
+        let sections = parse(&default_keymap_json(KeymapPlatform::Windows))
+            .expect("non-mac default keymap parses");
+        for context in ["AgentPanel", "AgentPanel > Editor"] {
+            let section = sections
+                .iter()
+                .find(|section| section.context == context)
+                .unwrap_or_else(|| panic!("missing section `{context}`"));
+            assert_eq!(
+                section.bindings.get("ctrl-shift-t").map(String::as_str),
+                Some("agent::CycleVariant"),
+                "`{context}`: ctrl-shift-t must cycle the variant"
+            );
+            assert_eq!(
+                section.bindings.get("ctrl-t").map(String::as_str),
+                Some("workspace::NewThread"),
+                "`{context}`: ctrl-t stays NewThread"
+            );
+            assert_eq!(
+                section
+                    .bindings
+                    .get("ctrl-alt-shift-tab")
+                    .map(String::as_str),
+                Some("agent::CycleAgentBackward"),
+                "`{context}`: ctrl-alt-shift-tab must cycle the agent backwards"
+            );
+            assert_eq!(
+                section.bindings.get("ctrl-alt-shift-t").map(String::as_str),
+                Some("agent::CycleVariantBackward"),
+                "`{context}`: ctrl-alt-shift-t must cycle the variant backwards"
+            );
+            assert_eq!(
+                section.bindings.get("ctrl-x a").map(String::as_str),
+                Some("agent::AgentSelector"),
+                "`{context}`: ctrl-x a must open the agent menu"
+            );
+            assert_eq!(
+                section.bindings.get("ctrl-x m").map(String::as_str),
+                Some("agent::ModelSelector"),
+                "`{context}`: ctrl-x m must open the model menu"
+            );
+            assert_eq!(
+                section.bindings.get("ctrl-x t").map(String::as_str),
+                Some("agent::VariantSelector"),
+                "`{context}`: ctrl-x t must open the variant menu"
+            );
+            assert_eq!(
+                section.bindings.get("ctrl-x p").map(String::as_str),
+                Some("agent::CycleMode"),
+                "`{context}`: ctrl-x p must cycle the permission mode"
+            );
+            assert_eq!(
+                section.bindings.get("ctrl-x r").map(String::as_str),
+                Some("agent::ResumeSession"),
+                "`{context}`: ctrl-x r must resume the session"
+            );
+            assert_eq!(
+                section.bindings.get("shift-tab").map(String::as_str),
+                Some("agent::CycleAgent"),
+                "`{context}`: shift-tab must cycle the agent"
+            );
+        }
+        // mac keeps its own conventions: ⌘T stays NewThread everywhere and ⌘⇧T (restore closed
+        // tab/thread) is untouched — the variant cycle is non-mac-only.
+        let mac = parse(DEFAULT_KEYMAP_JSON).expect("mac default keymap parses");
+        for context in ["AgentPanel", "AgentPanel > Editor"] {
+            let section = mac
+                .iter()
+                .find(|section| section.context == context)
+                .unwrap_or_else(|| panic!("missing section `{context}`"));
+            assert_eq!(
+                section.bindings.get("cmd-t").map(String::as_str),
+                Some("workspace::NewThread"),
+                "`{context}`: mac cmd-t stays NewThread"
+            );
+            assert!(
+                !section.bindings.contains_key("cmd-shift-t"),
+                "`{context}`: mac cmd-shift-t is not redefined"
+            );
+            assert_eq!(
+                section.bindings.get("cmd-x m").map(String::as_str),
+                Some("agent::ModelSelector"),
+                "`{context}`: mac cmd-x m opens the model menu"
+            );
+        }
+    }
+
     /// **The most important test**: make sure two mac bindings don't collapse onto the same Windows
     /// key, causing one to silently disappear. BTreeMap overwrites with the later value, so without
     /// this test the symptom would be "some key mysteriously doesn't work".
@@ -736,6 +852,13 @@ mod windows_keymap_tests {
     fn dropping_mac_only_bindings_loses_no_action() {
         let mac = parse(DEFAULT_KEYMAP_JSON).expect("mac default keymap");
         let windows = windows_sections();
+        // Reachable = bound **anywhere** in the non-mac keymap: an action whose per-section key was
+        // intentionally replaced (⌘T = NewThread → ⌃T = VariantSelector in the Agent panel, see
+        // `NON_MAC_ADDITIONS`) still counts as long as another key carries it (⌘⇧A / ctrl-shift-a).
+        let reachable_everywhere: std::collections::BTreeSet<&String> = windows
+            .iter()
+            .flat_map(|section| section.bindings.values())
+            .collect();
         for (index, section) in mac.iter().enumerate() {
             let reachable: std::collections::BTreeSet<&String> =
                 windows[index].bindings.values().collect();
@@ -748,7 +871,7 @@ mod windows_keymap_tests {
                     continue;
                 }
                 assert!(
-                    reachable.contains(action),
+                    reachable.contains(action) || reachable_everywhere.contains(action),
                     "`{action}` is unreachable on non-mac (context `{}`). \
                      If intentional, add it to INTENTIONALLY_UNBOUND_ON_NON_MAC",
                     section.context

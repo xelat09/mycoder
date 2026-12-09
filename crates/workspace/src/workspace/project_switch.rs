@@ -418,6 +418,16 @@ impl Workspace {
             self.session_mut().loaded = true;
         }
         self.refresh_git_status(cx);
+        // Project settings (`.mycoder/settings.json`) follow the active rail slot. Without this,
+        // only the project that was open at startup ever contributes its settings, so agents
+        // enabled/configured in a newly opened project stay invisible to its agent panel.
+        settings::set_project_dir(
+            self.project_sessions
+                .projects
+                .get(self.project_sessions.active)
+                .map(|slot| slot.worktree.root().to_path_buf()),
+            cx,
+        );
         self.update_agent_destination(cx);
         self.sync_agent_on_screen(cx);
         if self.session()._watch.is_none() {

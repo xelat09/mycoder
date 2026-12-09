@@ -221,7 +221,12 @@ pub(crate) fn apply_thread_defaults(thread: &mut Thread, cx: &App) {
 }
 
 impl AgentPanel {
-    pub(crate) fn toggle_menu(&mut self, selector: Selector, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_menu(
+        &mut self,
+        selector: Selector,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // The Agent pill is clickable even after a conversation starts. To avoid mixing another AI into the same transcript,
         // `select_option` opens a **new thread** for that agent (the pill's tooltip says so too).
         // Returning early here because of `agent_selector_locked()` would cut off that path entirely.
@@ -235,7 +240,233 @@ impl AgentPanel {
         if self.open_menu.is_some() && selector != Selector::Agent {
             self.refresh_login_fingerprint(cx);
         }
+        self.sync_selector_keys(window, cx);
         cx.notify();
+    }
+
+    /// Whether a modal input inside the panel (thread rename dialog, ＋context picker) owns the
+    /// focus. Keyboard shortcuts that change the agent/model must not fire while typing in those.
+    fn modal_input_open(&self) -> bool {
+        self.renaming.is_some() || self.context_picker.is_some()
+    }
+
+    /// While a selector menu is open, own the keystrokes (`cx.intercept_keystrokes` fires
+    /// **before** bindings and the composer's input handler): letters filter, arrows move, Enter
+    /// accepts, Backspace edits, Esc closes — none of it may leak into the composer or its
+    /// bindings. Registered on open, dropped on close ([`Self::close_selector_menu_state`]).
+    fn sync_selector_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open_menu.is_some() {
+            if self._selector_keys.is_some() {
+                return; // already owned (menu switched without closing)
+            }
+            let handle = window.window_handle();
+            let panel = cx.weak_entity();
+            self._selector_keys = Some(cx.intercept_keystrokes(move |event, window, cx| {
+                if window.window_handle() != handle {
+                    return;
+                }
+                let keystroke = event.keystroke.clone();
+                panel
+                    .update(cx, |panel, cx| panel.on_selector_menu_key(&keystroke, cx))
+                    .ok();
+            }));
+            self.selector_filter = Some((String::new(), 0));
+        } else {
+            self.close_selector_menu_state(cx);
+        }
+    }
+
+    /// Drop the menu's key ownership and the typed filter (menu closed for any reason).
+    pub(crate) fn close_selector_menu_state(&mut self, cx: &mut Context<Self>) {
+        if self._selector_keys.take().is_some() || self.selector_filter.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// One keystroke while a selector menu is open. Runs in the interceptor, **before** bindings
+    /// and the composer's input handler; handled keys stop propagation, everything else falls
+    /// through untouched (e.g. ⌘W while filtering still closes the thread).
+    fn on_selector_menu_key(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) {
+        let Some(menu) = self.open_menu else {
+            return; // menu already closed (a click won the race): keys flow normally
+        };
+        let modifiers = &keystroke.modifiers;
+        let printable = keystroke
+            .key_char
+            .as_deref()
+            .filter(|_| !modifiers.control && !modifiers.alt && !modifiers.platform)
+            .map(str::to_lowercase)
+            .unwrap_or_default();
+        match keystroke.key.as_str() {
+            "escape" => {
+                self.open_menu = None;
+                self.close_selector_menu_state(cx);
+                cx.stop_propagation();
+            }
+            "enter" => {
+                let options = self.selector_menu_options(menu, cx);
+                let choice = self
+                    .selector_filter
+                    .as_ref()
+                    .and_then(|(_, highlighted)| options.get(*highlighted).cloned());
+                match choice {
+                    Some(choice) => self.select_option(menu, choice.value, cx),
+                    None => {
+                        self.open_menu = None;
+                        self.close_selector_menu_state(cx);
+                    }
+                }
+                cx.stop_propagation();
+            }
+            "up" | "down" => {
+                let options = self.selector_menu_options(menu, cx);
+                if options.is_empty() {
+                    return;
+                }
+                let delta: i64 = if keystroke.key == "up" { -1 } else { 1 };
+                let filter = self.selector_filter.get_or_insert((String::new(), 0));
+                let count = options.len() as i64;
+                filter.1 = (filter.1 as i64 + delta).rem_euclid(count) as usize;
+                cx.notify();
+                cx.stop_propagation();
+            }
+            "backspace" => {
+                let filter = self.selector_filter.get_or_insert((String::new(), 0));
+                filter.0.pop();
+                filter.1 = 0;
+                cx.notify();
+                cx.stop_propagation();
+            }
+            _ if !printable.is_empty()
+                && printable
+                    .chars()
+                    .all(|character| character.is_alphanumeric() || character == '-') =>
+            {
+                let filter = self.selector_filter.get_or_insert((String::new(), 0));
+                filter.0.push_str(&printable);
+                filter.1 = 0;
+                cx.notify();
+                cx.stop_propagation();
+            }
+            _ => {}
+        }
+    }
+
+    /// The selector's choices narrowed by the typed filter (lowercased substring on label or
+    /// value_id). Empty filter = all choices in pill order.
+    fn selector_menu_options(&self, selector: Selector, cx: &App) -> Vec<SelectorChoice> {
+        let all = self.selector_choices(selector, cx);
+        let Some((filter, _)) = self.selector_filter.as_ref() else {
+            return all;
+        };
+        if filter.is_empty() {
+            return all;
+        }
+        all.into_iter()
+            .filter(|choice| {
+                choice.label.to_lowercase().contains(filter)
+                    || choice.value.to_lowercase().contains(filter)
+            })
+            .collect()
+    }
+
+    /// Shift+Tab (`agent::CycleAgent`, opencode CLI's `switch_agent`): switch to the **next enabled
+    /// agent**, wrapping around. On a thread whose conversation has started,
+    /// [`Self::select_option`] opens a **new thread** for the chosen agent (the pill's semantics).
+    /// No-op when nothing is selectable (no choices advertised = locked pill) or while a modal
+    /// input in the panel owns the focus.
+    pub(crate) fn cycle_agent(&mut self, cx: &mut Context<Self>) {
+        self.cycle_selector(Selector::Agent, false, cx);
+    }
+
+    /// ⌃⌥⇧Tab (`agent::CycleAgentBackward`): like [`Self::cycle_agent`], the **previous** agent.
+    pub(crate) fn cycle_agent_backward(&mut self, cx: &mut Context<Self>) {
+        self.cycle_selector(Selector::Agent, true, cx);
+    }
+
+    /// ⌃⇧T (`agent::CycleVariant`, non-mac): switch the active thread to the **next advertised
+    /// variant** (thinking effort), wrapping around. Goes through [`Self::select_option`], so the
+    /// choice is remembered as that agent's sticky and sent to a running session like a
+    /// variant-pill click. No-op when the agent advertises no variants or while a modal input in
+    /// the panel owns the focus.
+    pub(crate) fn cycle_variant(&mut self, cx: &mut Context<Self>) {
+        self.cycle_selector(Selector::Effort, false, cx);
+    }
+
+    /// ⌃⌥⇧T (`agent::CycleVariantBackward`): like [`Self::cycle_variant`], the **previous** variant.
+    pub(crate) fn cycle_variant_backward(&mut self, cx: &mut Context<Self>) {
+        self.cycle_selector(Selector::Effort, true, cx);
+    }
+
+    /// ⌃X P (`agent::CycleMode`): cycle the active thread's permission mode (build / plan /
+    /// bypass …). Seat threads decide the mode themselves, so [`Self::select_option`] ignores it
+    /// there. No-op when the agent advertises no modes or a modal input owns the focus.
+    pub(crate) fn cycle_mode(&mut self, cx: &mut Context<Self>) {
+        self.cycle_selector(Selector::Mode, false, cx);
+    }
+
+    /// Shared mechanics for the cycling shortcuts: the neighboring choice in the pill's order
+    /// (wrapping; `backward` walks the other way), applied via [`Self::select_option`]. Nothing
+    /// selectable (locked pill) or a modal input = no-op. Emits [`PanelEvent::SelectorChanged`]
+    /// when the value actually changed, so a blind cycle surfaces a one-line HUD.
+    fn cycle_selector(&mut self, selector: Selector, backward: bool, cx: &mut Context<Self>) {
+        if self.modal_input_open() {
+            return;
+        }
+        let choices = self.selector_choices(selector, cx);
+        if choices.is_empty() {
+            return;
+        }
+        let current = self.selector_value(selector);
+        let count = choices.len();
+        let next = match choices.iter().position(|choice| choice.value == current) {
+            Some(index) => {
+                let offset: isize = if backward { -1 } else { 1 };
+                choices[((index as isize + offset).rem_euclid(count as isize)) as usize]
+                    .value
+                    .clone()
+            }
+            // A disabled or unknown current value: start from the first (backward: last) choice.
+            None => choices[if backward { count - 1 } else { 0 }].value.clone(),
+        };
+        if next == current {
+            return;
+        }
+        self.select_option(selector, next.clone(), cx);
+        // Blind cycling must be visible: surface the new value as a one-line HUD.
+        cx.emit(PanelEvent::SelectorChanged {
+            selector: match selector {
+                Selector::Agent => SharedString::from("agent"),
+                Selector::Mode => SharedString::from("mode"),
+                Selector::Model => SharedString::from("model"),
+                Selector::Effort => SharedString::from("variant"),
+            },
+            label: label_for(&choices, &next),
+        });
+    }
+
+    /// ⌃X M / ⌃X A / ⌃X T (`agent::ModelSelector` / `AgentSelector` / `VariantSelector`): open the
+    /// model / agent / variant (thinking effort) dropdown from the keyboard, opencode CLI style.
+    /// Pressing the same key again closes it. No-op while the pill is locked (no advertisements
+    /// yet — nothing to offer) or while a modal input in the panel owns the focus.
+    pub(crate) fn toggle_selector_menu_from_key(
+        &mut self,
+        selector: Selector,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.modal_input_open() {
+            return;
+        }
+        if self.open_menu == Some(selector) {
+            self.open_menu = None;
+            self.close_selector_menu_state(cx);
+            return;
+        }
+        if self.selector_choices(selector, cx).is_empty() {
+            return;
+        }
+        self.toggle_menu(selector, window, cx);
     }
 
     /// Recheck the login fingerprint of the active thread's agent (local only, tabs without a session;
@@ -256,7 +487,11 @@ impl AgentPanel {
             .map(|agent_override| agent_override.env)
             .unwrap_or_default();
         let login = acp_client::connections::login_fingerprint(agent.id(), &env);
-        self.login_fingerprints.insert(usage, login);
+        self.login_fingerprints.insert(usage.clone(), login);
+        // Other panels need the same fingerprint to look up the shared stock under the same key.
+        cx.default_global::<AgentStock>()
+            .logins
+            .insert(usage, login);
     }
 
     /// When settings change: among prewarmed sessions never used, retire those that would launch under a different
@@ -411,10 +646,16 @@ impl AgentPanel {
         cx: &App,
     ) -> StockKey {
         let usage = usage::UsageKey::for_agent(agent, self.dest_host_label.clone(), cx);
+        // A fresh panel has never launched a session, so its own map is empty. Use the fingerprint
+        // another panel already checked, otherwise the stock key would not match the shared stock.
         let login = self
             .login_fingerprints
             .get(&usage)
             .copied()
+            .or_else(|| {
+                cx.try_global::<AgentStock>()
+                    .and_then(|stock| stock.logins.get(&usage).copied())
+            })
             .unwrap_or_default();
         StockKey { usage, login }
     }
@@ -454,8 +695,20 @@ impl AgentPanel {
     }
 
     /// Stock shown for this thread (advertisements received by another tab or prewarm under the same key).
-    pub(crate) fn stock(&self, thread: &Thread, cx: &App) -> Option<&AgentAdvertisement> {
-        self.catalog.get(&self.stock_key(thread, cx))
+    ///
+    /// Borrows, never clones: this runs on **every frame** for each selector pill (read-only path
+    /// from render). The panel-local catalog is preferred (its borrow needs no global access); the
+    /// shared [`AgentStock`] covers a fresh panel that has not received advertisements itself.
+    pub(crate) fn stock<'a>(
+        &'a self,
+        thread: &Thread,
+        cx: &'a App,
+    ) -> Option<&'a AgentAdvertisement> {
+        let key = self.stock_key(thread, cx);
+        self.catalog.get(&key).or_else(|| {
+            cx.try_global::<AgentStock>()
+                .and_then(|stock| stock.catalog.get(&key))
+        })
     }
 
     /// Whether a thread's own advertisements (`configs` / `available_modes`) may be shown: a session is running, or
@@ -521,19 +774,20 @@ impl AgentPanel {
                 .is_some_and(|thread| thread.seat.is_some())
         {
             self.open_menu = None;
-            cx.notify();
+            self.close_selector_menu_state(cx);
             return;
         }
         if selector == Selector::Agent {
             if self.chat_mode && !chat::CHAT_AGENT_LABELS.contains(&value.as_ref()) {
                 self.open_menu = None;
-                cx.notify();
+                self.close_selector_menu_state(cx);
                 return;
             }
             if self.agent_selector_locked() {
                 // Do not swap the agent of a thread whose conversation has started (transcripts would mix).
                 // Instead, open a **new thread for that agent** so the pill is always usable.
                 self.open_menu = None;
+                self.close_selector_menu_state(cx);
                 self.new_thread_with_agent(&value, cx);
                 return;
             }
@@ -674,6 +928,7 @@ impl AgentPanel {
         }
         self.sync_running_registry(cx); // update Blocked display if the bypass switch folded a pending approval
         self.open_menu = None;
+        self.close_selector_menu_state(cx);
         cx.notify();
     }
 
@@ -768,13 +1023,13 @@ impl AgentPanel {
                 .child(div().text_size(px(8.)).text_color(theme.fg2).child("▾"))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, _, _window, cx| {
+                    cx.listener(move |this, _, window, cx| {
                         // Even if the menu's mouse-down-out closes first, prevent the previously open pill from reopening.
                         if is_open {
                             this.open_menu = None;
-                            cx.notify();
+                            this.close_selector_menu_state(cx);
                         } else {
-                            this.toggle_menu(selector, cx);
+                            this.toggle_menu(selector, window, cx);
                         }
                     }),
                 );
@@ -789,6 +1044,9 @@ impl AgentPanel {
     /// Dropdown for an open selector pill (sets a value on the active thread). Positioned absolutely as a child of the pill,
     /// opening **directly above the pill**. Right-aligned pills (Model/Effort) align to the right edge so they do not overflow the panel.
     /// Fade in and rise slightly once on appearance (with_animation, one-shot, so idle stays at 0%).
+    /// The keystrokes are owned by [`Self::on_selector_menu_key`]: typing filters the rows live
+    /// (↑/↓ move the highlight, Enter accepts, Esc closes — including by mouse), so long model
+    /// lists stay usable from the keyboard.
     pub(crate) fn render_selector_menu(
         &self,
         selector: Selector,
@@ -797,7 +1055,16 @@ impl AgentPanel {
         let theme = self.theme.clone();
         let current = self.selector_value(selector);
         // Only real choices advertised by the agent. mycoder does not fabricate candidates.
-        let options = self.selector_choices(selector, cx);
+        let options = self.selector_menu_options(selector, cx);
+        let highlighted = self
+            .selector_filter
+            .as_ref()
+            .map(|(_, highlighted)| *highlighted);
+        let filter = self
+            .selector_filter
+            .as_ref()
+            .map(|(filter, _)| filter.clone())
+            .unwrap_or_default();
         let align_right = matches!(selector, Selector::Model | Selector::Effort);
         div()
             .absolute()
@@ -819,8 +1086,26 @@ impl AgentPanel {
             // Close when anything else is pressed: tabs, transcript, another pill, or outside the panel.
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.open_menu = None;
-                cx.notify();
+                this.close_selector_menu_state(cx);
             }))
+            // Typed filter (empty = everything): a thin header so the state is visible while typing.
+            .when(!filter.is_empty(), |element| {
+                element.child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .px(px(9.))
+                        .py(px(3.))
+                        .text_size(px(10.))
+                        .text_color(theme.fg2)
+                        .child(SharedString::from(format!("⌕ {filter}▏")))
+                        .child(SharedString::from(format!(
+                            "{}/{}",
+                            options.len(),
+                            self.selector_choices(selector, cx).len()
+                        ))),
+                )
+            })
             .children(
                 options
                     .into_iter()
@@ -828,6 +1113,7 @@ impl AgentPanel {
                     .map(|(option_index, option)| {
                         // Match by **value_id**. Comparing display names would make the selection disappear over spelling differences.
                         let selected = option.value == current;
+                        let is_highlighted = highlighted == Some(option_index);
                         div()
                             .id(("selector-option", option_index))
                             .flex()
@@ -837,9 +1123,13 @@ impl AgentPanel {
                             .py(px(5.))
                             .rounded(px(5.))
                             .text_size(px(12.))
-                            .text_color(if selected { theme.fg0 } else { theme.fg1 })
+                            .text_color(if selected || is_highlighted {
+                                theme.fg0
+                            } else {
+                                theme.fg1
+                            })
                             .cursor_pointer()
-                            .when(selected, |element| element.bg(theme.bg3))
+                            .when(selected || is_highlighted, |element| element.bg(theme.bg3))
                             .hover(|style| style.bg(theme.bg3))
                             // Only agent selection gets a brand badge (Mode/Model/Effort are text-only)
                             .when(selector == Selector::Agent, |element| {

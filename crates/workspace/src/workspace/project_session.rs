@@ -1427,6 +1427,8 @@ impl Workspace {
                     let changes = project::git_changes_on(host.as_ref(), &root);
                     let history = project::git_log_graph_on(host.as_ref(), &root, 30);
                     let slug = project::github_slug_on(host.as_ref(), &root);
+                    let remote =
+                        project::worktree_status_on(host.as_ref(), &root).unwrap_or_default();
                     let mut task_files =
                         project::git_diff_files_on(host.as_ref(), &root, &base).unwrap_or_default();
                     // Untracked files do not appear in git diff. Do not drop files the agent just created.
@@ -1489,6 +1491,7 @@ impl Workspace {
                         changes,
                         history,
                         slug,
+                        remote,
                         linked,
                         task_files,
                         repository_id,
@@ -1503,8 +1506,17 @@ impl Workspace {
                 if session.repository.refresh_generation != generation {
                     return; // stale result (another refresh ran after it)
                 }
-                let (status, branch, changes, history, slug, linked, task_files, repository_id) =
-                    snapshot;
+                let (
+                    status,
+                    branch,
+                    changes,
+                    history,
+                    slug,
+                    remote,
+                    linked,
+                    task_files,
+                    repository_id,
+                ) = snapshot;
                 session.repository.status = status.into_iter().collect();
                 session.repository.task_files = task_files;
                 let git_panel = session.git_panel.clone();
@@ -1514,6 +1526,9 @@ impl Workspace {
                             changes,
                             history,
                             github_slug: slug,
+                            ahead: remote.ahead,
+                            behind: remote.behind,
+                            dirty: remote.dirty,
                         },
                         cx,
                     );

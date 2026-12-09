@@ -369,37 +369,50 @@ impl AgentPanel {
     }
 
     /// Candidates for the active thread's `/` completion. Use stock from the same agent if not yet received
-    /// (except Chat, where folders and lists differ per chat). Append recipes (O16) at the end.
-    pub(crate) fn slash_commands(&self) -> Vec<acp_client::SlashCommand> {
+    /// (except Chat, where folders and lists differ per chat; stock may also come from another
+    /// panel's session via the shared [`AgentStock`]). Append recipes (O16) at the end.
+    pub(crate) fn slash_commands(&self, cx: &App) -> Vec<acp_client::SlashCommand> {
         let Some(thread) = self.threads.get(self.active) else {
             return Vec::new();
         };
-        let agent_commands: &[acp_client::SlashCommand] =
+        let agent_commands: Vec<acp_client::SlashCommand> =
             if !thread.commands.is_empty() || self.chat_mode {
-                &thread.commands
+                thread.commands.clone()
             } else {
-                self.harness_stock
-                    .get(&thread.agent)
-                    .map(|stock| stock.commands.as_slice())
-                    .unwrap_or(&[])
+                self.harness_commands(&thread.agent, cx)
             };
         agent_commands
-            .iter()
-            .cloned()
+            .into_iter()
             .chain(self.recipe_commands())
             .collect()
     }
 
+    /// This panel's slash-command stock for an agent, falling back to what another panel's session
+    /// received (a fresh tab/project should not wait for its own session to offer `/` commands).
+    pub(crate) fn harness_commands(
+        &self,
+        agent: &SharedString,
+        cx: &App,
+    ) -> Vec<acp_client::SlashCommand> {
+        if let Some(stock) = self.harness_stock.get(agent) {
+            return stock.commands.clone();
+        }
+        cx.try_global::<AgentStock>()
+            .and_then(|stock| stock.harness.get(agent))
+            .map(|stock| stock.commands.clone())
+            .unwrap_or_default()
+    }
+
     /// Candidates currently shown for `/` completion (indices into [`Self::slash_commands`], in display order). Empty when hidden
     /// (no command name typed, dismissed with Esc, or no matches).
-    pub(crate) fn slash_popup_items(&self) -> Vec<usize> {
+    pub(crate) fn slash_popup_items(&self, cx: &App) -> Vec<usize> {
         let SlashInput::Query(query) = &self.slash.input else {
             return Vec::new();
         };
         if self.slash.dismissed {
             return Vec::new();
         }
-        slash_matches(&self.slash_commands(), query)
+        slash_matches(&self.slash_commands(cx), query)
     }
 
     /// ↑↓ / Enter, Tab / Esc while `/` completion is open. Intercepts the composer's Editor actions (MoveUp /
@@ -409,7 +422,7 @@ impl AgentPanel {
         if self.composer.read(cx).has_marked_text() {
             return;
         }
-        let items = self.slash_popup_items();
+        let items = self.slash_popup_items(cx);
         if items.is_empty() {
             return;
         }
@@ -511,7 +524,7 @@ impl AgentPanel {
     /// Insert a candidate into the composer (replaces with `/name `, caret at the end so the argument can be typed).
     pub(crate) fn accept_slash_command(&mut self, command_index: usize, cx: &mut Context<Self>) {
         let Some(name) = self
-            .slash_commands()
+            .slash_commands(cx)
             .get(command_index)
             .map(|command| command.name.clone())
         else {
@@ -773,6 +786,7 @@ impl AgentPanel {
                     }
                 }
                 Err(message) => {
+                    super::session::report_launch_failure("send", self, thread_index, &message);
                     self.fail_turn(thread_index, &message, cx);
                     return;
                 }

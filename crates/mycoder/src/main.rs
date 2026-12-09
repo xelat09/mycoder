@@ -351,6 +351,14 @@ impl gpui::AssetSource for Assets {
             "icons/fold-vertical.svg" => icon!("fold-vertical.svg"),
             "icons/trash-2.svg" => icon!("trash-2.svg"),
             "icons/arrow-down-to-line.svg" => icon!("arrow-down-to-line.svg"),
+            // Source Control panel (git ops, PR, commit & push, discard).
+            "icons/arrow-up-to-line.svg" => icon!("arrow-up-to-line.svg"),
+            "icons/plus.svg" => icon!("plus.svg"),
+            "icons/check.svg" => icon!("check.svg"),
+            "icons/git-compare.svg" => icon!("git-compare.svg"),
+            "icons/git-pull-request.svg" => icon!("git-pull-request.svg"),
+            "icons/external-link.svg" => icon!("external-link.svg"),
+            "icons/undo-2.svg" => icon!("undo-2.svg"),
             "icons/bell.svg" => icon!("bell.svg"),
             "icons/bell-off.svg" => icon!("bell-off.svg"),
             "icons/eye.svg" => icon!("eye.svg"),
@@ -751,8 +759,18 @@ fn main() {
         stage(&startup, "projects_resolved");
         // Put settings (default → user → project) into a **reactive global** and start file watching.
         // From then on, UI toggles, CLI, MCP, and hand edits all update this one store and propagate live.
-        let local_settings_root = sources.first().map(|source| source.root().to_path_buf());
+        // The main window is the **last** plan entry; its project settings are the startup layer.
+        // (Rail switches move the project layer via `settings::set_project_dir`.)
+        let local_settings_root = sources.last().map(|source| source.root().to_path_buf());
         settings::init(settings_core::user_settings_path(), local_settings_root, cx);
+        // Agent readiness is only a light PATH/auth-file check inside `init`. Re-probe once in the
+        // background so an auth file written after launch (or a CLI that becomes available) is
+        // picked up without visiting the Settings screen first (else e.g. OpenCode stays "signed
+        // out" for the whole run and no new panel can start a session). Offscreen captures must not
+        // launch agent processes, so skip them.
+        if !screenshot_mode {
+            settings::refresh_agent_availability(cx);
+        }
         // Connection API keys live in the OS keychain (issue #38 H3). Tests keep them in memory.
         settings::install_os_keychain(cx);
         stage(&startup, "settings_ready");

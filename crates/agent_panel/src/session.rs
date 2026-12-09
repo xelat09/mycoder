@@ -1,5 +1,25 @@
 use super::*;
 
+/// Log the exact reason an agent could not start in this panel.
+///
+/// A missing/default-disabled agent, a reduced GUI PATH and a missing auth file all used to look
+/// identical in the UI ("nothing happens"): no session means no advertisements (locked pills) and
+/// no channel for the prompt. The log goes to the GUI-launch log file as well as to stderr.
+pub(crate) fn report_launch_failure(
+    context: &str,
+    panel: &AgentPanel,
+    thread_index: usize,
+    error: &str,
+) {
+    let thread = panel.threads.get(thread_index);
+    eprintln!(
+        "[agent-panel] {context}: thread={} agent={} cwd={:?} error={error}",
+        thread.map(|thread| thread.id.as_str()).unwrap_or("?"),
+        thread.map(|thread| thread.agent.as_ref()).unwrap_or("?"),
+        panel.dest_cwd,
+    );
+}
+
 impl AgentPanel {
     /// Interrupt the running turn. Sends ACP's `session/cancel` and waits for the agent to
     /// return `StopReason::Cancelled` (folded as `TurnEnded { Interrupted }`).
@@ -212,7 +232,10 @@ impl AgentPanel {
                         Some(SharedString::from(i18n::t!("agent.session_resuming")));
                 }
             }
-            Err(message) => self.fail_turn(thread_index, &message, cx),
+            Err(message) => {
+                report_launch_failure("resume", self, thread_index, &message);
+                self.fail_turn(thread_index, &message, cx)
+            }
         }
         cx.notify();
     }
@@ -309,23 +332,28 @@ impl AgentPanel {
         if !self.prewarmed.insert(thread_id.to_string()) {
             return;
         }
-        let Ok((command_tx, serial, usage_key)) = self.start_session(index, cwd, cx) else {
-            // Disabled or not installed. Stay silent here and clear the mark so it can be retried once enabled.
-            self.prewarmed.remove(thread_id);
-            return;
-        };
-        if let Some(thread) = self.threads.get_mut(index) {
-            thread.command_tx = Some(command_tx);
-            thread.session_serial = serial;
-            thread.usage_key = Some(usage_key);
-            thread.session_lost = false;
-            thread.session_used = false;
-            thread.session_seated = thread.seat.is_some();
+        match self.start_session(index, cwd, cx) {
+            Ok((command_tx, serial, usage_key)) => {
+                if let Some(thread) = self.threads.get_mut(index) {
+                    thread.command_tx = Some(command_tx);
+                    thread.session_serial = serial;
+                    thread.usage_key = Some(usage_key);
+                    thread.session_lost = false;
+                    thread.session_used = false;
+                    thread.session_seated = thread.seat.is_some();
+                }
+                self.prewarm_order.retain(|id| id != thread_id);
+                self.prewarm_order.push(thread_id.to_string());
+                self.retire_idle_prewarms();
+                cx.notify();
+            }
+            Err(message) => {
+                // Disabled or not installed. Stay silent in the UI and clear the mark so it can
+                // be retried once enabled; log the cause so a broken setup is diagnosable.
+                report_launch_failure("prewarm", self, index, &message);
+                self.prewarmed.remove(thread_id);
+            }
         }
-        self.prewarm_order.retain(|id| id != thread_id);
-        self.prewarm_order.push(thread_id.to_string());
-        self.retire_idle_prewarms();
-        cx.notify();
     }
 
     /// Dev only (`MYCODER_AGENT_START_PROBE`): set the current thread to `agent` and launch only the session
@@ -351,7 +379,10 @@ impl AgentPanel {
                     thread.session_lost = false;
                 }
             }
-            Err(message) => self.fail_turn(index, &message, cx),
+            Err(message) => {
+                report_launch_failure("probe", self, index, &message);
+                self.fail_turn(index, &message, cx)
+            }
         }
         cx.notify();
     }
@@ -694,6 +725,9 @@ impl AgentPanel {
             }
         }
         self.login_fingerprints.insert(usage_key.clone(), login);
+        cx.default_global::<AgentStock>()
+            .logins
+            .insert(usage_key.clone(), login);
         if let Some(thread) = self.threads.get_mut(thread_index) {
             thread.stock_key = Some(stock_key);
         }

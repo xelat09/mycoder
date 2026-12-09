@@ -60,7 +60,7 @@ impl Workspace {
         let changes = &snapshot.changes;
         let naming = branch_editor.is_some();
 
-        // ── header (title + branch + + + ×) ──
+        // ── header (title + branch + ahead/behind chips + PR + new branch + close) ──
         let header = div()
             .flex()
             .items_center()
@@ -80,18 +80,18 @@ impl Workspace {
             )
             .child(div().flex_1())
             .when_some(branch.clone(), |element, branch| {
-                element.child(
+                let mut pill = element.child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(3.))
-                        .max_w(px(120.))
+                        .max_w(px(110.))
                         .child(
-                            div()
+                            svg()
+                                .path("icons/git-branch.svg")
+                                .size(px(12.))
                                 .flex_none()
-                                .text_size(px(10.5))
-                                .text_color(accent)
-                                .child("⎇"),
+                                .text_color(accent),
                         )
                         .child(
                             div()
@@ -101,86 +101,76 @@ impl Workspace {
                                 .text_color(fg2)
                                 .child(SharedString::from(branch)),
                         ),
-                )
+                );
+                // Dirty worktree = a subtle dot after the branch name (identification only, no action).
+                if snapshot.dirty {
+                    pill = pill.child(
+                        div()
+                            .flex_none()
+                            .w(px(4.))
+                            .h(px(4.))
+                            .rounded(px(2.))
+                            .bg(fg2),
+                    );
+                }
+                // Ahead / behind chips: identification + the push/pull action they stand for.
+                if snapshot.ahead > 0 {
+                    pill = pill.child(self.git_remote_chip(
+                        "git-ahead",
+                        "icons/arrow-up-to-line.svg",
+                        snapshot.ahead,
+                        i18n::t!("git.ahead_tip", "count" => snapshot.ahead),
+                        true,
+                        cx,
+                    ));
+                }
+                if snapshot.behind > 0 {
+                    pill = pill.child(self.git_remote_chip(
+                        "git-behind",
+                        "icons/arrow-down-to-line.svg",
+                        snapshot.behind,
+                        i18n::t!("git.behind_tip", "count" => snapshot.behind),
+                        false,
+                        cx,
+                    ));
+                }
+                pill
             })
-            // GitHub integration (only when origin is GitHub: create PR / open PR or repository)
+            // GitHub integration (github.com and GitHub Enterprise hosts: create PR / open PR or repository)
             .when(snapshot.github_slug.is_some(), |element| {
                 element
-                    .child(
-                        div()
-                            .id("git-pr-create")
-                            .flex_none()
-                            .px(px(5.))
-                            .rounded(px(4.))
-                            .text_size(px(10.5))
-                            .text_color(fg2)
-                            .cursor_pointer()
-                            .hover(|style| style.bg(bg2).text_color(fg0))
-                            .child("PR")
-                            .tooltip(Tooltip::text(i18n::t!("git.pr_create_tip"), theme.clone()))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, window, cx| {
-                                    this.github_action(true, window, cx)
-                                }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("git-pr-open")
-                            .flex_none()
-                            .px(px(5.))
-                            .rounded(px(4.))
-                            .text_size(px(12.))
-                            .text_color(fg2)
-                            .cursor_pointer()
-                            .hover(|style| style.bg(bg2).text_color(fg0))
-                            .child("↗")
-                            .tooltip(Tooltip::text(i18n::t!("git.pr_open_tip"), theme.clone()))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, window, cx| {
-                                    this.github_action(false, window, cx)
-                                }),
-                            ),
-                    )
+                    .child(self.git_header_icon_button(
+                        "git-pr-create",
+                        "icons/git-pull-request.svg",
+                        SharedString::from(i18n::t!("git.pr_create_tip")),
+                        cx,
+                        |this, _, window, cx| this.github_action(true, window, cx),
+                    ))
+                    .child(self.git_header_icon_button(
+                        "git-pr-open",
+                        "icons/external-link.svg",
+                        SharedString::from(i18n::t!("git.pr_open_tip")),
+                        cx,
+                        |this, _, window, cx| this.github_action(false, window, cx),
+                    ))
             })
-            .child(
-                div()
-                    .id("git-new-branch")
-                    .flex_none()
-                    .px(px(5.))
-                    .rounded(px(4.))
-                    .text_size(px(13.))
-                    .text_color(fg2)
-                    .cursor_pointer()
-                    .hover(|style| style.bg(bg2).text_color(fg0))
-                    .child("＋")
-                    .tooltip(Tooltip::text(i18n::t!("git.new_branch_tip"), theme.clone()))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, window, cx| this.start_new_branch(window, cx)),
-                    ),
-            )
-            .child(
-                div()
-                    .id("git-close")
-                    .flex_none()
-                    .px(px(5.))
-                    .rounded(px(4.))
-                    .text_size(px(13.))
-                    .text_color(fg2)
-                    .cursor_pointer()
-                    .hover(|style| style.bg(bg2).text_color(fg0))
-                    .child("×")
-                    .tooltip(Tooltip::text(i18n::t!("git.close_tip", "key" => keymap_core::keystroke_label("ctrl-shift-g")), theme.clone()))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, window, cx| {
-                            this.toggle_git_panel(&ToggleGitPanel, window, cx)
-                        }),
-                    ),
-            );
+            .child(self.git_header_icon_button(
+                "git-new-branch",
+                "icons/plus.svg",
+                SharedString::from(i18n::t!("git.new_branch_tip")),
+                cx,
+                |this, _, window, cx| this.start_new_branch(window, cx),
+            ))
+            .child(self.git_header_icon_button(
+                "git-close",
+                "icons/x.svg",
+                SharedString::from(i18n::t!(
+                    "git.close_tip",
+                    "key" => keymap_core::keystroke_label("ctrl-shift-g")
+                )),
+                cx,
+                |this, _, window, cx| this.toggle_git_panel(&ToggleGitPanel, window, cx),
+            ));
 
         // ── input row (commit message / branch name). Flat EditorView with proper IME ──
         // The commit message grows from 1 to 6 lines to fit its content (same auto-grow as the composer).
@@ -231,8 +221,8 @@ impl Workspace {
             .text_size(px(12.))
             .child(input_field);
 
-        // ── action row (commit / push / pull). Hidden in branch-name mode ──
-        let commit_ready = !message_editor.read(cx).plain_text().trim().is_empty();
+        // ── action row (✨ / commit / commit + push / push / pull). Hidden in branch-name mode ──
+        let commit_ready = !message_editor.read(cx).plain_text().trim().is_empty() && !busy;
         let actions = div()
             .flex()
             .items_center()
@@ -240,7 +230,7 @@ impl Workspace {
             .px(px(8.))
             .pb(px(8.))
             .flex_none()
-            // ✨ Generate a commit message with AI (pass the diff to the Claude Code CLI)
+            // ✨ Generate a commit message with AI (pass the diff to the default agent's CLI)
             .child(
                 div()
                     .id("git-ai-message")
@@ -252,7 +242,6 @@ impl Workspace {
                     .h(px(26.))
                     .rounded(px(6.))
                     .bg(bg2)
-                    .text_size(px(13.))
                     .text_color(if busy { fg2 } else { fg1 })
                     .when(!busy, |element| {
                         element
@@ -265,37 +254,47 @@ impl Workspace {
                                 }),
                             )
                     })
-                    .child("✨")
+                    .child(
+                        svg()
+                            .path("icons/sparkles.svg")
+                            .size(px(13.))
+                            .flex_none()
+                            .text_color(if busy { fg2 } else { fg1 }),
+                    )
                     .tooltip(Tooltip::text(i18n::t!("git.ai_message_tip"), theme.clone())),
             )
-            .child(
-                div()
-                    .id("git-commit")
-                    .flex_1()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .h(px(26.))
-                    .rounded(px(6.))
-                    .text_size(px(12.))
-                    .when(commit_ready, |element| {
-                        element
-                            .bg(accent)
-                            .text_color(theme.bg0)
-                            .cursor_pointer()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, window, cx| this.git_commit(window, cx)),
-                            )
-                    })
-                    .when(!commit_ready, |element| element.bg(bg2).text_color(fg2))
-                    .child(SharedString::from(i18n::t!("git.commit"))),
-            )
-            .child(self.git_remote_button("git-push", "↑", "push", true, cx))
-            .child(self.git_remote_button("git-pull", "↓", "pull", false, cx))
-            .when(busy, |element| {
-                element.child(div().text_size(px(11.)).text_color(fg2).child("…"))
-            });
+            .child(self.git_commit_button(
+                "git-commit",
+                "icons/check.svg",
+                SharedString::from(i18n::t!("git.commit")),
+                i18n::t!("git.message_placeholder", "key" => keymap_core::keystroke_label("cmd-enter")),
+                commit_ready,
+                false,
+                cx,
+            ))
+            .child(self.git_commit_button(
+                "git-commit-push",
+                "icons/arrow-up-to-line.svg",
+                SharedString::from(i18n::t!("git.commit_push")),
+                SharedString::from(i18n::t!("git.commit_push_tip")),
+                commit_ready,
+                true,
+                cx,
+            ))
+            .child(self.git_remote_button(
+                "git-push",
+                "icons/arrow-up-to-line.svg",
+                SharedString::from(i18n::t!("git.push_tip")),
+                true,
+                cx,
+            ))
+            .child(self.git_remote_button(
+                "git-pull",
+                "icons/arrow-down-to-line.svg",
+                SharedString::from(i18n::t!("git.pull_tip")),
+                false,
+                cx,
+            ));
 
         // ── Review changes (all files' diffs on one screen, same as the palette command "Git: Review Changes") ──
         let review_button = div()
@@ -315,7 +314,13 @@ impl Workspace {
             .text_color(fg1)
             .cursor_pointer()
             .hover(|style| style.bg(theme.bg3).text_color(fg0))
-            .child("⇄")
+            .child(
+                svg()
+                    .path("icons/git-compare.svg")
+                    .size(px(12.))
+                    .flex_none()
+                    .text_color(fg1),
+            )
             .child(SharedString::from(i18n::t!("git.review_changes")))
             .tooltip(Tooltip::text(
                 i18n::t!("git.review_changes_tip"),
@@ -427,12 +432,12 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// Round button for push/pull (shown disabled while running in the background).
+    /// Round icon button for push/pull in the action row (shown disabled while a git op runs).
     pub(crate) fn git_remote_button(
         &self,
         id: &'static str,
-        glyph: &'static str,
-        label: &'static str,
+        icon: &'static str,
+        tip: SharedString,
         is_push: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
@@ -448,7 +453,6 @@ impl Workspace {
             .h(px(26.))
             .rounded(px(6.))
             .bg(theme.bg2)
-            .text_size(px(13.))
             .text_color(if disabled { theme.fg2 } else { theme.fg1 })
             .when(!disabled, |element| {
                 element
@@ -465,8 +469,144 @@ impl Workspace {
                         }),
                     )
             })
-            .child(glyph)
-            .tooltip(Tooltip::text(label, theme.clone()))
+            .child(
+                svg()
+                    .path(icon)
+                    .size(px(13.))
+                    .flex_none()
+                    .text_color(if disabled { theme.fg2 } else { theme.fg1 }),
+            )
+            .tooltip(Tooltip::text(tip, theme.clone()))
+    }
+
+    /// Compact ahead/behind chip in the header (icon + count). Clicking it runs push / pull —
+    /// the same action as the action-row button it mirrors.
+    pub(crate) fn git_remote_chip(
+        &self,
+        id: &'static str,
+        icon: &'static str,
+        count: usize,
+        tip: String,
+        is_push: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = self.theme.clone();
+        div()
+            .id(id)
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(px(2.))
+            .px(px(4.))
+            .py(px(2.))
+            .rounded(px(4.))
+            .text_size(px(10.))
+            .text_color(theme.fg2)
+            .cursor_pointer()
+            .hover(|style| style.bg(theme.bg2).text_color(theme.fg0))
+            .child(
+                svg()
+                    .path(icon)
+                    .size(px(10.))
+                    .flex_none()
+                    .text_color(theme.fg2),
+            )
+            .child(SharedString::from(count.to_string()))
+            .tooltip(Tooltip::text(SharedString::from(tip), theme.clone()))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    if is_push {
+                        this.git_push(window, cx)
+                    } else {
+                        this.git_pull(window, cx)
+                    }
+                }),
+            )
+    }
+
+    /// Small icon button for the panel header (PR / new branch / close).
+    pub(crate) fn git_header_icon_button(
+        &self,
+        id: &'static str,
+        icon: &'static str,
+        tip: SharedString,
+        cx: &mut Context<Self>,
+        handler: impl Fn(&mut Self, &MouseDownEvent, &mut Window, &mut Context<Self>) + 'static,
+    ) -> impl IntoElement {
+        let theme = self.theme.clone();
+        div()
+            .id(id)
+            .flex_none()
+            .p(px(4.))
+            .rounded(px(4.))
+            .cursor_pointer()
+            .hover(|style| style.bg(theme.bg2).text_color(theme.fg0))
+            .child(
+                svg()
+                    .path(icon)
+                    .size(px(12.))
+                    .flex_none()
+                    .text_color(theme.fg2),
+            )
+            .tooltip(Tooltip::text(tip, theme.clone()))
+            .on_mouse_down(MouseButton::Left, cx.listener(handler))
+    }
+
+    /// Compact commit button ("Commit" / "Commit + Push"). Accent when a message is written and no
+    /// git op runs; `push` chains `git push` after the commit (the arrow icon signals that).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn git_commit_button(
+        &self,
+        id: &'static str,
+        icon: &'static str,
+        label: SharedString,
+        tip: impl Into<SharedString>,
+        ready: bool,
+        push: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = self.theme.clone();
+        let accent = self.accent();
+        div()
+            .id(id)
+            .flex_1()
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(4.))
+            .h(px(24.))
+            .rounded(px(6.))
+            .text_size(px(11.5))
+            .when(ready, |element| {
+                element
+                    .bg(accent)
+                    .text_color(theme.bg0)
+                    .cursor_pointer()
+                    .hover(|style| style.opacity(0.9))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            if push {
+                                this.git_commit_and_push(window, cx)
+                            } else {
+                                this.git_commit(window, cx)
+                            }
+                        }),
+                    )
+            })
+            .when(!ready, |element| {
+                element.bg(theme.bg2).text_color(theme.fg2)
+            })
+            .child(
+                svg()
+                    .path(icon)
+                    .size(px(11.))
+                    .flex_none()
+                    .text_color(if ready { theme.bg0 } else { theme.fg2 }),
+            )
+            .child(label)
+            .tooltip(Tooltip::text(tip.into(), theme.clone()))
     }
 
     /// Section heading of the change list ("Staged"/"Changes" + count. The "Changes" side has "Stage All").
@@ -498,13 +638,19 @@ impl Workspace {
                 element.child(
                     div()
                         .id("git-stage-all")
-                        .px(px(5.))
+                        .p(px(3.))
                         .rounded(px(4.))
                         .text_size(px(13.))
                         .text_color(theme.fg2)
                         .cursor_pointer()
                         .hover(|style| style.bg(theme.bg2).text_color(theme.fg0))
-                        .child("＋")
+                        .child(
+                            svg()
+                                .path("icons/plus.svg")
+                                .size(px(11.))
+                                .flex_none()
+                                .text_color(theme.fg2),
+                        )
                         .tooltip(Tooltip::text(i18n::t!("git.stage_all_tip"), theme.clone()))
                         .on_mouse_down(
                             MouseButton::Left,
@@ -514,8 +660,9 @@ impl Workspace {
             })
     }
 
-    /// One change row (colored letter + filename + stage/unstage button). Clicking the row opens the diff against HEAD
-    /// in a tab (± only stages / unstages; the click does not propagate to the row).
+    /// One change row (colored letter + directory + filename + stage/unstage/discard buttons). Clicking the row opens
+    /// the diff against HEAD in a tab (± / discard only act on their buttons; the click does not propagate to the row).
+    /// The parent directory is shown dimmed before the filename so same-named files are distinguishable.
     pub(crate) fn git_change_row(
         &self,
         path: PathBuf,
@@ -531,9 +678,17 @@ impl Workspace {
             .file_name()
             .map(|name| name.to_string_lossy().to_string())
             .unwrap_or_default();
+        let dir = path
+            .parent()
+            .map(|dir| dir.to_string_lossy().to_string())
+            .unwrap_or_default();
         let row_id = if staged { "git-staged" } else { "git-unstaged" };
         let act_id = if staged { "git-unstage" } else { "git-stage" };
         let action_path = path.clone();
+        let discard_path = path.clone();
+        // Discard lives on unstaged rows only (staged rows have −); it arms red on the first click.
+        let discard_armed =
+            !staged && self.git_panel.read(cx).discard_pending.as_deref() == Some(path.as_path());
         div()
             .id((row_id, index))
             .debug_selector(move || format!("{row_id}-{index}"))
@@ -560,22 +715,54 @@ impl Workspace {
             .child(
                 div()
                     .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap(px(3.))
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .text_color(theme.fg1)
-                    .child(SharedString::from(name)),
+                    .when(!dir.is_empty(), |element| {
+                        element.child(
+                            div()
+                                .flex_none()
+                                .max_w(px(90.))
+                                .overflow_hidden()
+                                .text_size(px(10.5))
+                                .text_color(theme.fg2)
+                                .child(SharedString::from(format!("{dir}/"))),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex_none()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_color(theme.fg1)
+                            .child(SharedString::from(name)),
+                    ),
             )
             .child(
                 div()
                     .id((act_id, index))
                     .flex_none()
-                    .px(px(5.))
+                    .p(px(3.))
                     .rounded(px(4.))
                     .text_size(px(13.))
                     .text_color(theme.fg2)
                     .cursor_pointer()
                     .hover(|style| style.bg(theme.bg2).text_color(theme.fg0))
-                    .child(if staged { "−" } else { "＋" })
+                    .child(if staged {
+                        svg()
+                            .path("icons/minus.svg")
+                            .size(px(11.))
+                            .flex_none()
+                            .text_color(theme.fg2)
+                    } else {
+                        svg()
+                            .path("icons/plus.svg")
+                            .size(px(11.))
+                            .flex_none()
+                            .text_color(theme.fg2)
+                    })
                     .tooltip(Tooltip::text(
                         SharedString::from(if staged {
                             i18n::t!("git.unstage")
@@ -596,12 +783,58 @@ impl Workspace {
                         }),
                     ),
             )
+            .when(!staged, |element| {
+                element.child(
+                    div()
+                        .id(("git-discard", index))
+                        .flex_none()
+                        .p(px(3.))
+                        .rounded(px(4.))
+                        .cursor_pointer()
+                        .hover(|style| {
+                            style.bg(theme.bg2).text_color(if discard_armed {
+                                theme.err
+                            } else {
+                                theme.fg0
+                            })
+                        })
+                        .text_color(if discard_armed { theme.err } else { theme.fg2 })
+                        .child(
+                            svg()
+                                .path("icons/undo-2.svg")
+                                .size(px(11.))
+                                .flex_none()
+                                .text_color(if discard_armed { theme.err } else { theme.fg2 }),
+                        )
+                        .tooltip(Tooltip::text(
+                            SharedString::from(if discard_armed {
+                                i18n::t!("git.discard_confirm")
+                            } else {
+                                i18n::t!("git.discard")
+                            }),
+                            theme.clone(),
+                        ))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _window, cx| {
+                                cx.stop_propagation();
+                                if discard_armed {
+                                    this.git_discard(discard_path.clone(), kind, cx)
+                                } else {
+                                    this.toggle_git_discard(discard_path.clone(), cx)
+                                }
+                            }),
+                        ),
+                )
+            })
             .into_any_element()
     }
 
     /// A diff request from a row in the Source Control panel. Raised as the panel's typed event (`GitPanelEvent::OpenDiff`) and
     /// opened at the end of an effect cycle that has a Window (`pending_open_git_diff`).
     pub(crate) fn request_git_diff(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.git_panel
+            .update(cx, |panel, cx| panel.disarm_discard(cx));
         self.git_panel.update(cx, |_panel, cx| {
             cx.emit(git_ui::GitPanelEvent::OpenDiff(path))
         });
@@ -738,6 +971,15 @@ impl Workspace {
                         .flex_none()
                         .text_size(px(10.))
                         .text_color(theme.fg2)
+                        .child(SharedString::from(Self::git_relative_time(
+                            commit.time_unix_secs,
+                        ))),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(10.))
+                        .text_color(theme.fg2)
                         .child(SharedString::from(commit.short_hash.clone())),
                 );
 
@@ -855,12 +1097,18 @@ impl Workspace {
                         div()
                             .id(("branch-wt", index))
                             .flex_none()
-                            .px(px(4.))
+                            .p(px(3.))
                             .rounded(px(4.))
                             .text_size(px(11.))
                             .text_color(fg2)
                             .hover(|style| style.bg(bg2).text_color(fg0))
-                            .child("⧉")
+                            .child(
+                                svg()
+                                    .path("icons/columns-2.svg")
+                                    .size(px(11.))
+                                    .flex_none()
+                                    .text_color(fg2),
+                            )
                             .tooltip(Tooltip::text(
                                 i18n::t!("git.worktree_open_tip"),
                                 theme.clone(),
@@ -880,12 +1128,18 @@ impl Workspace {
                             div()
                                 .id(("branch-del", index))
                                 .flex_none()
-                                .px(px(4.))
+                                .p(px(3.))
                                 .rounded(px(4.))
                                 .text_size(px(11.))
                                 .text_color(fg2)
                                 .hover(|style| style.bg(bg2).text_color(theme.err))
-                                .child("🗑")
+                                .child(
+                                    svg()
+                                        .path("icons/trash-2.svg")
+                                        .size(px(11.))
+                                        .flex_none()
+                                        .text_color(fg2),
+                                )
                                 .tooltip(Tooltip::text(
                                     i18n::t!("git.delete_branch_tip"),
                                     theme.clone(),
@@ -939,7 +1193,13 @@ impl Workspace {
                         .text_size(px(12.))
                         .cursor_pointer()
                         .hover(|style| style.bg(bg3))
-                        .child(div().flex_none().text_color(fg2).child("⎇"))
+                        .child(
+                            svg()
+                                .path("icons/git-branch.svg")
+                                .size(px(11.))
+                                .flex_none()
+                                .text_color(fg2),
+                        )
                         .child(
                             div()
                                 .flex_1()
@@ -984,5 +1244,70 @@ impl Workspace {
         )
     }
 
+    /// Compact relative time for the history rows ("now" / `2m` / `5h` / `3d` / `2w` / `4mo` / `1y`).
+    /// Units are language-neutral so the narrow graph row fits; `0` / negative = unknown ("—").
+    pub(crate) fn git_relative_time(unix_secs: i64) -> String {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_secs() as i64)
+            .unwrap_or(0);
+        Self::git_relative_time_from(unix_secs, now)
+    }
+
+    /// Pure core of [`Self::git_relative_time`] (takes `now` so tests don't race the clock).
+    fn git_relative_time_from(unix_secs: i64, now_secs: i64) -> String {
+        if unix_secs <= 0 {
+            return "—".to_string();
+        }
+        let minutes = (now_secs - unix_secs).max(0) / 60;
+        match minutes {
+            0 => "now".to_string(),
+            m if m < 60 => format!("{m}m"),
+            h if h < 60 * 24 => format!("{}h", h / 60),
+            d if d < 60 * 24 * 7 => format!("{}d", d / (60 * 24)),
+            w if w < 60 * 24 * 30 => format!("{}w", w / (60 * 24 * 7)),
+            mo if mo < 60 * 24 * 365 => format!("{}mo", mo / (60 * 24 * 30)),
+            y => format!("{}y", y / (60 * 24 * 365)),
+        }
+    }
+
     // Active project color (or the first palette color if none). Fed to the titlebar pill's left edge and the tab's top line.
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Minute = the unit boundary: a commit 59s old reads "now", 61s reads "1m"; larger steps keep
+    /// the compact unit ladder (the panel row is ~250px wide, so "2 hours ago" would not fit).
+    #[test]
+    fn git_relative_time_is_compact() {
+        let now = 1_800_000_000;
+        let mins = |minutes: i64| now - minutes * 60;
+        assert_eq!(Workspace::git_relative_time_from(now, now), "now");
+        assert_eq!(Workspace::git_relative_time_from(now - 59, now), "now");
+        assert_eq!(Workspace::git_relative_time_from(mins(1), now), "1m");
+        assert_eq!(Workspace::git_relative_time_from(mins(59), now), "59m");
+        assert_eq!(Workspace::git_relative_time_from(mins(60), now), "1h");
+        assert_eq!(Workspace::git_relative_time_from(mins(60 * 23), now), "23h");
+        assert_eq!(Workspace::git_relative_time_from(mins(60 * 24), now), "1d");
+        assert_eq!(
+            Workspace::git_relative_time_from(mins(60 * 24 * 6), now),
+            "6d"
+        );
+        assert_eq!(
+            Workspace::git_relative_time_from(mins(60 * 24 * 7), now),
+            "1w"
+        );
+        assert_eq!(
+            Workspace::git_relative_time_from(mins(60 * 24 * 45), now),
+            "1mo"
+        );
+        assert_eq!(
+            Workspace::git_relative_time_from(mins(60 * 24 * 400), now),
+            "1y"
+        );
+        assert_eq!(Workspace::git_relative_time_from(0, now), "—");
+        assert_eq!(Workspace::git_relative_time_from(-5, now), "—");
+    }
 }

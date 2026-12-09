@@ -42,9 +42,9 @@ pub use connections::{connection_harnesses, connection_name, refusal_text};
 
 pub use settings_core::{
     persist_agent_config_default, persist_mcp_enabled, persist_oneshot_template,
-    persist_user_value, persist_user_values, user_settings_path, validate_oneshot_template,
-    ConnectionProtocol, ConnectionSetting, Density, McpServerSetting, QuickCommandSetting,
-    Settings, SettingsStore, UnreadableSettings,
+    persist_user_value, persist_user_values, user_settings_path, validate_commit_message_prompt,
+    validate_oneshot_template, ConnectionProtocol, ConnectionSetting, Density, McpServerSetting,
+    QuickCommandSetting, Settings, SettingsStore, UnreadableSettings,
 };
 
 /// Storage for connection API keys (issue #38 H3). **Only app startup (main) installs the OS
@@ -229,7 +229,57 @@ pub fn init(user_path: Option<PathBuf>, project_dir: Option<PathBuf>, cx: &mut A
     apply_reduce_motion(cx);
     cx.observe_global::<SettingsGlobal>(apply_reduce_motion)
         .detach();
-    spawn_watcher(user_path, project_dir, cx);
+    spawn_watcher(user_path.clone(), cx);
+}
+
+/// Point the project settings layer at `project_dir` and reload it (called when the active rail
+/// project changes). No-op when unchanged, so switching tabs in the same project never resets it.
+/// The watcher reads the directory from the global on every poll, so it follows the new file too.
+pub fn set_project_dir(project_dir: Option<PathBuf>, cx: &mut App) {
+    let changed = cx
+        .try_global::<SettingsGlobal>()
+        .is_some_and(|global| global.project_dir != project_dir);
+    if !changed {
+        return;
+    }
+    cx.update_global::<SettingsGlobal, _>(|global, _| {
+        global.project_dir = project_dir;
+        global.reload();
+    });
+}
+
+/// Re-check which agents are usable and publish the result to every settings observer.
+///
+/// The initial check (`acp_client::cached_agent_auth_states`) happens while `SettingsGlobal` is
+/// created and touches only PATH/auth files. A GUI launch can have a reduced PATH and users often
+/// log in after starting the app; without this, e.g. OpenCode stays "signed out" for the whole run,
+/// disappears from the agent pill and no session can be started in any newly created panel.
+pub fn refresh_agent_availability(cx: &mut App) {
+    let disabled: Vec<String> = acp_client::AGENTS
+        .iter()
+        .map(|agent| agent.id.to_string())
+        .filter(|id| !get(cx).agent_enabled(id))
+        .collect();
+    let before = acp_client::authenticated_agent_labels();
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    cx.spawn(async move |cx| {
+        cx.background_executor()
+            .spawn(async move { acp_client::refresh_agent_auth_states(cwd, &disabled).await })
+            .await;
+        cx.update(|cx| {
+            let after = acp_client::authenticated_agent_labels();
+            if before != after {
+                eprintln!(
+                    "agent availability refreshed: {} -> {}",
+                    before.join(", "),
+                    after.join(", ")
+                );
+            }
+            // `update_global` notifies observers, so every panel re-reads selectable agents.
+            cx.update_global::<SettingsGlobal, _>(|_, _| {});
+        });
+    })
+    .detach();
 }
 
 /// The user's keymap.json (in the same folder as the user settings.json). Read and written by the
@@ -655,15 +705,14 @@ fn mcp_override(setting: &McpServerSetting) -> acp_client::mcp::McpServerOverrid
 
 /// Poll user/project settings.json and update the global **only when the resolved value actually
 /// changed**.
-fn spawn_watcher(user_path: Option<PathBuf>, project_dir: Option<PathBuf>, cx: &mut App) {
-    let project_file = project_settings_path(project_dir.as_deref());
+fn spawn_watcher(user_path: Option<PathBuf>, cx: &mut App) {
     cx.spawn(async move |cx| {
         let mut seen_user = mtime(user_path.as_deref());
-        let mut seen_project = mtime(project_file.as_deref());
+        let mut seen_project = current_project_settings_mtime(cx);
         loop {
             cx.background_executor().timer(POLL_INTERVAL).await;
             let now_user = mtime(user_path.as_deref());
-            let now_project = mtime(project_file.as_deref());
+            let now_project = current_project_settings_mtime(cx);
             if now_user == seen_user && now_project == seen_project {
                 continue; // no change → don't fire observers (keep idle at 0%)
             }
@@ -698,6 +747,16 @@ fn project_settings_path(project_dir: Option<&Path>) -> Option<PathBuf> {
 /// File's last-modified time (`None` if unavailable).
 fn mtime(path: Option<&Path>) -> Option<SystemTime> {
     std::fs::metadata(path?).ok()?.modified().ok()
+}
+
+/// mtime of the **current** project layer. It is read from the global rather than captured, so
+/// `set_project_dir` (rail project switch) moves the watcher to the new project's settings file.
+fn current_project_settings_mtime(cx: &gpui::AsyncApp) -> Option<SystemTime> {
+    let dir = cx.update(|cx| {
+        cx.try_global::<SettingsGlobal>()
+            .and_then(|global| global.project_dir.clone())
+    });
+    mtime(project_settings_path(dir.as_deref()).as_deref())
 }
 
 /// Onboarding steps (UI-SPEC §12 "Onboarding"). View memory only (not written to settings.json).
@@ -4041,7 +4100,8 @@ impl SettingsView {
 
     /// AI helpers use a per-agent one-shot shell template. Built-ins cover Claude Code, Codex and
     /// OpenCode; `oneshot_templates.<agent-id>` in settings.json replaces any of them (including
-    /// custom agents), e.g. to pass `--model` or a faster command.
+    /// custom agents), e.g. to pass `--model` or a faster command. The commit message follows
+    /// Conventional Commits by default; `commit_message_prompt` in settings.json replaces it.
     fn oneshot_helpers_group(&self, settings: &Settings, cx: &mut Context<Self>) -> Div {
         let theme = self.theme.clone();
         let small_button = |id: &'static str, label: String| {
@@ -4087,6 +4147,7 @@ impl SettingsView {
                 self.pref_row_with_keywords(
                     &[
                         "oneshot_templates",
+                        "commit_message_prompt",
                         "model",
                         "helper",
                         "commit",

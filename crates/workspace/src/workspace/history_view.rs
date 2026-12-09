@@ -348,7 +348,11 @@ impl Workspace {
                             }
                         };
                         known.extend(open_sessions);
-                        AgentSessions::Loaded(agent_panel::fresh_agent_sessions(sessions, &known))
+                        AgentSessions::Loaded(agent_panel::fresh_agent_sessions(
+                            sessions,
+                            &known,
+                            cx,
+                        ))
                     }
                     Ok(SessionListing::Unsupported) => AgentSessions::Unsupported,
                     Err(error) => {

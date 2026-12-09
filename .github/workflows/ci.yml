@@ -36,8 +36,8 @@ jobs:
   audit-deps:
     runs-on: ubuntu-latest
     # Machine audit of dependency license compatibility, provenance, and RUSTSEC advisories (deny.toml is authoritative).
-    # cargo-deny checks licenses, sources, and advisories. The full copyleft boundary, including
-    # publish=false git dependencies, is pinned by a separate license-boundary step.
+    # cargo-deny checks licenses, sources, and advisories; the copyleft boundary (workspace AGPL only)
+    # is pinned by a separate license-boundary step.
     steps:
       - uses: actions/checkout@v4
       - name: Check explicit GPL/AGPL boundary

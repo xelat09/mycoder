@@ -269,7 +269,11 @@ mod tests {
         );
         let rows = effective_bindings(&defaults, &user);
         let undo = row(&rows, "Editor", "editor::Undo");
-        assert_eq!(undo.keys, vec!["cmd-z".to_string()], "The removed key disappears");
+        assert_eq!(
+            undo.keys,
+            vec!["cmd-z".to_string()],
+            "The removed key disappears"
+        );
         assert!(undo.customized);
         let save = row(&rows, "Editor", "editor::Save");
         assert_eq!(
@@ -312,7 +316,10 @@ mod tests {
         );
 
         reset(&mut user, &defaults, "Editor", "editor::Undo");
-        assert!(user.is_empty(), "Nothing remains when I put it back: {user:?}");
+        assert!(
+            user.is_empty(),
+            "Nothing remains when I put it back: {user:?}"
+        );
         let rows = effective_bindings(&defaults, &user);
         let undo = row(&rows, "Editor", "editor::Undo");
         assert_eq!(undo.keys, vec!["cmd-z".to_string(), "ctrl-z".to_string()]);

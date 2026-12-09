@@ -270,9 +270,8 @@ impl Workspace {
         self.show_background_menu(dir, event.position, cx);
     }
 
-    /// Close the right-click menu (on outside click or after an action).
+    // /// Close the right-click menu (on outside click or after an action).
     // ── tree file operations (M10) ──
-
     /// Start inline naming (new file / folder = inside or beside `base`; rename = `target`'s name).
     pub(crate) fn start_naming(
         &mut self,

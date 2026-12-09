@@ -2381,8 +2381,7 @@ mod tests {
 
     /// When a writer touches a settings.json broken by a manual edit (trailing comma, comment, array),
     /// it used to rebuild from an empty object and overwrite everything but one key (erasing the user's settings).
-    /// Now **every writer returns `UnreadableSettings` without writing**, and the file does not change by a single byte.
-
+    /// Now **every writer returns `UnreadableSettings` without writing**, and the file does not change by a single byte.    ///
     /// O16: the launch-override field is one entry per line. Errors are rejected with line numbers, and writing produces a readable form.
     #[test]
     fn launch_override_fields_round_trip() {
@@ -2460,7 +2459,7 @@ mod tests {
             Some("opus"),
             "model memories are kept"
         );
-        assert!(defaults["claude"].get("mode").is_none());
+        assert!(!defaults["claude"].contains_key("mode"));
         assert!(
             !defaults.contains_key("qwen"),
             "an emptied agent is removed"

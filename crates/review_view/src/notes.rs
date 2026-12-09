@@ -163,7 +163,7 @@ pub fn format_prompt(notes: &[&ReviewNote]) -> String {
 /// Add "Where it was when it was added, it cannot be found in the current difference" (the excerpt is posted as it was when it was added).
 pub fn format_prompt_marking_lost(notes: &[&ReviewNote], lost: &HashSet<String>) -> String {
     let mut notes: Vec<&ReviewNote> = notes.to_vec();
-    notes.sort_by(|left, right| sort_key(left).cmp(&sort_key(right)));
+    notes.sort_by_key(|left| sort_key(left));
     let mut bases: Vec<String> = Vec::new();
     for note in &notes {
         let NoteTarget::DiffLines(target) = &note.target;
@@ -373,7 +373,8 @@ mod tests {
         let ids: HashSet<String> = ["a".to_string()].into_iter().collect();
         let prompt = format_prompt_marking_lost(&[&lost], &ids);
         assert!(
-            prompt.contains("1. src/foo.rs:3 (where it was written; not found in the current diff)"),
+            prompt
+                .contains("1. src/foo.rs:3 (where it was written; not found in the current diff)"),
             "{prompt}"
         );
         assert!(
@@ -387,7 +388,14 @@ mod tests {
         let lines: Vec<(ExcerptKind, &str)> = (0..EXCERPT_MAX_LINES + 5)
             .map(|_| (ExcerptKind::Added, "```"))
             .collect();
-        let long = note("a", "README.md", NoteSide::New, (1, 45), &lines, "\u{9577}\u{3044}");
+        let long = note(
+            "a",
+            "README.md",
+            NoteSide::New,
+            (1, 45),
+            &lines,
+            "\u{9577}\u{3044}",
+        );
         let NoteTarget::DiffLines(target) = &long.target;
         let block = excerpt_block(target);
         assert!(block.starts_with("````markdown\n"), "{block}");
@@ -408,7 +416,10 @@ mod tests {
         let record = original.to_record("task-1").expect("Can be made into JSON");
         assert_eq!(record.target_kind, "diff_lines");
         assert!(record.target.contains("\"kind\":\"diff_lines\""));
-        assert_eq!(ReviewNote::from_record(&record).expect("Can be returned"), original);
+        assert_eq!(
+            ReviewNote::from_record(&record).expect("Can be returned"),
+            original
+        );
         let mut unknown = record.clone();
         unknown.target = "{\"kind\":\"page_element\"}".to_string();
         assert!(

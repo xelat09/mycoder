@@ -408,8 +408,8 @@ mod tests {
 
     /// Build a notation like `"shift-enter"` together with the actual final character received (key_char).
     fn key(source: &str, key_char: Option<&str>) -> Keystroke {
-        let mut keystroke = Keystroke::parse_with_os(source, gpui::OperatingSystem::Linux)
-            .expect("key notation");
+        let mut keystroke =
+            Keystroke::parse_with_os(source, gpui::OperatingSystem::Linux).expect("key notation");
         keystroke.key_char = key_char.map(str::to_string);
         keystroke
     }

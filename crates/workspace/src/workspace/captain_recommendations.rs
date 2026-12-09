@@ -424,7 +424,7 @@ impl Workspace {
                             .text_color(theme.fg1)
                             .line_clamp(2)
                             .text_ellipsis()
-                            .child(SharedString::from(recommendation.reason.clone())),
+                            .child(recommendation.reason.clone()),
                     ),
             )
             .tooltip(Tooltip::text(tip, theme.clone()))
@@ -467,8 +467,12 @@ impl Workspace {
         };
         let reason = match verdict {
             RecommendationVerdict::Allow => "just runs inside the worktree (no writes)",
-            RecommendationVerdict::Deny => "publishing to crates.io is irreversible and outside the task's scope",
-            RecommendationVerdict::AskHuman => "whether to publish is outside the task's scope; inspect and decide",
+            RecommendationVerdict::Deny => {
+                "publishing to crates.io is irreversible and outside the task's scope"
+            }
+            RecommendationVerdict::AskHuman => {
+                "whether to publish is outside the task's scope; inspect and decide"
+            }
         };
         let news = i18n::t!(
             "captain.recommend_news",
@@ -527,7 +531,10 @@ mod tests {
             "task_id": "t", "permission_id": "p", "verdict": "approve", "reason": "r",
         }))
         .expect_err("unknown verdict is refused");
-        assert!(unknown.contains("ask_human"), "list the valid values: {unknown}");
+        assert!(
+            unknown.contains("ask_human"),
+            "list the valid values: {unknown}"
+        );
         assert!(arguments(serde_json::json!({
             "task_id": "t", "permission_id": "p", "verdict": "allow", "reason": "line 1\nline 2",
         }))
@@ -609,7 +616,8 @@ mod tests {
     ) {
         let settings_path = settings_path.to_path_buf();
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
-        let storage = storage::Storage::open(&root.join("mycoder.db")).expect("can open the ledger");
+        let storage =
+            storage::Storage::open(&root.join("mycoder.db")).expect("can open the ledger");
         let persistence = WindowPersistence {
             storage: Some(storage.clone()),
             window_id: Some("w1".to_string()),
@@ -850,7 +858,10 @@ mod tests {
                 }),
                 cx,
             );
-            assert!(refused.is_err(), "refuse recommendations when there is no Captain");
+            assert!(
+                refused.is_err(),
+                "refuse recommendations when there is no Captain"
+            );
             assert!(workspace.chrome.captain_recommendations.is_empty());
         });
         clean_up(&root);
@@ -895,7 +906,10 @@ mod tests {
                 .find(|(bullet, _)| bullet.as_ref() == "◇")
                 .map(|(_, text)| text)
                 .unwrap_or_default();
-            assert!(delivered.contains("→ blocked"), "unread ledger: {delivered}");
+            assert!(
+                delivered.contains("→ blocked"),
+                "unread ledger: {delivered}"
+            );
             assert!(
                 delivered.contains("fleet_recommend"),
                 "guidance for the recommendation tool: {delivered}"

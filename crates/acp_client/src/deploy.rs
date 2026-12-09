@@ -58,8 +58,13 @@ pub enum DeployError {
 impl std::fmt::Display for DeployError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            DeployError::NoPlace => write!(formatter, "cannot determine the install location for the binary"),
-            DeployError::InvalidName(name) => write!(formatter, "cannot be used as a folder name: {name}"),
+            DeployError::NoPlace => write!(
+                formatter,
+                "cannot determine the install location for the binary"
+            ),
+            DeployError::InvalidName(name) => {
+                write!(formatter, "cannot be used as a folder name: {name}")
+            }
             DeployError::InsecureUrl(url) => {
                 write!(formatter, "non-https URLs are not downloaded: {url}")
             }
@@ -71,11 +76,17 @@ impl std::fmt::Display for DeployError {
                 "sha256 mismatch (registry {expected} / downloaded {actual})"
             ),
             DeployError::UnsafeArchive(entry) => {
-                write!(formatter, "archive with a name pointing outside the install location: {entry}")
+                write!(
+                    formatter,
+                    "archive with a name pointing outside the install location: {entry}"
+                )
             }
             DeployError::Extract(reason) => write!(formatter, "cannot extract: {reason}"),
             DeployError::CommandMissing(cmd) => {
-                write!(formatter, "launch command not found in the extracted files: {cmd}")
+                write!(
+                    formatter,
+                    "launch command not found in the extracted files: {cmd}"
+                )
             }
             DeployError::Io(reason) => write!(formatter, "{reason}"),
         }
@@ -144,7 +155,8 @@ impl BinaryTarget<'_> {
             return Err(DeployError::InsecureUrl(url.to_string()));
         }
         let agent_root = root.join(safe_component(self.id)?);
-        std::fs::create_dir_all(&agent_root).map_err(io_error("cannot create the install location"))?;
+        std::fs::create_dir_all(&agent_root)
+            .map_err(io_error("cannot create the install location"))?;
         let unique = format!(
             "{}-{}",
             std::process::id(),
@@ -158,7 +170,10 @@ impl BinaryTarget<'_> {
         let result = self.stage(url, &download, &staging, &directory, &fetch);
         if let Err(error) = std::fs::remove_file(&download) {
             if error.kind() != std::io::ErrorKind::NotFound {
-                eprintln!("cannot remove the downloaded archive: {}: {error}", download.display());
+                eprintln!(
+                    "cannot remove the downloaded archive: {}: {error}",
+                    download.display()
+                );
             }
         }
         match result {
@@ -169,7 +184,10 @@ impl BinaryTarget<'_> {
             Err(error) => {
                 if staging.exists() {
                     if let Err(cleanup) = std::fs::remove_dir_all(&staging) {
-                        eprintln!("cannot remove the staging files: {}: {cleanup}", staging.display());
+                        eprintln!(
+                            "cannot remove the staging files: {}: {cleanup}",
+                            staging.display()
+                        );
                     }
                 }
                 Err(error)
@@ -201,7 +219,8 @@ impl BinaryTarget<'_> {
                 });
             }
         }
-        std::fs::create_dir_all(staging).map_err(io_error("cannot create the extraction directory"))?;
+        std::fs::create_dir_all(staging)
+            .map_err(io_error("cannot create the extraction directory"))?;
         let relative = command_relative(&self.distribution.cmd)?;
         extract(download, url, staging, &relative)?;
         let command = staging.join(&relative);
@@ -226,7 +245,8 @@ impl BinaryTarget<'_> {
         std::fs::create_dir_all(parent).map_err(io_error("cannot create the version directory"))?;
         // A location without the marker (e.g. interrupted deletion) counts as not installed = clean it up first.
         if directory.exists() && read_marker(directory).is_none() {
-            std::fs::remove_dir_all(directory).map_err(io_error("cannot clean up a broken install location"))?;
+            std::fs::remove_dir_all(directory)
+                .map_err(io_error("cannot clean up a broken install location"))?;
         }
         if let Err(error) = std::fs::rename(staging, directory) {
             // Only when another mycoder installed the same version first, use its finished copy (discard our own).
@@ -277,7 +297,8 @@ pub fn remove_deployed(root: &Path, id: &str) -> Result<usize, DeployError> {
         return Ok(0);
     }
     let mut removed = 0;
-    let entries = std::fs::read_dir(&agent_root).map_err(io_error("cannot read the install location"))?;
+    let entries =
+        std::fs::read_dir(&agent_root).map_err(io_error("cannot read the install location"))?;
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -297,13 +318,15 @@ pub fn remove_deployed(root: &Path, id: &str) -> Result<usize, DeployError> {
         if !kind.is_dir() {
             continue; // leave unknown files and symlinks alone
         }
-        let platforms = std::fs::read_dir(&path).map_err(io_error("cannot read the version folder"))?;
+        let platforms =
+            std::fs::read_dir(&path).map_err(io_error("cannot read the version folder"))?;
         for platform in platforms.flatten() {
             let is_ours = platform.file_type().is_ok_and(|kind| kind.is_dir())
                 && std::fs::symlink_metadata(platform.path().join(MARKER))
                     .is_ok_and(|marker| marker.is_file());
             if is_ours {
-                std::fs::remove_dir_all(platform.path()).map_err(io_error("cannot remove the version"))?;
+                std::fs::remove_dir_all(platform.path())
+                    .map_err(io_error("cannot remove the version"))?;
                 removed += 1;
             }
         }
@@ -342,7 +365,7 @@ pub fn latest_other_installed(
             Some((modified, read_marker(&directory)?))
         })
         .collect();
-    found.sort_by(|left, right| right.0.cmp(&left.0));
+    found.sort_by_key(|left| std::cmp::Reverse(left.0));
     found.into_iter().next().map(|(_, deployed)| deployed)
 }
 
@@ -390,10 +413,13 @@ fn prune_other_versions(root: &Path, id: &str, keep: &str, platform: &str) {
             (modified, directory)
         })
         .collect();
-    others.sort_by(|left, right| right.0.cmp(&left.0));
+    others.sort_by_key(|left| std::cmp::Reverse(left.0));
     for (_, directory) in others.into_iter().skip(1) {
         if let Err(error) = std::fs::remove_dir_all(&directory) {
-            eprintln!("cannot remove an old version: {}: {error}", directory.display());
+            eprintln!(
+                "cannot remove an old version: {}: {error}",
+                directory.display()
+            );
             continue;
         }
         // Remove the version folder too if it becomes empty (it stays if other platforms remain).
@@ -620,7 +646,8 @@ fn make_executable(_path: &Path) -> Result<(), DeployError> {
 
 /// The sha256 of a file (lowercase hex). Even large archives are read in 64KB chunks.
 pub(crate) fn sha256_file(path: &Path) -> Result<String, DeployError> {
-    let mut file = std::fs::File::open(path).map_err(io_error("cannot open the downloaded archive"))?;
+    let mut file =
+        std::fs::File::open(path).map_err(io_error("cannot open the downloaded archive"))?;
     let mut hasher = sha2::Sha256::new();
     let mut buffer = vec![0u8; 64 * 1024];
     loop {
@@ -912,7 +939,10 @@ mod tests {
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .filter(|name| name.starts_with('.'))
             .collect();
-        assert!(leftovers.is_empty(), "leave no in-progress files: {leftovers:?}");
+        assert!(
+            leftovers.is_empty(),
+            "leave no in-progress files: {leftovers:?}"
+        );
         // Fallback when downloading a newer version fails (the newest local version).
         assert_eq!(
             latest_other_installed(&root, "fake-acp", "darwin-aarch64", "2.0.0"),
@@ -941,7 +971,8 @@ mod tests {
         let scratch = Scratch::new("symlink");
         let content = scratch.0.join("content");
         std::fs::create_dir_all(&content).expect("can create");
-        std::os::unix::fs::symlink("/bin/sh", content.join("agent")).expect("can create the symlink");
+        std::os::unix::fs::symlink("/bin/sh", content.join("agent"))
+            .expect("can create the symlink");
         let archive = scratch.0.join("agent.tar.gz");
         let status = child_process::command(tar_program())
             .arg("-czf")
@@ -981,7 +1012,8 @@ mod tests {
         let content = scratch.0.join("content");
         std::fs::create_dir_all(&content).expect("can create");
         std::fs::write(content.join("agent"), "#!/bin/sh\n").expect("can write");
-        std::os::unix::fs::symlink(&outside, content.join("linked")).expect("can create the symlink");
+        std::os::unix::fs::symlink(&outside, content.join("linked"))
+            .expect("can create the symlink");
         let archive = scratch.0.join("agent.tar.gz");
         let status = child_process::command(tar_program())
             .arg("-czf")
@@ -1012,7 +1044,11 @@ mod tests {
         std::fs::create_dir_all(agent_root.join("2.0.0/linux-x86_64")).expect("can create");
         std::fs::write(agent_root.join("2.0.0/linux-x86_64/tool"), "mine").expect("can write");
 
-        assert_eq!(remove_deployed(&root, "amp-acp"), Ok(2), "the two marked versions");
+        assert_eq!(
+            remove_deployed(&root, "amp-acp"),
+            Ok(2),
+            "the two marked versions"
+        );
         assert!(!agent_root.join("1.0.0").exists());
         assert!(!agent_root.join("1.1.0").exists());
         assert!(!agent_root.join(".staging-1-2").exists());
@@ -1021,7 +1057,10 @@ mod tests {
             outside.join("keep.txt").exists(),
             "do not remove the symlink target (outside the install location)"
         );
-        assert!(agent_root.join("notes.txt").exists(), "keep user-placed files");
+        assert!(
+            agent_root.join("notes.txt").exists(),
+            "keep user-placed files"
+        );
         assert!(agent_root.join("2.0.0/linux-x86_64/tool").exists());
 
         // Once the user's file is removed, the next pass removes the id folder as well.
@@ -1047,7 +1086,8 @@ mod tests {
         std::fs::create_dir_all(outside.join("1.0.0/darwin-aarch64")).expect("can create");
         std::fs::write(outside.join("1.0.0/darwin-aarch64").join(MARKER), "{}").expect("can write");
         std::fs::create_dir_all(&root).expect("can create");
-        std::os::unix::fs::symlink(&outside, root.join("linked-agent")).expect("can create the symlink");
+        std::os::unix::fs::symlink(&outside, root.join("linked-agent"))
+            .expect("can create the symlink");
         assert_eq!(remove_deployed(&root, "linked-agent"), Ok(0));
         assert!(
             outside.join("1.0.0/darwin-aarch64").join(MARKER).exists(),
@@ -1090,7 +1130,10 @@ mod tests {
             // "Newest" is decided by marker timestamps, so wait a little to avoid equal timestamps.
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        assert!(!root.join("sigit/1.0.0").exists(), "the version two back is removed");
+        assert!(
+            !root.join("sigit/1.0.0").exists(),
+            "the version two back is removed"
+        );
         assert!(
             root.join("sigit/1.1.0/linux-x86_64").exists(),
             "keep the previous version"
@@ -1140,7 +1183,9 @@ mod tests {
             distribution: &distribution,
         };
         let started = std::time::Instant::now();
-        let deployed = target.deploy(&scratch.0.join("binary")).expect("can install");
+        let deployed = target
+            .deploy(&scratch.0.join("binary"))
+            .expect("can install");
         println!(
             "  installed: {} ({:.1}s, verified {})",
             deployed.command.display(),
@@ -1181,7 +1226,9 @@ mod tests {
         if let Err(error) = child.wait() {
             eprintln!("cannot wait: {error}");
         }
-        let answer = answer.expect("answers within 30 seconds").expect("can read");
+        let answer = answer
+            .expect("answers within 30 seconds")
+            .expect("can read");
         println!("  initialize response: {}", answer.trim());
         let value: serde_json::Value = serde_json::from_str(answer.trim()).expect("JSON-RPC");
         assert!(
@@ -1239,6 +1286,9 @@ for line in sys.stdin:
             // `custom::tests::a_custom_agent_opens_a_session`, failed on Windows CI after more than 10 seconds.
             std::time::Duration::from_secs(60),
         ));
-        assert!(opened, "the installed command completes initialize → session/new");
+        assert!(
+            opened,
+            "the installed command completes initialize → session/new"
+        );
     }
 }

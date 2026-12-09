@@ -167,11 +167,19 @@ mod tests {
         state.apply(true, acquire(&counts));
         state.apply(true, acquire(&counts));
         state.apply(true, acquire(&counts));
-        assert_eq!(counts.acquired.get(), 1, "don't reacquire while work continues");
+        assert_eq!(
+            counts.acquired.get(),
+            1,
+            "don't reacquire while work continues"
+        );
         assert_eq!(counts.released.get(), 0);
 
         state.apply(false, acquire(&counts));
-        assert_eq!(counts.released.get(), 1, "release when the Working count reaches zero");
+        assert_eq!(
+            counts.released.get(),
+            1,
+            "release when the Working count reaches zero"
+        );
         state.apply(false, acquire(&counts));
         assert_eq!(counts.released.get(), 1, "do nothing after releasing");
 
@@ -203,7 +211,11 @@ mod tests {
             attempts.set(attempts.get() + 1);
             Err(anyhow::anyhow!("no caffeinate"))
         });
-        assert_eq!(attempts.get(), 1, "don't repeat the same failure during the same job");
+        assert_eq!(
+            attempts.get(),
+            1,
+            "don't repeat the same failure during the same job"
+        );
         state.apply(false, || unreachable!("don't acquire when releasing"));
         let counts = Counts::default();
         state.apply(true, acquire(&counts));

@@ -1,16 +1,16 @@
 //! history — Panel side of session history (O15).
 //!
 //! 1. **Open and continue agent's past conversations** — History view (workspace) is [`AgentPanel::list_agent_sessions`]
-//! to list and [`AgentPanel::open_agent_session`] opens the selected conversation as a new thread. woke up
-//! Session resumes at `session/load` and plays history (`AgentEvent::HistoryReplayed`) as transcript
-//! Load ([`entries_from_replay`]). **Do not send prompt**. Add a thread to the DB when it opens, and if the load is successful
-//! Since the conversation ID is written, it will appear in the history as a thread of mycoder (it will disappear from the list as a duplicate)
+//!    to list and [`AgentPanel::open_agent_session`] opens the selected conversation as a new thread. woke up
+//!    Session resumes at `session/load` and plays history (`AgentEvent::HistoryReplayed`) as transcript
+//!    Load ([`entries_from_replay`]). **Do not send prompt**. Add a thread to the DB when it opens, and if the load is successful
+//!    Since the conversation ID is written, it will appear in the history as a thread of mycoder (it will disappear from the list as a duplicate)
 //! 2. **Jump to full text search match** — [`AgentPanel::open_thread_at_turn`] reads and opens the matching turn
-//! ([`AgentPanel::reveal_transcript_match`] of `search.rs` for emphasis and alignment)
+//!    ([`AgentPanel::reveal_transcript_match`] of `search.rs` for emphasis and alignment)
 //! 3. **Continue in a new session (handoff)** — An escape route when the context window bulges. Preface with the main points of the current conversation
-//! to start a new session in the same tab ([`AgentPanel::continue_in_new_session`]). Preface is
-//! **Do not summarize**: Mechanically extract the most recent interactions and what the person asked ([`handoff_preamble`]).
-//! If you use child processes such as `claude -p` for summarization, charges will be incurred.
+//!    to start a new session in the same tab ([`AgentPanel::continue_in_new_session`]). Preface is
+//!    **Do not summarize**: Mechanically extract the most recent interactions and what the person asked ([`handoff_preamble`]).
+//!    If you use child processes such as `claude -p` for summarization, charges will be incurred.
 //! 4. **Thread right-click menu** (Rename / Continue in new session / Close)
 
 use super::*;
@@ -651,7 +651,9 @@ mod tests {
     #[test]
     fn handoff_preamble_quotes_requests_and_the_latest_exchange() {
         assert!(handoff_preamble(&[], &[]).is_none());
-        assert!(handoff_preamble(&[Entry::Notice("\u{533a}\u{5207}\u{308a}".into())], &[]).is_none());
+        assert!(
+            handoff_preamble(&[Entry::Notice("\u{533a}\u{5207}\u{308a}".into())], &[]).is_none()
+        );
 
         let mut entries = Vec::new();
         for number in 1..=10 {
@@ -667,7 +669,9 @@ mod tests {
             });
             entries.push(Entry::Agent(format!("\u{56de}\u{7b54}{number}").into()));
         }
-        entries.push(Entry::Notice("\u{533a}\u{5207}\u{308a}\u{306e}\u{77e5}\u{3089}\u{305b}".into()));
+        entries.push(Entry::Notice(
+            "\u{533a}\u{5207}\u{308a}\u{306e}\u{77e5}\u{3089}\u{305b}".into(),
+        ));
         let long_answer = format!("\u{7d50}\u{8ad6}\u{306e}\u{524d}\u{7f6e}\u{304d}{}\u{6700}\u{5f8c}\u{306e}\u{7d50}\u{8ad6}", "\u{3042}".repeat(3_000));
         entries.push(Entry::Agent(long_answer.into()));
         let touched = vec![PathBuf::from("/repo/src/rope.rs")];
@@ -676,8 +680,12 @@ mod tests {
         // People have requested only the last 8 things/oldest first.
         assert!(!preamble.contains("1. \u{4f9d}\u{983c}1\n"));
         assert!(!preamble.contains("\u{4f9d}\u{983c}2\n"));
-        let third = preamble.find("1. \u{4f9d}\u{983c}3").expect("From request 3");
-        let tenth = preamble.find("8. \u{4f9d}\u{983c}10").expect("Up to request 10");
+        let third = preamble
+            .find("1. \u{4f9d}\u{983c}3")
+            .expect("From request 3");
+        let tenth = preamble
+            .find("8. \u{4f9d}\u{983c}10")
+            .expect("Up to request 10");
         assert!(third < tenth);
         // 6 most recent interactions (text only for people/agents). Separators and tools are not included.
         let recent = &preamble[tenth..];
@@ -726,7 +734,9 @@ mod tests {
             thread.acp_session_id = Some("cli-session".into());
             thread.replay_pending = true;
             // Utterances sent by a person while waiting for load (commands are processed after load).
-            thread.entries.push(Entry::User("\u{7d9a}\u{304d}\u{3092}\u{304a}\u{9858}\u{3044}".into()));
+            thread.entries.push(Entry::User(
+                "\u{7d9a}\u{304d}\u{3092}\u{304a}\u{9858}\u{3044}".into(),
+            ));
             panel.threads.push(thread);
             panel.active = index;
 
@@ -750,7 +760,11 @@ mod tests {
                 cx,
             );
             panel.on_event(index, AgentEvent::TurnStarted, cx);
-            panel.on_event(index, AgentEvent::AgentChunk("\u{7d9a}\u{3051}\u{307e}\u{3059}\u{3002}".into()), cx);
+            panel.on_event(
+                index,
+                AgentEvent::AgentChunk("\u{7d9a}\u{3051}\u{307e}\u{3059}\u{3002}".into()),
+                cx,
+            );
             let thread = &panel.threads[index];
             assert_eq!(
                 plain(&thread.entries),
@@ -762,7 +776,10 @@ mod tests {
                 ]
             );
             assert!(!thread.replay_pending);
-            assert_eq!(thread.last_prompt.as_deref(), Some("\u{7d9a}\u{304d}\u{3092}\u{304a}\u{9858}\u{3044}"));
+            assert_eq!(
+                thread.last_prompt.as_deref(),
+                Some("\u{7d9a}\u{304d}\u{3092}\u{304a}\u{9858}\u{3044}")
+            );
             // Discard plays that arrive in unsolicited threads.
             panel.on_event(index, replay(), cx);
             assert_eq!(panel.threads[index].entries.len(), 4);
@@ -776,11 +793,13 @@ mod tests {
     fn an_agent_session_becomes_known_only_after_it_loads(cx: &mut gpui::TestAppContext) {
         let (panel, cx, root) = panel_with_temp_settings(cx, "agent_session");
         let storage = storage::Storage::open(&root.join("mycoder.db")).expect("Open DB");
-        let summary = |id: &str| AgentSessionSummary {
+        let summary = |id: &str| {
+            AgentSessionSummary {
             session_id: id.into(),
             cwd: root.clone(),
             title: Some("README \u{306e}\u{30a4}\u{30f3}\u{30b9}\u{30c8}\u{30fc}\u{30eb}\u{624b}\u{9806}\u{3092}\u{76f4}\u{3059}".into()),
             updated_at_ms: Some(1),
+        }
         };
         panel.update_in(cx, |panel, _window, cx| {
             panel.storage = Some(storage.clone());
@@ -906,10 +925,15 @@ mod tests {
         };
         assert!(first.starts_with(&i18n::t!("agent.handoff_preamble_intro")));
         assert!(first.contains("rope \u{306e}\u{30d0}\u{30b0}\u{3092}\u{76f4}\u{3057}\u{3066}"));
-        assert!(first.contains("\u{5883}\u{754c}\u{3092}\u{76f4}\u{3057}\u{307e}\u{3057}\u{305f}\u{3002}"));
-        assert!(first.trim_end().ends_with("\u{7d9a}\u{304d}\u{3092}\u{304a}\u{9858}\u{3044}"));
+        assert!(first
+            .contains("\u{5883}\u{754c}\u{3092}\u{76f4}\u{3057}\u{307e}\u{3057}\u{305f}\u{3002}"));
+        assert!(first
+            .trim_end()
+            .ends_with("\u{7d9a}\u{304d}\u{3092}\u{304a}\u{9858}\u{3044}"));
         match command_rx.try_recv() {
-            Ok(SessionCommand::Prompt(prompt)) => assert_eq!(prompt, "\u{3082}\u{3046}\u{4e00}\u{3064}"),
+            Ok(SessionCommand::Prompt(prompt)) => {
+                assert_eq!(prompt, "\u{3082}\u{3046}\u{4e00}\u{3064}")
+            }
             other => panic!("Expect prompt without preamble: {other:?}"),
         }
         std::fs::remove_dir_all(&root).expect("Cleaned up");
@@ -923,10 +947,24 @@ mod tests {
         let (panel, cx, root) = panel_with_temp_settings(cx, "search_hit");
         let storage = storage::Storage::open(&root.join("mycoder.db")).expect("Open DB");
         storage
-            .upsert_thread("long", "\u{9577}\u{3044}\u{30b9}\u{30ec}\u{30c3}\u{30c9}", 2, "scope", None, None, None, 0, 0)
+            .upsert_thread(
+                "long",
+                "\u{9577}\u{3044}\u{30b9}\u{30ec}\u{30c3}\u{30c9}",
+                2,
+                "scope",
+                None,
+                None,
+                None,
+                0,
+                0,
+            )
             .expect("I can write");
         storage
-            .insert_turn("long", "user", "\u{5883}\u{754c}\u{5024}\u{306e}\u{30d0}\u{30b0}\u{3092}\u{63a2}\u{3057}\u{3066}")
+            .insert_turn(
+                "long",
+                "user",
+                "\u{5883}\u{754c}\u{5024}\u{306e}\u{30d0}\u{30b0}\u{3092}\u{63a2}\u{3057}\u{3066}",
+            )
             .expect("I can write");
         for number in 0..260 {
             storage
@@ -977,9 +1015,9 @@ mod tests {
                 .any(|prefix| prompt.starts_with(prefix.as_str())));
         }
         assert!(
-            !prefixes
-                .iter()
-                .any(|prefix| "README \u{3092}\u{76f4}\u{3057}\u{3066}".starts_with(prefix.as_str())),
+            !prefixes.iter().any(
+                |prefix| "README \u{3092}\u{76f4}\u{3057}\u{3066}".starts_with(prefix.as_str())
+            ),
             "\u{4eba}\u{306e}\u{4f1a}\u{8a71}\u{306f}\u{96a0}\u{3055}\u{306a}\u{3044}"
         );
     }

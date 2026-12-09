@@ -141,7 +141,10 @@ impl Workspace {
             {
                 editor.update(cx, |view, cx| view.replace_all_text(&content, cx));
             } else {
-                eprintln!("hot exit: could not open restore target (skipping): {}", path.display());
+                eprintln!(
+                    "hot exit: could not open restore target (skipping): {}",
+                    path.display()
+                );
             }
         }
         cx.notify();

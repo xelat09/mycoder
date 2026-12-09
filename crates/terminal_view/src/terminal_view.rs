@@ -6,6 +6,8 @@
 //! - **0% idle**: Wakeup only on output → pump (`cx.spawn`) → `sync` (snapshot + notify). **No timers**.
 //! - Regular keys use `on_key_down`, IME uses `EntityInputHandler`. Keep pre-edit text and send only committed characters to the PTY.
 //! - A mycoder-specific implementation using the public `alacritty_terminal` and GPUI APIs. Zed's terminal code is not copied in.
+// Clippy baseline: too_many_arguments: view-construction helpers stay explicit rather than hiding arguments in a struct.
+#![allow(clippy::too_many_arguments)]
 
 mod appearance;
 mod dock;
@@ -590,56 +592,55 @@ impl TerminalView {
         #[cfg(unix)]
         let mut foreground = None;
         let started = {
-                let mut env = HashMap::new();
-                // Pass the Task environment (`.mycoder/task.env`) to the shell on this machine. This also applies when choosing a shell (Settings, the "▾" menu,
-                // or PowerShell by name on Windows), except when the chosen shell is `ssh …`.
-                let over_ssh = shell
-                    .as_ref()
-                    .is_some_and(|(program, _)| is_ssh_program(program));
-                if !over_ssh {
-                    if let Some(root) = &cwd {
-                        match host::task_environment(host::LocalHost::shared().as_ref(), root) {
-                            Ok(task_env) => env.extend(task_env),
-                            Err(error) => eprintln!("terminal task.env: {error:#}"),
-                        }
+            let mut env = HashMap::new();
+            // Pass the Task environment (`.mycoder/task.env`) to the shell on this machine. This also applies when choosing a shell (Settings, the "▾" menu,
+            // or PowerShell by name on Windows), except when the chosen shell is `ssh …`.
+            let over_ssh = shell
+                .as_ref()
+                .is_some_and(|(program, _)| is_ssh_program(program));
+            if !over_ssh {
+                if let Some(root) = &cwd {
+                    match host::task_environment(host::LocalHost::shared().as_ref(), root) {
+                        Ok(task_env) => env.extend(task_env),
+                        Err(error) => eprintln!("terminal task.env: {error:#}"),
                     }
                 }
-                env.insert("TERM".to_string(), "xterm-256color".to_string());
-                env.insert("COLORTERM".to_string(), "truecolor".to_string());
-                #[allow(unused_mut)]
-                let mut options = tty::Options {
-                    shell: shell.map(|(program, args)| tty::Shell::new(program, args)),
-                    working_directory: cwd,
-                    drain_on_exit: true,
-                    env,
-                    ..Default::default()
-                };
-                match tty::new(&options, window_size, 0) {
-                    Ok(pty) => {
-                        // The PTY goes to the EventLoop below; keep only the foreground-group probe locally first.
-                        #[cfg(unix)]
-                        {
-                            foreground = if over_ssh {
-                                None
-                            } else {
-                                ForegroundProbe::new(&pty)
-                            };
-                        }
-                        // Prevent the PTY thread from dying from a kitty-keyboard stack overflow (`pty_guard`).
-                        Self::spawn_event_loop(
-                            term.clone(),
-                            listener,
-                            pty,
-                            shell_activity.clone(),
-                            events_rx,
-                            cx,
-                        )
+            }
+            env.insert("TERM".to_string(), "xterm-256color".to_string());
+            env.insert("COLORTERM".to_string(), "truecolor".to_string());
+            #[allow(unused_mut)]
+            let mut options = tty::Options {
+                shell: shell.map(|(program, args)| tty::Shell::new(program, args)),
+                working_directory: cwd,
+                drain_on_exit: true,
+                env,
+            };
+            match tty::new(&options, window_size, 0) {
+                Ok(pty) => {
+                    // The PTY goes to the EventLoop below; keep only the foreground-group probe locally first.
+                    #[cfg(unix)]
+                    {
+                        foreground = if over_ssh {
+                            None
+                        } else {
+                            ForegroundProbe::new(&pty)
+                        };
                     }
-                    Err(error) => {
-                        eprintln!("terminal: PTY creation failed: {error}");
-                        None
-                    }
+                    // Prevent the PTY thread from dying from a kitty-keyboard stack overflow (`pty_guard`).
+                    Self::spawn_event_loop(
+                        term.clone(),
+                        listener,
+                        pty,
+                        shell_activity.clone(),
+                        events_rx,
+                        cx,
+                    )
                 }
+                Err(error) => {
+                    eprintln!("terminal: PTY creation failed: {error}");
+                    None
+                }
+            }
         };
         let (notifier, pump) = started.unzip();
 
@@ -2566,7 +2567,10 @@ mod tests {
             "the foreground group takes precedence over a leftover C"
         );
         assert!(foreground_busy(Some(true), false));
-        assert!(foreground_busy(None, true), "unchecked terminals use markers");
+        assert!(
+            foreground_busy(None, true),
+            "unchecked terminals use markers"
+        );
         assert!(!foreground_busy(None, false));
         for program in [
             "ssh",
@@ -2668,9 +2672,18 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_foreground_job_counts_only_when_it_is_not_the_shell() {
-        assert!(!foreground_is_busy(4242, 4242), "a shell waiting at the prompt");
-        assert!(foreground_is_busy(4343, 4242), "a job is running in the foreground");
-        assert!(!foreground_is_busy(-1, 4242), "unreadable means no confirmation");
+        assert!(
+            !foreground_is_busy(4242, 4242),
+            "a shell waiting at the prompt"
+        );
+        assert!(
+            foreground_is_busy(4343, 4242),
+            "a job is running in the foreground"
+        );
+        assert!(
+            !foreground_is_busy(-1, 4242),
+            "unreadable means no confirmation"
+        );
         assert!(!foreground_is_busy(0, 4242));
     }
 
@@ -2698,7 +2711,6 @@ mod tests {
                 ("TERM".to_string(), "xterm-256color".to_string()),
                 ("HISTFILE".to_string(), "/dev/null".to_string()),
             ]),
-            ..Default::default()
         };
         let window_size = WindowSize {
             num_lines: 24,
@@ -2759,7 +2771,6 @@ mod tests {
                 ("TERM".to_string(), "xterm-256color".to_string()),
                 ("HISTFILE".to_string(), "/dev/null".to_string()),
             ]),
-            ..Default::default()
         };
         let window_size = WindowSize {
             num_lines: 24,
@@ -2955,7 +2966,10 @@ mod tests {
         let mut parser = alacritty_terminal::vte::ansi::Processor::<
             alacritty_terminal::vte::ansi::StdSyncHandler,
         >::new();
-        parser.advance(&mut term, "one\r\ntwo\r\n\u{732b} three\r\nfour\r\n$ ".as_bytes());
+        parser.advance(
+            &mut term,
+            "one\r\ntwo\r\n\u{732b} three\r\nfour\r\n$ ".as_bytes(),
+        );
         let screen = screen_of(&term, 2, false);
         // A 3-line screen shows the last 3 lines, with 2 scrollback lines above them in oldest-first order (only what was requested).
         assert_eq!(screen.visible, vec!["\u{732b} three", "four", "$"]);
@@ -3150,7 +3164,11 @@ mod action_tests {
             assert_eq!(term.grid().history_size(), 0, "scrollback is cleared");
             assert_eq!(term.grid().cursor.point.line, Line(0));
             drop(term);
-            assert_eq!(line_text(terminal, 0), "$ prompt", "the current line stays at the top");
+            assert_eq!(
+                line_text(terminal, 0),
+                "$ prompt",
+                "the current line stays at the top"
+            );
             assert_eq!(line_text(terminal, 1), "");
         });
     }
@@ -3197,7 +3215,10 @@ mod action_tests {
                 b"\x1b[<0;3;2M\x1b[<0;3;2m".len(),
                 "do not report while ⇧ is held"
             );
-            assert!(terminal.term.lock().selection.is_some(), "select while ⇧ is held");
+            assert!(
+                terminal.term.lock().selection.is_some(),
+                "select while ⇧ is held"
+            );
         });
     }
 
@@ -3301,7 +3322,13 @@ mod ime_tests {
         terminal.update_in(cx, |terminal, window, cx| {
             // Only the focused terminal receives keys (when the search field has focus, it receives them).
             window.focus(&terminal.focus_handle, cx);
-            terminal.replace_and_mark_text_in_range(None, "\u{306b}\u{307b}\u{3093}\u{3054}", Some(4..4), window, cx);
+            terminal.replace_and_mark_text_in_range(
+                None,
+                "\u{306b}\u{307b}\u{3093}\u{3054}",
+                Some(4..4),
+                window,
+                cx,
+            );
             assert_eq!(terminal.marked_text_range(window, cx), Some(0..4));
             assert!(terminal.written_input.borrow().is_empty());
             // Even if the Enter used for IME operation arrives on the normal key path, do not send it.
@@ -3313,11 +3340,17 @@ mod ime_tests {
             terminal.on_key_down(&enter, window, cx);
             assert!(terminal.written_input.borrow().is_empty());
             terminal.replace_text_in_range(None, "\u{65e5}\u{672c}\u{8a9e}", window, cx);
-            assert_eq!(&*terminal.written_input.borrow(), "\u{65e5}\u{672c}\u{8a9e}".as_bytes());
+            assert_eq!(
+                &*terminal.written_input.borrow(),
+                "\u{65e5}\u{672c}\u{8a9e}".as_bytes()
+            );
             assert_eq!(terminal.marked_text_range(window, cx), None);
             // After committing a composition, the next Enter pressed intentionally is sent normally.
             terminal.on_key_down(&enter, window, cx);
-            assert_eq!(&*terminal.written_input.borrow(), "\u{65e5}\u{672c}\u{8a9e}\r".as_bytes());
+            assert_eq!(
+                &*terminal.written_input.borrow(),
+                "\u{65e5}\u{672c}\u{8a9e}\r".as_bytes()
+            );
         });
     }
 

@@ -177,8 +177,8 @@ impl Workspace {
     ///
     /// **Do not mix other repositories open on rails** (2026-09-12). The formation is "this repository's formation",
     /// + ACP / + Terminal / + Worktree destination is also closed to the active repository. All slot
-    /// When lined up, cells of unrelated projects are lined up (revert `is_integration` in 0.1.15)
-    /// Regression/user report when completely removed).
+    ///   When lined up, cells of unrelated projects are lined up (revert `is_integration` in 0.1.15)
+    ///   Regression/user report when completely removed).
     ///
     /// Do nothing from the second time onwards for the same repository — the contents will be positive if the user's actions (+/×) are used.
     /// When crossing repositories, collapse the current order and restore the destination order (previously closed cells remain closed).
@@ -3050,8 +3050,15 @@ mod tests {
         );
         let one = plan_fanout("fix login", None, &["Codex".to_string()], 1);
         assert_eq!(one.len(), 1);
-        assert_eq!(one[0].agent.as_deref(), Some("Codex"), "one Task for the one selected agent");
-        assert_eq!(one[0].title_suffix, None, "no name marker for a single Task");
+        assert_eq!(
+            one[0].agent.as_deref(),
+            Some("Codex"),
+            "one Task for the one selected agent"
+        );
+        assert_eq!(
+            one[0].title_suffix, None,
+            "no name marker for a single Task"
+        );
     }
 
     #[test]
@@ -3365,7 +3372,10 @@ mod tests {
                 TaskPhase::MergeReady,
                 "returns without integrating"
             );
-            assert_eq!(task_space.result_summary, None, "do not overwrite the Task summary");
+            assert_eq!(
+                task_space.result_summary, None,
+                "do not overwrite the Task summary"
+            );
             let blocking = project::BlockingLocalChanges {
                 reason: project::BlockingReason::Overlapping,
                 paths: vec!["CLAUDE.md".to_string()],
@@ -3393,7 +3403,10 @@ mod tests {
                 toast.text.to_string(),
                 format!("{}\nCLAUDE.md", i18n::t!("fleet.toast_integrate_overlap"))
             );
-            assert!(toast.action.is_none(), "does not keep the full text when it fits");
+            assert!(
+                toast.action.is_none(),
+                "does not keep the full text when it fits"
+            );
         });
         assert_eq!(
             std::fs::read_to_string(repo.join("CLAUDE.md")).expect("Can read"),
@@ -3517,7 +3530,11 @@ mod tests {
                     && roots.contains(&worktrees.join("codex")),
                 "worktrees per agent: {roots:?}"
             );
-            assert_eq!(workspace.chrome.stage_pinned.len(), 2, "placed on the stage");
+            assert_eq!(
+                workspace.chrome.stage_pinned.len(),
+                2,
+                "placed on the stage"
+            );
             assert_eq!(workspace.chrome.stage_columns, 2);
         });
         std::fs::remove_dir_all(&base).ok();

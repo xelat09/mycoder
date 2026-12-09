@@ -206,7 +206,7 @@ pub fn list_artifacts(chat_dir: &Path) -> Vec<PathBuf> {
 
 /// Whether mycoder can preview the format in place (self-contained HTML and Markdown).
 pub fn is_previewable(path: &Path) -> bool {
-    matches!(preview_kind(path), Some(_))
+    preview_kind(path).is_some()
 }
 
 /// Preview kinds.

@@ -16,6 +16,8 @@
 //! Watching uses polling (mtime diffs). It could later be swapped for true event-driven watching
 //! (FSEvents/notify), but two stats every 1.2s are effectively 0% and trigger no redraw (only
 //! changes do).
+// Clippy baseline: too_many_arguments: view-construction helpers stay explicit rather than hiding arguments in a struct.
+#![allow(clippy::too_many_arguments)]
 
 use editor_view::EditorView;
 use gpui::{
@@ -480,7 +482,9 @@ pub fn set_oneshot_template(
     agent_id: &str,
     template: Option<&str>,
 ) -> anyhow::Result<()> {
-    write_user_file(cx, |path| persist_oneshot_template(path, agent_id, template))
+    write_user_file(cx, |path| {
+        persist_oneshot_template(path, agent_id, template)
+    })
 }
 
 /// Choose the default permission mode (`"default"` / `"bypass"`). Also clears every agent's pill
@@ -4075,48 +4079,61 @@ impl SettingsView {
                     .text_size(px(11.))
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(theme.fg2)
-                    .child(SharedString::from(i18n::t!("settings.oneshot_helpers_heading"))),
+                    .child(SharedString::from(i18n::t!(
+                        "settings.oneshot_helpers_heading"
+                    ))),
             )
-            .child(self.pref_row_with_keywords(
-                &[
-                    "oneshot_templates",
-                    "model",
-                    "helper",
-                    "commit",
-                    "title",
-                    "summary",
-                ],
-                i18n::t!("settings.oneshot_helpers_heading"),
-                Some(sub),
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(
-                        small_button("oneshot-helpers-edit", i18n::t!("settings.open_json_button"))
+            .child(
+                self.pref_row_with_keywords(
+                    &[
+                        "oneshot_templates",
+                        "model",
+                        "helper",
+                        "commit",
+                        "title",
+                        "summary",
+                    ],
+                    i18n::t!("settings.oneshot_helpers_heading"),
+                    Some(sub),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(
+                            small_button(
+                                "oneshot-helpers-edit",
+                                i18n::t!("settings.open_json_button"),
+                            )
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|_, _, _window, cx| {
                                     cx.emit(SettingsViewEvent::OpenSettingsJson)
                                 }),
                             ),
-                    )
-                    .when(!overridden.is_empty(), |row| {
-                        row.child(
-                            small_button(
-                                "oneshot-helpers-reset",
-                                i18n::t!("settings.oneshot_helpers_reset"),
-                            )
-                            .on_mouse_down(MouseButton::Left, cx.listener(move |view, _, _, cx| {
-                                for id in &overridden {
-                                    view.report_save(set_oneshot_template(cx, id, None), cx);
-                                }
-                                cx.notify();
-                            })),
                         )
-                    })
-                    .into_any_element(),
-            ));
+                        .when(!overridden.is_empty(), |row| {
+                            row.child(
+                                small_button(
+                                    "oneshot-helpers-reset",
+                                    i18n::t!("settings.oneshot_helpers_reset"),
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |view, _, _, cx| {
+                                        for id in &overridden {
+                                            view.report_save(
+                                                set_oneshot_template(cx, id, None),
+                                                cx,
+                                            );
+                                        }
+                                        cx.notify();
+                                    }),
+                                ),
+                            )
+                        })
+                        .into_any_element(),
+                ),
+            );
         let empty = self.searching() && self.search_hits.get() == hits_before;
         group.when(empty, |group| group.hidden())
     }
@@ -4693,11 +4710,7 @@ mod tests {
 
     #[test]
     fn search_needs_every_word_somewhere() {
-        let haystacks = [
-            "auto save",
-            "save after stopping editing",
-            "auto_save",
-        ];
+        let haystacks = ["auto save", "save after stopping editing", "auto_save"];
         assert!(search_matches("save", &haystacks));
         assert!(search_matches("AUTO", &haystacks), "ignore case");
         assert!(
@@ -4708,7 +4721,10 @@ mod tests {
             !search_matches("auto font", &haystacks),
             "all words are required"
         );
-        assert!(!search_matches("   ", &haystacks), "whitespace alone is not a search");
+        assert!(
+            !search_matches("   ", &haystacks),
+            "whitespace alone is not a search"
+        );
     }
 
     /// Settings search (O27): for row-matched pages, count only matching rows and omit pages with no
@@ -4746,7 +4762,11 @@ mod tests {
             vec![(SettingsPage::Preferences, 1)],
             "also match settings.json keys; omit non-matching pages"
         );
-        assert_eq!(search("tab_size preview", cx), Vec::new(), "all words are required");
+        assert_eq!(
+            search("tab_size preview", cx),
+            Vec::new(),
+            "all words are required"
+        );
         assert!(
             search("MCP", cx).contains(&(SettingsPage::Mcp, 1)),
             "pages without rows are matched by page name"
@@ -4880,7 +4900,10 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         view.update(cx, |view, cx| {
             view.reset_agent_launch("codex", cx);
-            assert!(get(cx).agent_servers.get("codex").is_none(), "restores the default");
+            assert!(
+                !get(cx).agent_servers.contains_key("codex"),
+                "restores the default"
+            );
         });
         std::fs::remove_file(&path).ok();
     }
@@ -5039,11 +5062,7 @@ mod tests {
                 on_disk(&path).is_empty(),
                 "same after writing to the file and re-reading"
             );
-            assert_eq!(
-                default_agent(cx),
-                None,
-                "all off = no default agent"
-            );
+            assert_eq!(default_agent(cx), None, "all off = no default agent");
             assert!(
                 !selectable_agent_labels(cx)
                     .iter()
@@ -5338,7 +5357,10 @@ mod tests {
             .expect("can rewrite");
         });
         cx.run_until_parked();
-        assert!(!binaries.join("amp-acp").exists(), "removing deletes the dropped binary");
+        assert!(
+            !binaries.join("amp-acp").exists(),
+            "removing deletes the dropped binary"
+        );
         assert!(
             binaries.join("vtcode/1.0.0/darwin-aarch64/agent").exists(),
             "don't delete an id rewritten just before deletion"
@@ -5413,7 +5435,10 @@ mod tests {
                 get(cx).enabled_agents == vec!["pi-acp".to_string()],
                 "added agents are enabled (not left disabled in the list)"
             );
-            assert!(agent_by_label(cx, "pi ACP").is_some(), "appears in the list");
+            assert!(
+                agent_by_label(cx, "pi ACP").is_some(),
+                "appears in the list"
+            );
             assert!(view.add_agent.is_some(), "stays open so more can be added");
             // Registry entries for built-in agents don't add to the list even when selected.
             assert!(acp_client::custom::builtin_for_registry_id("claude-acp").is_some());
@@ -5467,7 +5492,10 @@ mod tests {
             let settings = get(cx);
             assert_eq!(settings.terminal_font_family, "Iosevka");
             assert_eq!(settings.terminal_font_size, 14.0);
-            assert_eq!(settings.terminal_cursor, "block", "overwrites with imported values");
+            assert_eq!(
+                settings.terminal_cursor, "block",
+                "overwrites with imported values"
+            );
             assert_eq!(settings.terminal_color_scheme, scheme.display().to_string());
             assert_eq!(
                 settings.terminal_scrollback, 20000,
@@ -5485,7 +5513,7 @@ mod tests {
             "settings.ghostty_item_cursor",
             "settings.ghostty_item_colors",
         ]
-        .map(|key| i18n::translate(key))
+        .map(i18n::translate)
         .join("·");
         assert_eq!(
             *notices.borrow(),

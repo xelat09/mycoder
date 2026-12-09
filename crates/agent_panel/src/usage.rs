@@ -775,9 +775,9 @@ enum Duration {
 }
 
 fn split_duration(minutes: u64) -> Duration {
-    if minutes > 0 && minutes % 1_440 == 0 {
+    if minutes > 0 && minutes.is_multiple_of(1_440) {
         Duration::Days(minutes / 1_440)
-    } else if minutes > 0 && minutes % 60 == 0 {
+    } else if minutes > 0 && minutes.is_multiple_of(60) {
         Duration::Hours(minutes / 60)
     } else {
         Duration::Minutes(minutes)
@@ -892,8 +892,16 @@ mod tests {
                 .expect("usage percentage")
         };
         assert_eq!(percent(&local), 10.0);
-        assert_eq!(percent(&remote), 90.0, "SSH host values are not mixed with local ones");
-        assert_eq!(percent(&work), 50.0, "a different auth location is also not mixed");
+        assert_eq!(
+            percent(&remote),
+            90.0,
+            "SSH host values are not mixed with local ones"
+        );
+        assert_eq!(
+            percent(&work),
+            50.0,
+            "a different auth location is also not mixed"
+        );
         assert_eq!(limits.agents().count(), 3);
         assert_eq!(remote.label().as_ref(), "Claude Code · dev-box");
         assert_eq!(work.label().as_ref(), "Claude Code · ~/.claude-work");
@@ -1047,7 +1055,7 @@ mod tests {
 
     /// R08: a Codex read merges into the key it read. If a new read is started right after changing the auth environment,
     /// an older read started before the change may finish later; it must not overwrite the new key state (loading / failure / Reload row).
-    /// 
+    ///
     #[test]
     fn a_stale_codex_read_does_not_overwrite_the_new_key() {
         let codex_key = |pairs: &[(&str, &str)]| {
@@ -1176,7 +1184,10 @@ mod tests {
             "CLAUDE_CONFIG_DIR",
             "CODEX_HOME",
         ] {
-            assert!(!is_credential_variable(name), "{name} is excluded from the fingerprint");
+            assert!(
+                !is_credential_variable(name),
+                "{name} is excluded from the fingerprint"
+            );
         }
     }
 
@@ -1216,13 +1227,26 @@ mod tests {
         assert!(resumed.needs_stored_total());
         resumed.resume_from(Some(5.0));
         resumed.observe_total(5.4);
-        assert!((resumed.take_turn().expect("resumed").cost_usd.expect("cost") - 0.4).abs() < 1e-9);
+        assert!(
+            (resumed
+                .take_turn()
+                .expect("resumed")
+                .cost_usd
+                .expect("cost")
+                - 0.4)
+                .abs()
+                < 1e-9
+        );
 
         // Do not count the first value when no baseline is known (not even in the ledger); count from the next one.
         let mut unknown = CostMeter::default();
         unknown.resume_from(None);
         unknown.observe_total(12.0);
-        assert_eq!(unknown.take_turn(), None, "do not put the entire past total into one turn");
+        assert_eq!(
+            unknown.take_turn(),
+            None,
+            "do not put the entire past total into one turn"
+        );
         unknown.observe_total(12.3);
         assert!((unknown.take_turn().expect("next").cost_usd.expect("cost") - 0.3).abs() < 1e-9);
     }
@@ -1322,10 +1346,7 @@ mod tests {
         );
         let claude = limits.agent("Claude Code").expect("has a value");
         assert!(claude.blocked(999));
-        assert!(
-            !claude.blocked(1_000),
-            "not blocked after the reset time"
-        );
+        assert!(!claude.blocked(1_000), "not blocked after the reset time");
         assert!(
             claude.headline(1_000).is_empty(),
             "do not show reset values"

@@ -467,7 +467,7 @@ impl Workspace {
                 recents.push((PathBuf::from(path), name, at));
             }
         }
-        recents.sort_by(|a, b| b.2.cmp(&a.2));
+        recents.sort_by_key(|a| std::cmp::Reverse(a.2));
         recents.truncate(LAUNCHER_RECENT_LIMIT);
 
         let registry = cx.try_global::<agent_panel::RunningRegistry>();
@@ -1347,7 +1347,7 @@ impl Workspace {
             return;
         };
         editor.update(cx, |editor, cx| {
-            editor.replace_ranges(&[range.clone()], &replacement, cx)
+            editor.replace_ranges(std::slice::from_ref(&range), &replacement, cx)
         });
         // Recompute with the anchor just after the inserted text (so a replacement that re-matches the pattern does not stall).
         self.refresh_buffer_search_from(Some(range.start + replacement.len()), true, cx);

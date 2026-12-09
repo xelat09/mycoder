@@ -279,7 +279,9 @@ impl WindowSessionWriter {
                 .storage
                 .upsert_window_session(&self.window_id, &payload)
             {
-                eprintln!("Unable to save the window session just before closing the window: {error:#}");
+                eprintln!(
+                    "Unable to save the window session just before closing the window: {error:#}"
+                );
             }
         }
         if let Err(error) = self.storage.mark_window_session_closed(&self.window_id) {
@@ -297,8 +299,8 @@ fn lock_mailbox(mailbox: &Mutex<Option<String>>) -> std::sync::MutexGuard<'_, Op
 /// Register the hook for closing the window (call it immediately after opening the window). The path taken by the OS close button / ⌘⇧W.
 ///
 /// 1. **If an agent or terminal is running in this window, issue a confirmation without closing it** (O4/R04/
-/// `intercept_window_close`). GPUI's should-close can only have one per window, so
-/// This hook itself must be included even if the window is not permanent (offscreen shooting).
+///    `intercept_window_close`). GPUI's should-close can only have one per window, so
+///    This hook itself must be included even if the window is not permanent (offscreen shooting).
 /// 2. To close, mark your row in the DB as closed. It is not attached when destroying the window with ⌘Q ([`mark_quitting`]).
 ///
 /// The × in your own titlebar does not go through here by hitting `remove_window()` directly, so it is the same checkpoint
@@ -378,10 +380,11 @@ mod tests {
         let restored: PersistedState = serde_json::from_str(&payload).expect("Readable");
         assert_eq!(restored.stage_pinned, state.stage_pinned);
         assert_eq!(restored.stage_columns, 2);
-        let empty = encode_window_session(&PersistedState::default()).expect("Can be made into JSON");
+        let empty =
+            encode_window_session(&PersistedState::default()).expect("Can be made into JSON");
         assert!(!empty.contains("stage_pinned"), "{empty}");
-        let old: PersistedState =
-            serde_json::from_str(r#"{"projects":[],"fleet_mode":true}"#).expect("I can read old forms.");
+        let old: PersistedState = serde_json::from_str(r#"{"projects":[],"fleet_mode":true}"#)
+            .expect("I can read old forms.");
         assert!(old.stage_pinned.is_empty());
         assert_eq!(old.stage_columns, 0);
     }
@@ -403,8 +406,8 @@ mod tests {
             let restored: PersistedState = serde_json::from_str(&payload).unwrap();
             assert_eq!(restored.selected_surface_agent, agent);
         }
-        let old: PersistedState =
-            serde_json::from_str(r#"{"projects":[],"fleet_mode":true}"#).expect("I can read old forms.");
+        let old: PersistedState = serde_json::from_str(r#"{"projects":[],"fleet_mode":true}"#)
+            .expect("I can read old forms.");
         assert!(!old.selected_surface_agent);
     }
 

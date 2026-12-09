@@ -653,7 +653,10 @@ mod tests {
             }
             workspace.open_rail_menu(0, gpui::point(px(10.), px(10.)), cx);
             workspace.copy_from_rail_menu(project.display().to_string(), cx);
-            assert!(workspace.overlays.rail_menu.is_none(), "Close after photographing");
+            assert!(
+                workspace.overlays.rail_menu.is_none(),
+                "Close after photographing"
+            );
             let toast = workspace
                 .notifications
                 .toasts
@@ -748,7 +751,11 @@ mod tests {
             let picker = workspace.overlays.picker.clone().expect("⌘O is open");
             picker.update(cx, |picker, cx| picker.set_items(items, cx));
         });
-        assert_eq!(lit(cx), vec![1], "Remains selected even if rows are inserted");
+        assert_eq!(
+            lit(cx),
+            vec![1],
+            "Remains selected even if rows are inserted"
+        );
 
         set_query("gam", cx);
         assert_eq!(lit(cx), vec![2], "It comes at the beginning of filters");
@@ -770,7 +777,11 @@ mod tests {
             gamma.repository_id = repository;
         });
         set_query("gam", cx);
-        assert_eq!(lit(cx), vec![0], "Task row is a frame for integrating the same repository");
+        assert_eq!(
+            lit(cx),
+            vec![0],
+            "Task row is a frame for integrating the same repository"
+        );
 
         cx.simulate_keystrokes("escape");
         assert!(lit(cx).is_empty(), "It disappears when you close it.");
@@ -830,21 +841,13 @@ mod tests {
         });
         let matched = |cx: &mut gpui::VisualTestContext| {
             workspace.read_with(cx, |workspace, cx| {
-                let picker = workspace
-                    .overlays
-                    .picker
-                    .clone()
-                    .expect("Launcher is open");
+                let picker = workspace.overlays.picker.clone().expect("Launcher is open");
                 picker.read(cx).matched_ids()
             })
         };
         let selected = |cx: &mut gpui::VisualTestContext| {
             workspace.read_with(cx, |workspace, cx| {
-                let picker = workspace
-                    .overlays
-                    .picker
-                    .clone()
-                    .expect("Launcher is open");
+                let picker = workspace.overlays.picker.clone().expect("Launcher is open");
                 picker.read(cx).selected_id()
             })
         };
@@ -867,10 +870,18 @@ mod tests {
         );
         cx.simulate_input("oder-");
         cx.run_until_parked();
-        assert_eq!(matched(cx), vec![1], "You can narrow it down even in the middle of a pass.");
+        assert_eq!(
+            matched(cx),
+            vec![1],
+            "You can narrow it down even in the middle of a pass."
+        );
         cx.simulate_keystrokes("backspace backspace backspace backspace backspace");
         cx.run_until_parked();
-        assert_eq!(matched(cx), vec![0, 1], "If you delete it, it will come back");
+        assert_eq!(
+            matched(cx),
+            vec![0, 1],
+            "If you delete it, it will come back"
+        );
 
         cx.simulate_keystrokes("down");
         assert_eq!(

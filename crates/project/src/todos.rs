@@ -67,13 +67,12 @@ pub fn toggle_todo_line(text: &str, line: usize) -> Option<(String, bool)> {
             format!("{}- [x]{}", &target[..position], &target[position + 5..]),
             true,
         )
-    } else if let Some(position) = target.find("- [x]").or_else(|| target.find("- [X]")) {
+    } else {
+        let position = target.find("- [x]").or_else(|| target.find("- [X]"))?;
         (
             format!("{}- [ ]{}", &target[..position], &target[position + 5..]),
             false,
         )
-    } else {
-        return None;
     };
     let owned = new_line;
     lines[line] = &owned;
@@ -195,7 +194,8 @@ pub fn daily_plan_on(host: &dyn Host, root: &Path, template: &str) -> Result<usi
 /// ✨Prompt for today's plan ([`draft_daily_plan_on`]). Contains no quotes, `$`, or backticks (so it can be embedded directly in
 /// the double quotes of `sh -c`). "Do not open files" = do not let the agent explore files (helps both speed and
 /// output purity).
-pub(crate) const DAILY_PLAN_PROMPT: &str = "Using only the material on stdin, suggest three to five \
+pub(crate) const DAILY_PLAN_PROMPT: &str =
+    "Using only the material on stdin, suggest three to five \
     development tasks for today. Write each as a short English imperative (at most 100 characters, \
     no final period), one task per line. Use only the given material. Do not open files or the \
     repository. Answer immediately without using tools. Output only the task lines: no preamble, \

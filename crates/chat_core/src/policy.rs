@@ -228,7 +228,11 @@ mod tests {
         let scope = scope(&fixture, &[], &[]);
         let artifact = fixture.chat_dir.join("artifacts/timer.html");
         assert_eq!(
-            judge(Some(ToolCallKind::Edit), &[artifact.clone()], scope),
+            judge(
+                Some(ToolCallKind::Edit),
+                std::slice::from_ref(&artifact),
+                scope
+            ),
             Verdict::Allow
         );
         assert_eq!(
@@ -259,20 +263,32 @@ mod tests {
         let post = fixture.blog.join("post.md");
 
         assert_eq!(
-            judge(Some(ToolCallKind::Read), &[fixture.note.clone()], ungranted),
+            judge(
+                Some(ToolCallKind::Read),
+                std::slice::from_ref(&fixture.note),
+                ungranted
+            ),
             Verdict::Allow
         );
         assert_eq!(
-            judge(Some(ToolCallKind::Read), &[post.clone()], ungranted),
+            judge(
+                Some(ToolCallKind::Read),
+                std::slice::from_ref(&post),
+                ungranted
+            ),
             Verdict::Allow
         );
         assert_eq!(
-            judge(Some(ToolCallKind::Edit), &[post.clone()], ungranted),
+            judge(
+                Some(ToolCallKind::Edit),
+                std::slice::from_ref(&post),
+                ungranted
+            ),
             Verdict::Ask
         );
 
         // What "allow from now on" remembers is the attachment covering the write destination (here a folder).
-        let grants = grants_for(&[post.clone()], ungranted);
+        let grants = grants_for(std::slice::from_ref(&post), ungranted);
         assert_eq!(grants, vec![fixture.blog.clone()]);
         let granted = scope(&fixture, &attachments, &grants);
         assert_eq!(
@@ -281,7 +297,11 @@ mod tests {
         );
         // Allowing a folder does not extend to a separately handed-over file.
         assert_eq!(
-            judge(Some(ToolCallKind::Edit), &[fixture.note.clone()], granted),
+            judge(
+                Some(ToolCallKind::Edit),
+                std::slice::from_ref(&fixture.note),
+                granted
+            ),
             Verdict::Ask
         );
     }
@@ -292,15 +312,27 @@ mod tests {
         let scope = scope(&fixture, &[], &[]);
         let stranger = fixture.root.join("work/secret.txt");
         assert_eq!(
-            judge(Some(ToolCallKind::Read), &[stranger.clone()], scope),
+            judge(
+                Some(ToolCallKind::Read),
+                std::slice::from_ref(&stranger),
+                scope
+            ),
             Verdict::Ask
         );
         assert_eq!(
-            judge(Some(ToolCallKind::Edit), &[stranger.clone()], scope),
+            judge(
+                Some(ToolCallKind::Edit),
+                std::slice::from_ref(&stranger),
+                scope
+            ),
             Verdict::Deny(DenyReason::WriteOutsideScope(stranger.clone()))
         );
         assert_eq!(
-            judge(Some(ToolCallKind::Delete), &[stranger.clone()], scope),
+            judge(
+                Some(ToolCallKind::Delete),
+                std::slice::from_ref(&stranger),
+                scope
+            ),
             Verdict::Deny(DenyReason::WriteOutsideScope(stranger.clone()))
         );
         // Even when mixed with allowed locations, any outside path means deny.
@@ -361,7 +393,7 @@ mod tests {
         assert_eq!(
             judge(
                 Some(ToolCallKind::Execute),
-                &[fixture.chat_dir.clone()],
+                std::slice::from_ref(&fixture.chat_dir),
                 scope
             ),
             Verdict::Ask

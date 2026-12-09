@@ -346,7 +346,11 @@ mod tests {
         assert!((weekly.used_percent.expect("usage percentage") - 18.0).abs() < 1e-9);
         assert_eq!(weekly.resets_at, Some(1_790_400_000));
         assert!(find(LimitWindow::Named("seven_day_overage_included".into())).is_some());
-        assert_eq!(limits.windows.len(), 3, "only one entry per window: {limits:?}");
+        assert_eq!(
+            limits.windows.len(),
+            3,
+            "only one entry per window: {limits:?}"
+        );
     }
 
     /// While `status` is `allowed`, the representative window may have no utilization; keep the unifiedWindows value in that case,

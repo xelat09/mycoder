@@ -37,7 +37,9 @@ impl Profile {
         match self {
             Profile::Full => format!("this tool is only available in Captain seat: {tool}"),
             Profile::Captain => format!("this tool is not available in Captain seat: {tool}"),
-            Profile::ChatRead => format!("this tool is not available in the Chat read-only server: {tool}"),
+            Profile::ChatRead => {
+                format!("this tool is not available in the Chat read-only server: {tool}")
+            }
         }
     }
 }
@@ -408,7 +410,8 @@ fn tool_write_file(arguments: &Value, root: &Path) -> Result<String, String> {
         .ok_or("content is required")?;
     let full = resolve_path(root, path);
     if let Some(parent) = full.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| format!("failed to create parent: {error}"))?;
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("failed to create parent: {error}"))?;
     }
     std::fs::write(&full, content)
         .map_err(|error| format!("cannot write ({}): {error}", full.display()))?;
@@ -897,7 +900,10 @@ mod tests {
             json!({ "task_id": "t", "permission_id": "p", "verdict": "deny", "reason": "line 1\nline 2" }),
         );
         assert!(refused, "reason is one line: {message}");
-        assert!(!message.contains("GUI"), "refused before touching the GUI: {message}");
+        assert!(
+            !message.contains("GUI"),
+            "refused before touching the GUI: {message}"
+        );
         if let Err(error) = std::fs::remove_dir_all(&root) {
             eprintln!("could not remove the temp folder: {error}");
         }

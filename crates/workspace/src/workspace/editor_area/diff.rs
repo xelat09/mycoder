@@ -295,7 +295,7 @@ impl Workspace {
                     async move { project::head_text_on(host.as_ref(), &path).unwrap_or_default() },
                 )
                 .await;
-            let _ = editor.update(cx, |view, cx| {
+            editor.update(cx, |view, cx| {
                 let head_lines: Vec<&str> = head.lines().collect();
                 let replacement: String = head_lines
                     .iter()
@@ -476,7 +476,7 @@ impl Workspace {
             if !still_latest {
                 return;
             }
-            let _ = editor.update(cx, |view, cx| {
+            editor.update(cx, |view, cx| {
                 let text = annotation.map(|line| match line {
                     project::BlameLine::Uncommitted => i18n::t!("editor.blame_uncommitted"),
                     project::BlameLine::Commit(text) => text,

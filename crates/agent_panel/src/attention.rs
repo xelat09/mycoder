@@ -268,6 +268,10 @@ mod tests {
         for _ in 0..30 {
             tick(vcx);
         }
-        assert_eq!(renders.get(), after_flash, "I won't redraw it when the light ends.");
+        assert_eq!(
+            renders.get(),
+            after_flash,
+            "I won't redraw it when the light ends."
+        );
     }
 }

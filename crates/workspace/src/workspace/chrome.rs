@@ -406,28 +406,23 @@ impl Workspace {
             .unwrap_or_else(|| SharedString::from("—"));
         let branch = self.active_slot().and_then(|slot| slot.branch.clone());
 
-        let mut inner = div()
-            .flex()
-            .items_center()
-            .h_full()
-            .px(px(6.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(12.))
-                    .text_color(theme.fg0)
-                    .child(name)
-                    .child(
-                        svg()
-                            .path("icons/chevron-down.svg")
-                            .size(px(12.))
-                            .flex_none()
-                            .text_color(theme.fg2),
-                    ),
-            );
+        let mut inner = div().flex().items_center().h_full().px(px(6.)).child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(12.))
+                .text_color(theme.fg0)
+                .child(name)
+                .child(
+                    svg()
+                        .path("icons/chevron-down.svg")
+                        .size(px(12.))
+                        .flex_none()
+                        .text_color(theme.fg2),
+                ),
+        );
         if let Some(branch) = branch {
             inner = inner.child(
                 div()
@@ -575,7 +570,9 @@ impl Workspace {
             .flex()
             .flex_col()
             .when(!vertical, |tab| tab.h_full())
-            .when(vertical, |tab| tab.h(px(TABSTRIP_HEIGHT)).w_full().flex_none())
+            .when(vertical, |tab| {
+                tab.h(px(TABSTRIP_HEIGHT)).w_full().flex_none()
+            })
             .border_r_1()
             .border_color(theme.border)
             .cursor_pointer()
@@ -2070,7 +2067,7 @@ impl Workspace {
         };
         // The awaiting-approval signal toggles only on the 1Hz clock; don't share it with the
         // mascot's 5/10fps clock.
-        let attention_bright = self.visual_tick % 2 == 0;
+        let attention_bright = self.visual_tick.is_multiple_of(2);
         // Items that can be shown/hidden by right-click (O27, `statusbar_hidden` in settings.json).
         // Notifications are always shown.
         let hidden = settings::get(cx).statusbar_hidden.clone();

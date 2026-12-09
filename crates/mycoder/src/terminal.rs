@@ -104,7 +104,9 @@ fn parse_seconds(value: Option<&String>, default: f64, name: &str) -> Result<Dur
         .parse()
         .ok()
         .filter(|seconds: &f64| seconds.is_finite() && *seconds >= 0.0)
-        .with_context(|| format!("{name} must be a non-negative number of seconds (cannot read {value})"))?;
+        .with_context(|| {
+            format!("{name} must be a non-negative number of seconds (cannot read {value})")
+        })?;
     Ok(Duration::from_secs_f64(seconds))
 }
 
@@ -124,9 +126,9 @@ pub(crate) fn run(args: &[String]) -> Result<()> {
                 return Err(usage_error("read"));
             };
             let scrollback: u64 = match argument(2) {
-                Some(value) => value
-                    .parse()
-                    .with_context(|| format!("scrollback-lines must be a line count (cannot read {value})"))?,
+                Some(value) => value.parse().with_context(|| {
+                    format!("scrollback-lines must be a line count (cannot read {value})")
+                })?,
                 None => 0,
             };
             let screen = gui_request(

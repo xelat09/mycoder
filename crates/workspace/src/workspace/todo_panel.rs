@@ -476,7 +476,9 @@ impl Workspace {
         cx.spawn(async move |workspace, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { project::todos::daily_plan_on(host.as_ref(), &root, &template) })
+                .spawn(
+                    async move { project::todos::daily_plan_on(host.as_ref(), &root, &template) },
+                )
                 .await;
             let _ = workspace.update(cx, |workspace, cx| {
                 panel.update(cx, |panel, cx| panel.set_plan_busy(false, cx));

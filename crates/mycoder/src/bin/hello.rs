@@ -27,13 +27,14 @@ impl gpui::Render for Hello {
 fn main() {
     application().run(|cx: &mut App| {
         let bounds = Bounds::centered(None, size(px(500.0), px(300.0)), cx);
-        let _ = cx.open_window(
+        cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 ..Default::default()
             },
             |_, cx| cx.new(|_| Hello),
-        );
+        )
+        .detach();
         cx.activate(true);
     });
 }

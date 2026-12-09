@@ -510,7 +510,10 @@ mod tests {
         );
         let mut scanner = ShellMarkScanner::default();
         scanner.scan(&clipboard, |_| {});
-        assert!(scanner.head.len() <= OSC_HEAD_LIMIT, "do not buffer long OSCs");
+        assert!(
+            scanner.head.len() <= OSC_HEAD_LIMIT,
+            "do not buffer long OSCs"
+        );
     }
 
     /// Running after C, stopped at D or the next prompt. Exit code comes from D.
@@ -594,7 +597,10 @@ mod tests {
         guard.filter(&mut main);
         let mut alternate = [b"\x1b[?1049h".as_slice(), &pushes(1)].concat();
         guard.filter(&mut alternate);
-        assert!(alternate.ends_with(b"[>1u"), "pushes on the alternate screen are accepted");
+        assert!(
+            alternate.ends_with(b"[>1u"),
+            "pushes on the alternate screen are accepted"
+        );
         let mut back = [b"\x1b[?1049l".as_slice(), &pushes(1)].concat();
         guard.filter(&mut back);
         assert!(back.ends_with(b"[>1~"), "the main screen stays full");

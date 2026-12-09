@@ -139,9 +139,12 @@ impl Workspace {
                             &old_text,
                             &template,
                         ),
-                        None => {
-                            project::inline_command_on(host.as_ref(), &root, &instruction, &template)
-                        }
+                        None => project::inline_command_on(
+                            host.as_ref(),
+                            &root,
+                            &instruction,
+                            &template,
+                        ),
                     }
                 })
                 .await;

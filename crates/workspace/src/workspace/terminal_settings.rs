@@ -535,7 +535,11 @@ mod tests {
                 "\u{30bf}\u{30d6}\u{540d}\u{306f}\u{30b7}\u{30a7}\u{30eb}\u{306e}\u{540d}\u{524d}"
             );
             assert!(workspace.chrome.show_bottom, "Send out the lower dock");
-            assert_eq!(settings::get(cx).terminal_shell, "", "Do not change settings");
+            assert_eq!(
+                settings::get(cx).terminal_shell,
+                "",
+                "Do not change settings"
+            );
         });
         let _ = std::fs::remove_dir_all(&root);
     }

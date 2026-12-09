@@ -24,8 +24,7 @@ pub const COMMAND_NAME: &str = "mycodercli";
 /// The shim's `case`, `mycodercli --help`, and the body of `mycoder skills get` share this list.
 /// Even after adding entries, old shims still reach them via `mycoder cli <this>`
 /// (`run_open` in `crates/mycoder/src/cli.rs`).
-pub const PASSTHROUGH_SUBCOMMANDS: &[&str] =
-    &["config", "fleet", "mcp", "skills", "terminal"];
+pub const PASSTHROUGH_SUBCOMMANDS: &[&str] = &["config", "fleet", "mcp", "skills", "terminal"];
 
 /// Whether mycoder installs the shim on this OS (always true; Linux-only).
 pub fn supported() -> bool {
@@ -195,7 +194,11 @@ mod tests {
         let path = temp_shim("foreign");
         std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
         std::fs::write(&path, "#!/bin/sh\necho other tool\n").expect("write");
-        assert_eq!(installed_target_at(&path), None, "don't detect foreign commands");
+        assert_eq!(
+            installed_target_at(&path),
+            None,
+            "don't detect foreign commands"
+        );
         assert!(
             install_at(&path, Path::new("/tmp/mycoder")).is_err(),
             "don't overwrite"
@@ -209,8 +212,7 @@ mod tests {
     fn shim_delegates_subcommands_and_cli() {
         let script = shim_script(Path::new("/usr/local/mycoder"));
         assert!(script.starts_with("#!/bin/sh"));
-        assert!(script
-            .contains(r#"config|fleet|mcp|skills|terminal) exec "$MYCODER_BIN" "$@" ;;"#));
+        assert!(script.contains(r#"config|fleet|mcp|skills|terminal) exec "$MYCODER_BIN" "$@" ;;"#));
         assert!(script.contains(r#"exec "$MYCODER_BIN" cli "$@""#));
     }
 }

@@ -3,6 +3,8 @@
 //! ROADMAP M7 "tree-sitter highlight (from Rust. Connected to theme's syn-* token)".
 //! Output is [`HighlightSpan`] column with **unique and start ascending order**. Returns only [`HighlightKind`] without color,
 //! The drawing side (editor_view) maps to syn-* of theme_core (= this crate does not know theme).
+// Clippy baseline: large_enum_variant: the rare large variant is kept inline for exhaustive matching.
+#![allow(clippy::large_enum_variant)]
 
 use anyhow::{Context as _, Result};
 use std::borrow::Cow;
@@ -330,11 +332,11 @@ fn kind_for_name(name: &str) -> Option<HighlightKind> {
 /// Disable conditional pattern capture that mycoder does not evaluate (common to both engines).
 ///
 /// - `@spell` / `@nospell` is a spell check mark, not a color. tree-sitter-highlight of the same node
-/// Since the last capture is taken, the comment will be colorless if it remains as `(comment) @comment @spell`.
+///   Since the last capture is taken, the comment will be colorless if it remains as `(comment) @comment @spell`.
 /// - For predicates (general predicates) that tree-sitter does not evaluate, such as `#lua-match?`, the condition is passed,
-/// `((identifier) @type (#lua-match? …))` makes all identifiers type-colored. I can't abide by the conditions, so I'll remove it.
+///   `((identifier) @type (#lua-match? …))` makes all identifiers type-colored. I can't abide by the conditions, so I'll remove it.
 /// - Remove patterns that require locals analysis, such as `(#is-not? local)`, if you do not want to pass a locals query.
-/// Ruby's `((identifier) @function.method (#is-not? local))` makes all identifiers function colored.
+///   Ruby's `((identifier) @function.method (#is-not? local))` makes all identifiers function colored.
 fn restrict_to_evaluated_patterns(query: &mut tree_sitter::Query, analyzes_locals: bool) {
     for capture in ["spell", "nospell"] {
         query.disable_capture(capture);
@@ -1196,9 +1198,9 @@ fn collect_fenced_code(
                 kind: HighlightKind::Code,
             });
             if let Some(language) = language.filter(|language| *language != LanguageId::Markdown) {
-                if !highlighters.contains_key(&language) {
+                if let std::collections::hash_map::Entry::Vacant(e) = highlighters.entry(language) {
                     if let Some(highlighter) = Highlighter::for_language(language) {
-                        highlighters.insert(language, highlighter);
+                        e.insert(highlighter);
                     }
                 }
                 if let Some(highlighter) = highlighters.get(&language) {
@@ -1638,7 +1640,7 @@ mod multilang_tests {
 
     #[test]
     fn highlighters_compile_and_produce_spans_for_all_languages() {
-        let mut samples: Vec<(&str, &str)> = vec![
+        let samples: Vec<(&str, &str)> = vec![
             ("rs", "fn main() { let x = 1; }"),
             ("js", "function f(a) { return a + 1; }"),
             ("ts", "function f(a: number): number { return a; }"),
@@ -1747,7 +1749,7 @@ mod multilang_tests {
     #[test]
     fn added_languages_highlight_keywords_strings_comments_and_numbers() {
         use HighlightKind::{Comment, Function, Keyword, Number, String, Type};
-        let mut cases: Vec<(LanguageId, &str, &[Expectation])> = vec![
+        let cases: Vec<(LanguageId, &str, &[Expectation])> = vec![
             (
                 LanguageId::Java,
                 "// greet the user\npublic class Greeter {\n    private static final int COUNT = 42;\n    public String greet(String name) {\n        return \"Hello, \" + name;\n    }\n}\n",

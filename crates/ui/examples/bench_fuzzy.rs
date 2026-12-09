@@ -63,10 +63,7 @@ fn main() {
     // The body of Picker::refilter (score + boost + sort). ⌘P boosts the 20 most recently
     // opened files (D19). Check that the boost makes no difference (i.e. it doesn't eat the
     // per-keystroke budget).
-    for (label, boosted) in [
-        ("rank no boost", 0usize),
-        ("rank boost 20 recent", 20),
-    ] {
+    for (label, boosted) in [("rank no boost", 0usize), ("rank boost 20 recent", 20)] {
         let items: Vec<ui::PickerItem> = synthetic
             .iter()
             .enumerate()

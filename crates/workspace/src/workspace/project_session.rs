@@ -1433,10 +1433,13 @@ impl Workspace {
                     // Count lines with the same rules as change review (otherwise the heading toggle and sidebar `+N −M`
                     // showed fewer than the review heading). Read at most UNTRACKED_COUNT_BYTES per update.
                     let mut count_budget = UNTRACKED_COUNT_BYTES;
+                    // A project with build output outside gitignore can report tens of
+                    // thousands of untracked files. A linear scan here made every git
+                    // refresh O(status × task_files) on a background thread.
+                    let task_file_paths: std::collections::HashSet<_> =
+                        task_files.iter().map(|file| file.path.clone()).collect();
                     for (path, kind) in &status {
-                        if *kind == StatusKind::Untracked
-                            && !task_files.iter().any(|file| &file.path == path)
-                        {
+                        if *kind == StatusKind::Untracked && !task_file_paths.contains(path) {
                             let size = host
                                 .metadata(path)
                                 .map_or(u64::MAX, |metadata| metadata.len);

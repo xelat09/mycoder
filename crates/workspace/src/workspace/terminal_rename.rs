@@ -232,11 +232,7 @@ mod tests {
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         workspace.update_in(cx, |workspace, window, cx| {
-            let renaming = workspace
-                .chrome
-                .terminal_renaming
-                .as_ref()
-                .expect("dialog");
+            let renaming = workspace.chrome.terminal_renaming.as_ref().expect("dialog");
             assert!(
                 renaming.editor.read(cx).focus_handle(cx).is_focused(window),
                 "focus the input field on the next frame"
@@ -282,7 +278,11 @@ mod tests {
             workspace.confirm_terminal_rename(cx);
         });
         terminal.read_with(cx, |terminal, _| {
-            assert_eq!(terminal.custom_title(), None, "empty returns to the shell title");
+            assert_eq!(
+                terminal.custom_title(),
+                None,
+                "empty returns to the shell title"
+            );
         });
 
         // Shortcodes such as `:tada:` are turned into emoji (O20/A08).
@@ -355,18 +355,30 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         dock.update_in(cx, |dock, _window, _cx| {
             assert_eq!(dock.debug_tabs(), (1, 0), "no tab added");
-            assert_eq!(dock.debug_panes(), (2, 1), "opens to the right and brings to front");
+            assert_eq!(
+                dock.debug_panes(),
+                (2, 1),
+                "opens to the right and brings to front"
+            );
             let (terminals, active) = dock.tab_terminals();
             assert_eq!((terminals.len(), active), (2, 1));
         });
         cx.dispatch_action(terminal_view::actions::CloseTab);
         cx.run_until_parked();
         dock.update_in(cx, |dock, window, cx| {
-            assert_eq!(dock.debug_panes(), (1, 0), "⌘W closes only the front terminal");
+            assert_eq!(
+                dock.debug_panes(),
+                (1, 0),
+                "⌘W closes only the front terminal"
+            );
             for _ in 0..terminal_view::MAX_PANES {
                 dock.split(window, cx);
             }
-            assert_eq!(dock.debug_panes().0, 1, "beyond the pane limit a new tab is used");
+            assert_eq!(
+                dock.debug_panes().0,
+                1,
+                "beyond the pane limit a new tab is used"
+            );
             assert_eq!(dock.debug_tabs(), (2, 1));
             assert_eq!(dock.tab_terminals().0.len(), terminal_view::MAX_PANES + 1);
         });

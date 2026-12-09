@@ -137,7 +137,7 @@ mod tests {
         assert_eq!(
             locate(&["b", "c"], 1, 2, lookup(&current), &current),
             NotePosition::Lost,
-"two identical runs = attach to neither"
+            "two identical runs = attach to neither"
         );
     }
 

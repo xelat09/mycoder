@@ -19,9 +19,7 @@
 
 use crate::deploy::{BinaryTarget, DeployError, Deployed};
 use crate::registry::{Launch, Registry, RegistryAgent};
-use crate::{
-    bounded_npm_spec, find_in_path, AgentCommand, AgentKind, AgentOverride, AGENTS,
-};
+use crate::{bounded_npm_spec, find_in_path, AgentCommand, AgentKind, AgentOverride, AGENTS};
 use anyhow::Result;
 use host::Host;
 use std::collections::BTreeMap;
@@ -389,10 +387,7 @@ impl CustomAgent {
                 Ok(resolved)
             }
             CustomLaunch::Registry { env } => {
-                let (entry, launch) = match registry_launch(&self.id, registry, platform) {
-                    Ok(found) => found,
-                    Err(error) => return Err(error.into()),
-                };
+                let (entry, launch) = registry_launch(&self.id, registry, platform)?;
                 match launch {
                     Launch::Npx(npx) => {
                         let npx_path = find_tool("npx")?.ok_or_else(|| missing_tool("npx"))?;
@@ -741,7 +736,9 @@ mod tests {
             Some("codex".to_string()),
             "a built-in override stays a built-in"
         );
-        let dsh = catalog.by_label("DeepSeek Harness").expect("can look up by name");
+        let dsh = catalog
+            .by_label("DeepSeek Harness")
+            .expect("can look up by name");
         assert_eq!(dsh.id(), "dsh");
         assert!(dsh.builtin().is_none());
         // Even if `name` is added later, threads that remembered the id don't lose their agent.
@@ -1021,7 +1018,10 @@ mod tests {
         assert!(command.path.starts_with(root.join("amp-acp/0.8.0")));
         assert_eq!(outcome.version, "0.8.0");
         assert_eq!(outcome.fallback_from.as_deref(), Some("0.9.0"));
-        assert!(!outcome.verified, "the old version had no verification value");
+        assert!(
+            !outcome.verified,
+            "the old version had no verification value"
+        );
 
         // A verification failure doesn't trigger a fallback (never silently run a mismatched binary).
         let mismatch = |_: &BinaryTarget<'_>| {

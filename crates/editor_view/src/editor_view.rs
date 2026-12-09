@@ -3,6 +3,8 @@
 //! Assembled from mycoder's Buffer and requirements using public GPUI API and `gpui/examples/input.rs` as an example of usage.
 //! Multi-line version: line virtualization, line number gutter, caret, vertical scrolling, keyboard/mouse, IME.
 //! Color is from theme_core, string is via i18n (`t!`) (strictly adheres to the UI-SPEC permission list).
+// Clippy baseline: single_range_in_vec_init: the edit APIs take a slice of ranges, so one-element slices are the intended shape.
+#![allow(clippy::single_range_in_vec_init)]
 
 use editor_core::{Buffer, BufferSnapshot, Point as BufferPoint, Selection};
 use gpui::{
@@ -1874,12 +1876,11 @@ impl EditorView {
             .is_some_and(|edits| edits.len() == 1);
         let splice = if single_edit
             && !self.line_widths.is_empty()
-            && previous_version.map_or(false, |version| {
-                version.wrapping_add(1) == snapshot.version()
-            }) {
+            && previous_version.is_some_and(|version| version.wrapping_add(1) == snapshot.version())
+        {
             let edits = self.buffer.last_change().unwrap();
             let (start, old, new) = (&edits[0].0, edits[0].1.as_str(), edits[0].2.as_str());
-            let row = snapshot.byte_to_point(*start).row as usize;
+            let row = snapshot.byte_to_point(*start).row;
             // Even if the text is empty, it means that you have rewritten that line, so at least one line.
             let old_lines = if old.is_empty() {
                 1
@@ -1928,7 +1929,7 @@ impl EditorView {
             return;
         }
         let point = snapshot.byte_to_point(offset);
-        let row = point.row as usize;
+        let row = point.row;
         let line_text = snapshot.line_text(row);
         let line_start = snapshot.point_to_byte(BufferPoint::new(row, 0));
         let line_end = line_start + line_text.len();
@@ -3554,13 +3555,7 @@ fn build_line_runs(
         let underlined = marked
             .as_ref()
             .is_some_and(|range| absolute >= range.start && absolute < range.end);
-        let underline = if underlined {
-            Some(UnderlineStyle {
-                color: Some(color),
-                thickness: px(1.0),
-                wavy: false,
-            })
-        } else if matches!(kind, Some(lang::HighlightKind::Link)) {
+        let underline = if underlined || matches!(kind, Some(lang::HighlightKind::Link)) {
             Some(UnderlineStyle {
                 color: Some(color),
                 thickness: px(1.0),

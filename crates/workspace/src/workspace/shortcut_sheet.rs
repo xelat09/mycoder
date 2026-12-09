@@ -566,10 +566,7 @@ mod tests {
     #[test]
     fn every_os_shortcut_has_a_name() {
         for name in keymap_core::os_shortcuts::names() {
-            assert!(
-                i18n::has_key(&format!("key.os.{name}")),
-                "key.os.{name}"
-            );
+            assert!(i18n::has_key(&format!("key.os.{name}")), "key.os.{name}");
         }
     }
 
@@ -577,8 +574,8 @@ mod tests {
     /// If a key is added but its label is forgotten, this test fails, preventing raw action names in the list.
     #[test]
     fn every_bound_action_has_a_label() {
-        let sections = keymap_core::parse(keymap_core::DEFAULT_KEYMAP_JSON)
-            .expect("default keymap parses");
+        let sections =
+            keymap_core::parse(keymap_core::DEFAULT_KEYMAP_JSON).expect("default keymap parses");
         for section in &sections {
             for action in section.bindings.values() {
                 let in_registry = COMMAND_REGISTRY

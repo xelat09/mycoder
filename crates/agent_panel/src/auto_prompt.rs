@@ -337,9 +337,7 @@ mod tests {
         assert_eq!(AutoPrompt::parse(&full), Some(auto.clone()));
         // Anything added by the agent after the closing mark during playback is discarded (as a notification).
         assert_eq!(
-            AutoPrompt::parse(&format!(
-                "{wire}\n<system-reminder>Added</system-reminder>"
-            )),
+            AutoPrompt::parse(&format!("{wire}\n<system-reminder>Added</system-reminder>")),
             Some(auto)
         );
     }
@@ -471,10 +469,7 @@ mod tests {
                 thread.last_prompt.is_none(),
                 "The news is not something I asked for."
             );
-            assert!(
-                thread.last_input_at_ms.is_none(),
-                "News is not human input"
-            );
+            assert!(thread.last_input_at_ms.is_none(), "News is not human input");
 
             panel.send_prompt_text("Add a test too".into(), cx);
             let human_wire = sent(panel);
@@ -513,7 +508,9 @@ mod tests {
                 AgentEvent::HistoryReplayed {
                     items: vec![
                         acp_client::history::ReplayItem::User(wire),
-                        acp_client::history::ReplayItem::Agent("gpui launch can be integrated".into()),
+                        acp_client::history::ReplayItem::Agent(
+                            "gpui launch can be integrated".into(),
+                        ),
                         acp_client::history::ReplayItem::User(human_wire),
                     ],
                     omitted: 0,

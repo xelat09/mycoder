@@ -265,7 +265,11 @@ mod tests {
         let editor = editor_for(&workspace, "a.txt", cx);
         editor.update(cx, |editor, cx| editor.insert_text("two ", cx));
         cx.run_until_parked();
-        assert_eq!(on_disk(&root, "a.txt"), "one\n", "don't write immediately after typing");
+        assert_eq!(
+            on_disk(&root, "a.txt"),
+            "one\n",
+            "don't write immediately after typing"
+        );
 
         cx.executor().advance_clock(AUTO_SAVE_DELAY / 2);
         editor.update(cx, |editor, cx| editor.insert_text("three ", cx));
@@ -308,7 +312,11 @@ mod tests {
             window.focus(&handle, cx);
         });
         cx.run_until_parked();
-        assert_eq!(on_disk(&root, "c.txt"), "c one\n", "save the tab that was left");
+        assert_eq!(
+            on_disk(&root, "c.txt"),
+            "c one\n",
+            "save the tab that was left"
+        );
         assert_eq!(
             on_disk(&root, "a.txt"),
             "one\n",
@@ -370,7 +378,11 @@ mod tests {
         cx.run_until_parked();
         let text = editor.read_with(cx, |editor, _| editor.buffer().text());
         assert_eq!(text, "xyone\n");
-        assert_eq!(on_disk(&root, "a.txt"), text, "the later request is written too");
+        assert_eq!(
+            on_disk(&root, "a.txt"),
+            text,
+            "the later request is written too"
+        );
         assert!(!editor.read_with(cx, |editor, _| editor.buffer().is_dirty()));
         std::fs::remove_dir_all(&root).ok();
     }

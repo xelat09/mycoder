@@ -232,16 +232,16 @@ mod tests {
             !looking_at_window(true, false),
             "when mainWindow remains while hidden"
         );
-        assert!(!looking_at_window(false, true), "another window is frontmost");
+        assert!(
+            !looking_at_window(false, true),
+            "another window is frontmost"
+        );
         assert!(!looking_at_window(false, false));
     }
 
     #[test]
     fn a_muted_thread_or_the_setting_turns_it_off() {
-        assert!(
-            !should_post_system_notification(true, true, false),
-            "muted"
-        );
+        assert!(!should_post_system_notification(true, true, false), "muted");
         assert!(
             !should_post_system_notification(false, false, false),
             "disabled in settings"

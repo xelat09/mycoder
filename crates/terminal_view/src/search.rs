@@ -619,7 +619,8 @@ mod tests {
     }
 
     fn count(term: &Term<VoidListener>, query: &str, is_regex: bool, case: bool) -> usize {
-        let mut regex = RegexSearch::new(&search_pattern(query, is_regex, case)).expect("valid regex");
+        let mut regex =
+            RegexSearch::new(&search_pattern(query, is_regex, case)).expect("valid regex");
         find_all(term, &mut regex).0.len()
     }
 
@@ -645,11 +646,15 @@ mod tests {
             .map(|index| format!("line {index} hit\r\n"))
             .collect();
         let term = term_with(&text);
-        let mut regex = RegexSearch::new(&search_pattern("hit", false, false)).expect("valid regex");
+        let mut regex =
+            RegexSearch::new(&search_pattern("hit", false, false)).expect("valid regex");
         let (matches, truncated) = find_all(&term, &mut regex);
         assert_eq!(matches.len(), 12);
         assert!(!truncated);
-        assert!(matches[0].start().line < Line(0), "scrollback matches are included");
+        assert!(
+            matches[0].start().line < Line(0),
+            "scrollback matches are included"
+        );
         // Only matches in the visible range (the bottom row is empty).
         assert_eq!(find_visible(&term, &mut regex).len(), 4);
         // The match to view right after opening is the one nearest the bottom of the visible range (the newest).
@@ -789,7 +794,10 @@ mod field_tests {
     fn typing_in_the_field_updates_the_matches(cx: &mut TestAppContext) {
         let (_host, terminal, cx) = fixture(cx);
         cx.simulate_keystrokes("cmd-f");
-        assert!(field_focused(&terminal, cx), "⌘F opens and focuses the input field");
+        assert!(
+            field_focused(&terminal, cx),
+            "⌘F opens and focuses the input field"
+        );
         cx.simulate_input("hit");
         assert_eq!(query(&terminal, cx), "hit");
         assert_eq!(
@@ -835,7 +843,11 @@ mod field_tests {
         cx.simulate_keystrokes("enter");
         assert_eq!(match_state(&terminal, cx).1, Some(39), "⏎ = next");
         cx.simulate_keystrokes("enter");
-        assert_eq!(match_state(&terminal, cx).1, Some(0), "wrap to first at the end");
+        assert_eq!(
+            match_state(&terminal, cx).1,
+            Some(0),
+            "wrap to first at the end"
+        );
         assert!(
             display_offset(&terminal, cx) > 0,
             "go back to scrollback matches"
@@ -845,11 +857,18 @@ mod field_tests {
 
         cx.simulate_keystrokes("escape");
         assert!(!terminal.read_with(cx, |terminal, _| terminal.search_open()));
-        assert_eq!(display_offset(&terminal, cx), 0, "returns to the opening position");
+        assert_eq!(
+            display_offset(&terminal, cx),
+            0,
+            "returns to the opening position"
+        );
         let terminal_focused = terminal.update_in(cx, |terminal, window, _cx| {
             terminal.focus_handle.is_focused(window)
         });
-        assert!(terminal_focused, "after closing, keystrokes return to the terminal");
+        assert!(
+            terminal_focused,
+            "after closing, keystrokes return to the terminal"
+        );
         assert!(terminal.read_with(cx, |terminal, _| terminal.debug_written_input().is_empty()));
     }
 
@@ -859,7 +878,9 @@ mod field_tests {
     fn composition_is_searched_only_when_confirmed(cx: &mut TestAppContext) {
         let (_host, terminal, cx) = fixture(cx);
         terminal.update_in(cx, |terminal, _window, cx| {
-            terminal.feed_output_for_test("\u{732b}\u{306e} hit\r\n\u{72ac}\r\n\u{732b}\r\n".as_bytes());
+            terminal.feed_output_for_test(
+                "\u{732b}\u{306e} hit\r\n\u{72ac}\r\n\u{732b}\r\n".as_bytes(),
+            );
             terminal.sync(cx);
         });
         cx.simulate_keystrokes("cmd-f");
@@ -879,7 +900,11 @@ mod field_tests {
         });
         cx.run_until_parked();
         assert_eq!(field_text(&terminal, cx), "\u{306d}\u{3053}");
-        assert_eq!(query(&terminal, cx), "hit", "no re-search during conversion");
+        assert_eq!(
+            query(&terminal, cx),
+            "hit",
+            "no re-search during conversion"
+        );
         assert_eq!(match_state(&terminal, cx), (41, Some(40)));
         for key in ["enter", "shift-enter", "escape"] {
             cx.simulate_keystrokes(key);
@@ -888,7 +913,11 @@ mod field_tests {
                 (41, Some(40)),
                 "{key} during conversion does not advance"
             );
-            assert_eq!(field_text(&terminal, cx), "\u{306d}\u{3053}", "no newline in the field");
+            assert_eq!(
+                field_text(&terminal, cx),
+                "\u{306d}\u{3053}",
+                "no newline in the field"
+            );
         }
         assert!(
             terminal.read_with(cx, |terminal, _| terminal.search_open()),
@@ -922,7 +951,10 @@ mod field_tests {
         cx.simulate_keystrokes("cmd-f");
         cx.simulate_input("hit");
         cx.simulate_keystrokes("cmd-f");
-        assert!(field_focused(&terminal, cx), "⌘F only returns to the input field");
+        assert!(
+            field_focused(&terminal, cx),
+            "⌘F only returns to the input field"
+        );
         assert_eq!(query(&terminal, cx), "hit");
         cx.simulate_keystrokes("cmd-k");
         assert_eq!(
@@ -973,7 +1005,13 @@ mod field_tests {
         let expected =
             terminal.read_with(cx, |terminal, _| terminal.term.lock().selection_to_string());
         assert!(expected.as_deref().is_some_and(|text| !text.is_empty()));
-        assert_eq!(copied, expected, "terminal selection when the field has none");
-        assert!(field_focused(&terminal, cx), "still focused on the input field after copy");
+        assert_eq!(
+            copied, expected,
+            "terminal selection when the field has none"
+        );
+        assert!(
+            field_focused(&terminal, cx),
+            "still focused on the input field after copy"
+        );
     }
 }

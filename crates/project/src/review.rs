@@ -351,7 +351,11 @@ pub fn resolve_review_base_on(
     match base {
         ReviewBase::Head => git_resolve_commit_on(host, repo_root, "HEAD")
             .or_else(|| empty_tree_oid_on(host, repo_root))
-            .ok_or_else(|| ReviewError::Git("HEAD \u{3092}\u{89e3}\u{6c7a}\u{3067}\u{304d}\u{306a}\u{3044}".to_string())),
+            .ok_or_else(|| {
+                ReviewError::Git(
+                    "HEAD \u{3092}\u{89e3}\u{6c7a}\u{3067}\u{304d}\u{306a}\u{3044}".to_string(),
+                )
+            }),
         ReviewBase::Commit(rev) => git_resolve_commit_on(host, repo_root, rev)
             .ok_or_else(|| ReviewError::UnknownBase(rev.clone())),
         ReviewBase::Branch(name) => {
@@ -1216,7 +1220,7 @@ fn parse_git_header_paths(rest: &str) -> (String, String) {
         return (strip_side(&first, "a/"), strip_side(&second, "b/"));
     }
     // If there are two same paths (`a/P b/P`), the middle is determined based on the length.
-    if rest.len() >= 5 && (rest.len() - 5) % 2 == 0 {
+    if rest.len() >= 5 && (rest.len() - 5).is_multiple_of(2) {
         let half = (rest.len() - 5) / 2;
         if rest.is_char_boundary(2 + half) && rest.is_char_boundary(rest.len() - half) {
             let first = &rest[2..2 + half];
@@ -1428,7 +1432,10 @@ mod tests {
         let keep = &files[3];
         let last = keep.hunks[0].lines.last().expect("Last line");
         assert_eq!(last.text, "three");
-        assert!(last.no_newline, "`\\ No newline` is attached to the previous line");
+        assert!(
+            last.no_newline,
+            "`\\ No newline` is attached to the previous line"
+        );
         assert_eq!(
             keep.hunks[0]
                 .lines
@@ -1467,13 +1474,19 @@ mod tests {
         ]);
         let files = parse_unified_diff(&patch);
         assert_eq!(files[0].path, "q\"uote.txt");
-        assert_eq!(files[0].hunks[0].lines[0].text, "c", "CR is not left in the text");
+        assert_eq!(
+            files[0].hunks[0].lines[0].text, "c",
+            "CR is not left in the text"
+        );
         assert_eq!(files[0].hunks[0].old_span(), 1..1);
         assert_eq!(
             files[1].path, "sp ace.txt",
             "\u{7a7a}\u{767d}\u{3092}\u{542b}\u{3080}\u{30d1}\u{30b9}\u{306e}\u{672b}\u{5c3e}\u{30bf}\u{30d6}\u{3092}\u{5916}\u{3059}"
         );
-        assert_eq!(files[2].path, "\u{65e5}.txt", "Return octal escapes as UTF-8");
+        assert_eq!(
+            files[2].path, "\u{65e5}.txt",
+            "Return octal escapes as UTF-8"
+        );
     }
 
     #[test]
@@ -1562,7 +1575,11 @@ mod tests {
             .iter()
             .filter(|file| file.kind == FileChangeKind::Untracked)
             .collect();
-        assert_eq!(untracked.len(), 3, "Everything outside of tracking is lined up.");
+        assert_eq!(
+            untracked.len(),
+            3,
+            "Everything outside of tracking is lined up."
+        );
         assert!(
             untracked.iter().all(|file| !file.too_large),
             "\u{4e88}\u{7b97}\u{5185}\u{306a}\u{3089}\u{4e2d}\u{8eab}\u{3092}\u{8aad}\u{3080}"
@@ -1587,7 +1604,10 @@ mod tests {
             .iter()
             .filter(|file| file.kind == FileChangeKind::Untracked && !file.too_large)
             .count();
-        assert_eq!(read, 0, "Do not read the contents unless you are tracking beyond the budget");
+        assert_eq!(
+            read, 0,
+            "Do not read the contents unless you are tracking beyond the budget"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1599,7 +1619,10 @@ mod tests {
         let hunk = &file.hunks[0];
         assert_eq!(hunk.new_span(), 1..4);
         assert_eq!(hunk.lines[2].new_line, Some(3));
-        assert!(hunk.lines[2].no_newline, "The last line that does not end with a newline");
+        assert!(
+            hunk.lines[2].no_newline,
+            "The last line that does not end with a newline"
+        );
         assert!(!hunk.lines[1].no_newline);
         assert!(untracked_file_diff("x.bin", b"\x00\x01").binary);
         assert!(untracked_file_diff("empty", b"").hunks.is_empty());
@@ -1625,7 +1648,11 @@ mod tests {
                 String::from_utf8_lossy(text)
             );
         }
-        assert_eq!(untracked_line_count(b"\x00\x01\n"), 0, "Binary doesn't count");
+        assert_eq!(
+            untracked_line_count(b"\x00\x01\n"),
+            0,
+            "Binary doesn't count"
+        );
         assert_eq!(
             untracked_line_count(&vec![b'\n'; MAX_TEXT_BYTES + 1]),
             0,
@@ -1737,8 +1764,8 @@ mod tests {
         assert!(new.hunks[0].lines[1].no_newline);
 
         // HEAD criteria = only uncommitted portions (committed changes in keep.txt are not shown).
-        let head =
-            review_diff_on(&host, &dir, &ReviewBase::Head, false, &idle).expect("Difference with HEAD");
+        let head = review_diff_on(&host, &dir, &ReviewBase::Head, false, &idle)
+            .expect("Difference with HEAD");
         assert!(head.files.iter().all(|file| file.path != "keep.txt"));
         // Use -w to remove only whitespace differences.
         let ignoring = review_diff_on(&host, &dir, &ReviewBase::Head, true, &idle).expect("-w");
@@ -1981,7 +2008,11 @@ mod tests {
             review_diff_on(&cut, &dir, &ReviewBase::Head, false, &cancel),
             Err(ReviewError::Cancelled)
         );
-        assert_eq!(cut.commands(), 3, "I'm not going to pick up the rest of the gits.");
+        assert_eq!(
+            cut.commands(),
+            3,
+            "I'm not going to pick up the rest of the gits."
+        );
 
         let texts = CountingHost::default();
         let file = &diff.files[0];
@@ -2005,7 +2036,11 @@ mod tests {
             review_file_texts_on(&cut, &dir, &diff.base_oid, file, &cancel),
             Err(ReviewError::Cancelled)
         );
-        assert_eq!(cut.reads(), 0, "If you cancel partway through the old side, the new side will not be read.");
+        assert_eq!(
+            cut.reads(),
+            0,
+            "If you cancel partway through the old side, the new side will not be read."
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

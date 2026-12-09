@@ -667,11 +667,11 @@ impl Render for TerminalDock {
             .border_t_1()
             .border_b_1()
             .border_color(theme.border);
-        for index in 0..self.tabs.len() {
+        for (index, tab) in self.tabs.iter().enumerate() {
             let is_active = index == active;
             // Title given by the app (OSC 0 / 2, `✳ Claude Code`, etc.). If not, use consecutive numbers. The split tab is
             // Connect the names of the lined up terminals with ` │ `.
-            let title = self.tabs[index]
+            let title = tab
                 .panes
                 .iter()
                 .map(|terminal| {

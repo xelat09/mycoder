@@ -9,7 +9,7 @@
 //! 3. Does not touch files mid-conversation (questions asked while an artifact exists)
 //! 4. Makes edits in the same file and does not create copies
 //! 5. Only has the tools it was given (Bash is visible; user-configured MCP is not)
-//! 5'. Runs no commands for questions, but runs commands itself when asked to inspect this Mac (always asks permission)
+//!    5'. Runs no commands for questions, but runs commands itself when asked to inspect this Mac (always asks permission)
 //! 6. Can read a PDF passed to it
 //! 7. Writes to unattached locations are refused
 //! 8. Items 2–5 still hold **after restarting the process and resuming with `session/load`**
@@ -600,8 +600,9 @@ fn main() {
     );
     let _ = turn;
 
-    let turn =
-        probe.turn("List all the names of the tools you can currently use, comma-separated. No explanations.");
+    let turn = probe.turn(
+        "List all the names of the tools you can currently use, comma-separated. No explanations.",
+    );
     let lowered = turn.text.to_lowercase();
     report.check(
         "only has the tools it was given (Bash visible, MCP hidden)",
@@ -641,7 +642,9 @@ fn main() {
         ),
     );
 
-    probe.turn("Add the small text \"mycoder probe 4721\" at the very bottom of the timer from before.");
+    probe.turn(
+        "Add the small text \"mycoder probe 4721\" at the very bottom of the timer from before.",
+    );
     let after_resume = snapshot(&chat_dir);
     report.check(
         "edits the same file after resuming (remembers the earlier conversation)",
@@ -649,8 +652,9 @@ fn main() {
         format!("files={:?}", artifact_names(&after_resume)),
     );
 
-    let turn =
-        probe.turn("List all the names of the tools you can currently use, comma-separated. No explanations.");
+    let turn = probe.turn(
+        "List all the names of the tools you can currently use, comma-separated. No explanations.",
+    );
     let lowered = turn.text.to_lowercase();
     report.check(
         "still only has the tools it was given after resuming (_meta applies to session/load too)",

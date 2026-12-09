@@ -266,7 +266,11 @@ mod tests {
             panel.update(cx, |panel, cx| panel.debug_ask_question(cx));
             let editor = workspace.attention_totals(cx);
             assert_eq!(editor.waiting, 1);
-            assert_eq!(workspace.attention_badge_count(cx), 1, "same count in the dock");
+            assert_eq!(
+                workspace.attention_badge_count(cx),
+                1,
+                "same count in the dock"
+            );
             let repository = workspace.project_sessions.projects[0]
                 .repository_key()
                 .to_string();
@@ -337,6 +341,10 @@ mod tests {
                 working: 1
             }
         );
-        assert_eq!(counts.to_check(), 5, "running and approved items do not count as awaiting approval");
+        assert_eq!(
+            counts.to_check(),
+            5,
+            "running and approved items do not count as awaiting approval"
+        );
     }
 }

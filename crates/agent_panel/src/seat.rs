@@ -332,9 +332,7 @@ impl AgentPanel {
         if let Some(title) = info.title.as_ref().filter(|title| !title.is_empty()) {
             call.title = title.clone();
         }
-        if info.completed.is_none() {
-            return None;
-        }
+        info.completed?;
         let kind = thread.seat_tools.remove(&info.id)?.kind?;
         if info.completed != Some(true) || !is_writing_tool(kind) {
             return None;

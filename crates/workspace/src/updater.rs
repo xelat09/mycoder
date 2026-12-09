@@ -202,7 +202,7 @@ fn parse_content_length(headers: &str) -> Option<u64> {
                 .then(|| value.trim().parse::<u64>().ok())
                 .flatten()
         })
-        .last()
+        .next_back()
 }
 
 /// Ask for the total download size with HEAD (the progress bar's denominator). `None` = indeterminate.

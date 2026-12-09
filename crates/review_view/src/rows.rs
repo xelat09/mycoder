@@ -612,7 +612,11 @@ mod tests {
         let twice = expand_gap(&gap, once);
         assert_eq!(twice.hidden(&gap), 20);
         let thrice = expand_gap(&gap, twice);
-        assert_eq!(thrice.hidden(&gap), 0, "If there are less than 40 lines left, open all.");
+        assert_eq!(
+            thrice.hidden(&gap),
+            0,
+            "If there are less than 40 lines left, open all."
+        );
         let leading = Gap {
             position: GapPosition::Leading,
             index: 0,
@@ -652,7 +656,11 @@ mod tests {
                 }
             ]
         );
-        assert_eq!(rows.len(), 2 + 1 + 2, "All lines appear outside of tracking (there is no place to fold)");
+        assert_eq!(
+            rows.len(),
+            2 + 1 + 2,
+            "All lines appear outside of tracking (there is no place to fold)"
+        );
         collapsed.insert("b.txt".to_string());
         let rows = build_rows(&RowInputs {
             files: &files,

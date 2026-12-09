@@ -855,12 +855,7 @@ mod tests {
 
             workspace.select_finished_cleanup_rows(cx);
             let done = workspace.project_sessions.projects[1].task_space.id.clone();
-            let selected = &workspace
-                .overlays
-                .cleanup
-                .as_ref()
-                .expect("open")
-                .selected;
+            let selected = &workspace.overlays.cleanup.as_ref().expect("open").selected;
             assert_eq!(selected.len(), 1);
             assert!(selected.contains(&done));
 

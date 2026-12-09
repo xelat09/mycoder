@@ -575,13 +575,18 @@ mod tests {
         let short = guide(false, Path::new(BINARY));
         for command in FLEET_COMMANDS {
             assert!(
-                short.contains(&format!("mycodercli fleet {} {}", command.name, command.arguments)),
+                short.contains(&format!(
+                    "mycodercli fleet {} {}",
+                    command.name, command.arguments
+                )),
                 "{} is not in the text",
                 command.name
             );
         }
         assert!(short.contains("**Integrate is pressed by a human.**"));
-        assert!(short.contains("`mycodercli fleet integrate <task> [integration-root]`(human action"));
+        assert!(
+            short.contains("`mycodercli fleet integrate <task> [integration-root]`(human action")
+        );
         for command in TERMINAL_COMMANDS {
             assert!(
                 short.contains(&format!(
@@ -615,7 +620,10 @@ mod tests {
         assert_eq!(mcp_tool_lines().len(), tools.len());
         for tool in tools {
             let name = tool["name"].as_str().expect("name");
-            assert!(full.contains(&format!("`{name}(")), "{name} is not in the text");
+            assert!(
+                full.contains(&format!("`{name}(")),
+                "{name} is not in the text"
+            );
         }
         // Argument order follows serde_json's Map order (depends on features), so check only the contents.
         let update = full
@@ -694,7 +702,11 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&codex).expect("Can read"), desired);
 
         // Keep edited files unless --force is given.
-        std::fs::write(&claude, "---\nname: mycoder\ndescription: Hand-written\n---\n").expect("I can write");
+        std::fs::write(
+            &claude,
+            "---\nname: mycoder\ndescription: Hand-written\n---\n",
+        )
+        .expect("I can write");
         let again = install(&home, &options, None, &desired).expect("Can read");
         assert_eq!(
             again[0].outcome,

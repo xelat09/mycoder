@@ -5,6 +5,8 @@
 //! First of all, **Start initialize handshake** (= the foundation of "connecting"). session/prompt continues.
 //!
 //! Runtime verification: `claude-agent-acp` binary Claude authentication required (live verified in real environment).
+// Clippy baseline: type_complexity: GPUI callbacks and protocol payloads intentionally carry wide tuple types.
+#![allow(clippy::type_complexity)]
 
 pub mod codex_limits;
 pub mod connections;
@@ -42,7 +44,7 @@ pub use custom::{
 /// One of the login methods advertised by the agent on `initialize`'s `authMethods`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthChoice {
-/// The id returned by [`SessionCommand::Authenticate`].
+    /// The id returned by [`SessionCommand::Authenticate`].
     pub id: String,
     /// Display name given by the agent (not translated).
     pub name: String,
@@ -382,7 +384,7 @@ pub enum AgentEvent {
     /// Per-account value. Not all windows may be included in one notification, so the recipients will be changed for each window.
     RateLimits(usage::RateLimits),
     /// Connector connection status of claude.ai (`system/init` at the beginning of the turn)
-/// Only sessions that set [`preset::SessionPreset::watch_connectors`]).
+    /// Only sessions that set [`preset::SessionPreset::watch_connectors`]).
     Connectors(ConnectorReport),
     /// None of the connectors worked, so I folded this turn, woke up Claude, and gave him the same instructions.
     /// Re-sending (UI continues the turn and only issues one word).
@@ -430,7 +432,7 @@ pub enum AgentEvent {
     Plan(Vec<PlanItem>),
     /// List of slash commands available to agents (`AvailableCommandsUpdate`). **Full quantity replaced every time it arrives**
     /// (not a difference). It usually arrives immediately after `session/new` / `session/load` = **Waiting**, so
-/// [`run_session_on`] reads update even while waiting.
+    /// [`run_session_on`] reads update even while waiting.
     Commands(Vec<SlashCommand>),
     /// The conversation name has changed (`SessionInfoUpdate.title`). `None` = Agent deleted name (null).
     /// `SessionInfoUpdate` (notification with only `_meta`) that does not include a name will not be sent. Claude ends his turn.
@@ -460,8 +462,8 @@ pub enum AgentEvent {
     /// Error (connection disconnection, protocol error, startup failure, etc.).
     Failed(String),
     /// The agent returns `auth_required` (`-32000`) and advertises a way to log in with ACP
-/// (plays only when [`SessionPreferences::login_prompt`]). UI lets you choose the method
-/// Send [`SessionCommand::Authenticate`]. `detail` = Reason why the previous login failed.
+    /// (plays only when [`SessionPreferences::login_prompt`]). UI lets you choose the method
+    /// Send [`SessionCommand::Authenticate`]. `detail` = Reason why the previous login failed.
     /// Discard the prompt that arrived while waiting for login, and return the discarded message to the UI with this event (do not leave it as it is being generated).
     AuthRequired {
         choices: Vec<AuthChoice>,
@@ -475,9 +477,9 @@ pub enum AgentEvent {
     /// Just issue it, do not touch the turn state (running / auth_required).
     Notice(String),
     /// Names of variables not read from `.mycoder/task.env` in the repository since this is a session passing the key for the connection
-/// (Name order, issue #38 H3, [`connections::guarded_from_task_env`]). The UI puts this into words (one line in the transcript).
+    /// (Name order, issue #38 H3, [`connections::guarded_from_task_env`]). The UI puts this into words (one line in the transcript).
     TaskEnvSkipped(Vec<String>),
-/// History played by `session/load` (O15). Only when [`SessionPreferences::replay_history`], load is
+    /// History played by `session/load` (O15). Only when [`SessionPreferences::replay_history`], load is
     /// If successful, play once just before [`AgentEvent::SessionStarted`]. `items` is the oldest/largest
     /// [`history::REPLAY_KEEP`] items, where `omitted` is the number of previously discarded items.
     HistoryReplayed {
@@ -486,7 +488,7 @@ pub enum AgentEvent {
     },
     /// Session opened (immediately after `session/new` or `session/load`, before Modes/Configs).
     /// `session_id` is the key to the conversation on the agent side. The UI goes to the thread, and then this thread's
-/// Pass to [`SessionPreferences::resume`] when restarting the agent.
+    /// Pass to [`SessionPreferences::resume`] when restarting the agent.
     /// `resumed` = `session/load` carried over the previous conversation (false means a new session).
     SessionStarted {
         session_id: String,
@@ -496,7 +498,7 @@ pub enum AgentEvent {
         /// (Turning off an agent that doesn't advertise loses the context of the conversation).
         resumable: bool,
         /// Agent is advertising an insert (`_session/steering`) into the turn it is running
-/// ([`steering_supported`]). The UI says this only sends [`SessionCommand::Steer`] to the thread of `true`,
+        /// ([`steering_supported`]). The UI says this only sends [`SessionCommand::Steer`] to the thread of `true`,
         /// For other cases, change to "Suspend → Resend".
         steerable: bool,
     },
@@ -537,10 +539,9 @@ impl std::fmt::Display for AgentExited {
                 formatter,
                 "The agent started and then exited immediately (exit code {code})"
             ),
-            (None, Some(signal)) => write!(
-                formatter,
-                "Agent started and then exited (signal {signal})"
-            ),
+            (None, Some(signal)) => {
+                write!(formatter, "Agent started and then exited (signal {signal})")
+            }
             (None, None) => write!(formatter, "The agent started and then closed immediately"),
         }
     }
@@ -838,7 +839,7 @@ impl Steering {
     }
 
     /// Received response: Stream the result to the UI. The caller takes the next minute from [`Self::waiting`].
-/// (Send if in turn, [`Self::release_waiting`] if in standby).
+    /// (Send if in turn, [`Self::release_waiting`] if in standby).
     fn settle(
         &mut self,
         response: Result<serde_json::Value, acp::Error>,
@@ -1487,9 +1488,9 @@ impl AgentKind {
     /// Decide the startup command in the order of **Settings → Registry → Built-in Catalog** (favorite entrance).
     ///
     /// - `settings`: `agent_servers.<id>` of `settings.json`. If there is `command` **confirm there**
-    /// (No version resolution or registry reference = an escape route where the user has complete control).
+    ///   (No version resolution or registry reference = an escape route where the user has complete control).
     /// - `registry`: Public registry cache. If so, this will be correct for the npm package version.
-    /// Thanks to this path, the version can proceed without waiting for the release of mycoder.
+    ///   Thanks to this path, the version can proceed without waiting for the release of mycoder.
     /// - If neither is present, [`Self::command`] (built-in catalog = default value verified by mycoder).
     ///
     /// `env` **adds the setting to the end of any route** (I don't want to replace the command, but I want to change the environment,
@@ -1576,7 +1577,7 @@ impl AgentKind {
     /// Resolve the startup command for this agent (embedded catalog only).
     /// Search order: PATH → managed deployment of mycoder → existing npm cache → npx fallback with reserved managed deployment.
     ///
-/// Use [`Self::resolve_command`] to view settings and registry.
+    /// Use [`Self::resolve_command`] to view settings and registry.
     pub fn command(&self, cwd: impl Into<PathBuf>) -> Option<AgentCommand> {
         let cwd = cwd.into();
         let extra: Vec<String> = self.extra_args.iter().map(|arg| arg.to_string()).collect();
@@ -2522,7 +2523,7 @@ pub struct SessionPreferences {
     /// Presets for how to create a session (Chat mode/`docs/CHAT.md` §5). `session/new` and
     /// Put the same `_meta` on **both** of `session/load` — if only one is used, the setting will be removed from the resumed conversation.
     pub preset: preset::SessionPreset,
-/// Pass the history played by `session/load` as [`AgentEvent::HistoryReplayed`] (O15).
+    /// Pass the history played by `session/load` as [`AgentEvent::HistoryReplayed`] (O15).
     /// Displayed only when past conversations on the agent side (such as those created with CLI) are opened with mycoder. The usual restart
     /// The transcript is in the DB, so discard the playback (don't upload it twice).
     pub replay_history: bool,
@@ -2990,7 +2991,7 @@ async fn run_session_attempt(
                             update = update => match update {
                                 // Play history. The state is flushed, and the text is folded (when using replay_history) or thrown away.
                                 Ok(replayed) => {
-                                    forward_replayed_state(replayed, &event_tx, replay_log.as_mut())
+                                    forward_replayed_state(replayed, event_tx, replay_log.as_mut())
                                         .await;
                                     continue;
                                 }
@@ -3000,7 +3001,7 @@ async fn run_session_attempt(
                         }
                     };
                     while let Some(Ok(replayed)) = session.read_update().now_or_never() {
-                        forward_replayed_state(replayed, &event_tx, replay_log.as_mut()).await;
+                        forward_replayed_state(replayed, event_tx, replay_log.as_mut()).await;
                     }
                     match loaded {
                         Ok(loaded) => {
@@ -3025,7 +3026,7 @@ async fn run_session_attempt(
                                 &login_choices,
                                 &mut *command_rx,
                                 &mut deferred,
-                                &event_tx,
+                                event_tx,
                             )
                             .await?
                             {
@@ -3070,7 +3071,7 @@ async fn run_session_attempt(
                                     &login_choices,
                                     &mut *command_rx,
                                     &mut deferred,
-                                    &event_tx,
+                                    event_tx,
                                 )
                                 .await?
                                 {
@@ -3129,7 +3130,7 @@ async fn run_session_attempt(
                 use futures::future::FutureExt as _;
                 let params = SteerParams {
                     session_id: session_id_text.clone(),
-                    prompt: prompt_blocks(text, images, accepts_images, &event_tx),
+                    prompt: prompt_blocks(text, images, accepts_images, event_tx),
                     meta: serde_json::json!({"steering": {"idleBehavior": "promptRequired"}}),
                 };
                 match acp::UntypedMessage::new(STEER_METHOD, params) {
@@ -3263,7 +3264,7 @@ async fn run_session_attempt(
                         };
                         match idle_event {
                             IdleEvent::Update(Ok(message)) => {
-                                handle_session_message(message, &event_tx).await?;
+                                handle_session_message(message, event_tx).await?;
                                 continue;
                             }
                             // Insertion response sent at turn close. Even if there is a waiting period, it is already
@@ -3276,8 +3277,8 @@ async fn run_session_attempt(
                                     event_tx.unbounded_send(AgentEvent::SessionLost).ok();
                                     break;
                                 }
-                                steering.settle(response, &event_tx);
-                                steering.release_waiting(&event_tx);
+                                steering.settle(response, event_tx);
+                                steering.release_waiting(event_tx);
                                 continue;
                             }
                             IdleEvent::Update(Err(error)) => {
@@ -3296,7 +3297,7 @@ async fn run_session_attempt(
                                 // Delete any updates that arrived just before closing (conversation names, etc.) without missing them, then fold.
                                 while let Some(Ok(message)) = session.read_update().now_or_never() {
                                     if let Err(error) =
-                                        handle_session_message(message, &event_tx).await
+                                        handle_session_message(message, event_tx).await
                                     {
                                         eprintln!("Unable to process update immediately before disconnect: {error}");
                                     }
@@ -3321,7 +3322,7 @@ async fn run_session_attempt(
                             &login_choices,
                             &mut *command_rx,
                             &mut deferred,
-                            &event_tx,
+                            event_tx,
                         )
                         .await?
                         {
@@ -3418,7 +3419,7 @@ async fn run_session_attempt(
                 let prompt_response = connection
                     .send_request(v1::PromptRequest::new(
                         session_id.clone(),
-                        prompt_blocks(prompt, images, accepts_images, &event_tx),
+                        prompt_blocks(prompt, images, accepts_images, event_tx),
                     ))
                     .block_task()
                     .fuse();
@@ -3495,7 +3496,7 @@ async fn run_session_attempt(
                                 event_tx.unbounded_send(AgentEvent::SessionLost).ok();
                                 return Ok(Attempt::Finished);
                             }
-                            steering.settle(response, &event_tx);
+                            steering.settle(response, event_tx);
                             // Send the next item you were waiting for (still in turn).
                             if let Some((id, text, images)) = steering.waiting.pop_front() {
                                 steering.in_flight = Some(id);
@@ -3516,7 +3517,7 @@ async fn run_session_attempt(
                                 event_tx.unbounded_send(AgentEvent::SessionLost).ok();
                                 return Ok(Attempt::Finished);
                             }
-                            steering.release_waiting(&event_tx);
+                            steering.release_waiting(event_tx);
                             event_tx
                                 .unbounded_send(AgentEvent::Failed(error.to_string()))
                                 .ok();
@@ -3527,7 +3528,7 @@ async fn run_session_attempt(
                         TurnEvent::PromptFinished(Ok(_)) | TurnEvent::PromptFinished(Err(_))
                             if restarting =>
                         {
-                            steering.release_waiting(&event_tx);
+                            steering.release_waiting(event_tx);
                             if let Some(resend) = resend {
                                 deferred.push_front(resend);
                             }
@@ -3553,7 +3554,7 @@ async fn run_session_attempt(
                             }
                             // Inserts that have not yet been sent will not be sent in the closed turn (the UI will resend them).
                             // Waiting for a response will arrive while waiting.
-                            steering.release_waiting(&event_tx);
+                            steering.release_waiting(event_tx);
                             event_tx
                                 .unbounded_send(AgentEvent::TurnEnded { reason: end })
                                 .ok();
@@ -3574,7 +3575,7 @@ async fn run_session_attempt(
                                 event_tx.unbounded_send(AgentEvent::SessionLost).ok();
                                 return Ok(Attempt::Finished);
                             }
-                            steering.release_waiting(&event_tx);
+                            steering.release_waiting(event_tx);
                             event_tx
                                 .unbounded_send(AgentEvent::Failed(error.to_string()))
                                 .ok();
@@ -3592,7 +3593,7 @@ async fn run_session_attempt(
                     };
                     // Handle notifications (text, tools, status) and requests (authority confirmation, elicitation). The request is
                     // Do not return until a response = turn is correctly blocked (agent side is also waiting).
-                    let sink = if restarting { &discard_tx } else { &event_tx };
+                    let sink = if restarting { &discard_tx } else { event_tx };
                     let report = handle_session_message(update, sink).await?;
                     let Some(report) = report.filter(|_| watch_connectors && !restarting) else {
                         continue;
@@ -4560,7 +4561,8 @@ for line in sys.stdin:
                 ..Default::default()
             };
             let mut spec = CommandSpec::new("codex-acp", "/tmp");
-            super::apply_codex_launch_model(&codex, &preferences, &mut spec).expect("Leave as default");
+            super::apply_codex_launch_model(&codex, &preferences, &mut spec)
+                .expect("Leave as default");
             assert!(spec.env.is_empty());
         }
         let preferences = SessionPreferences {
@@ -4575,7 +4577,8 @@ for line in sys.stdin:
             connection: Some(glm_for_claude_code()),
             ..preferences.clone()
         };
-        super::apply_codex_launch_model(&codex, &connected, &mut spec).expect("Keep connection settings");
+        super::apply_codex_launch_model(&codex, &connected, &mut spec)
+            .expect("Keep connection settings");
         assert!(spec.env.is_empty());
         for invalid in ["not json", "[]", "null", "\"private-config-value\""] {
             let mut spec = CommandSpec::new("codex-acp", "/tmp").envs([("CODEX_CONFIG", invalid)]);
@@ -4999,10 +5002,7 @@ for line in sys.stdin:
         if let Some(resolved) = claude().resolve_command(".", None, None) {
             let spec = resolved.args.join(" ");
             if spec.contains("claude-agent-acp") {
-                assert!(
-                    spec.contains("0.73.0"),
-                    "Built-in version not used: {spec}"
-                );
+                assert!(spec.contains("0.73.0"), "Built-in version not used: {spec}");
             }
         }
     }
@@ -5067,7 +5067,10 @@ for line in sys.stdin:
         assert_eq!(fields[0].options.len(), 2);
         assert_eq!(fields[0].options[0].value, "a");
         assert_eq!(fields[0].options[0].title, "Plan A");
-        assert_eq!(fields[0].options[0].description.as_deref(), Some("Description A"));
+        assert_eq!(
+            fields[0].options[0].description.as_deref(),
+            Some("Description A")
+        );
 
         // Enum (single selection without title) is also supported = the value becomes the display name as is.
         let enum_schema: v1::ElicitationSchema = serde_json::from_value(json!({
@@ -5126,8 +5129,13 @@ for line in sys.stdin:
             }
         }))
         .expect("Can parse schema");
-        let fields = simplify_elicitation_form(&schema).expect("You can also ask questions with the Other column.");
-        assert_eq!(fields.len(), 1, "The Other field does not count as a selection field.");
+        let fields = simplify_elicitation_form(&schema)
+            .expect("You can also ask questions with the Other column.");
+        assert_eq!(
+            fields.len(),
+            1,
+            "The Other field does not count as a selection field."
+        );
         assert_eq!(fields[0].name, "question_0");
         assert_eq!(fields[0].label, "How to show PDF");
         assert_eq!(fields[0].options.len(), 2);
@@ -5168,7 +5176,8 @@ for line in sys.stdin:
             }
         }))
         .expect("Can parse schema");
-        let multi_fields = simplify_elicitation_form(&multi).expect("Multiple selection also supported");
+        let multi_fields =
+            simplify_elicitation_form(&multi).expect("Multiple selection also supported");
         assert_eq!(multi_fields.len(), 1);
         assert!(multi_fields[0].multi, "Mark as multiple selection");
         assert_eq!(
@@ -6313,7 +6322,8 @@ for line in sys.stdin:
             resume: Some("prev-1".into()),
             ..SessionPreferences::default()
         };
-        let received = echoed_session_params(resumed, true).expect("python3 has been confirmed above");
+        let received =
+            echoed_session_params(resumed, true).expect("python3 has been confirmed above");
         assert_eq!(received["method"], "session/load", "{received}");
         assert_eq!(received["meta"], expected, "{received}");
     }
@@ -6493,7 +6503,8 @@ for line in sys.stdin:
             resume: Some("prev-1".into()),
             ..SessionPreferences::default()
         };
-        let (report, _) = connection_report(true, resumed, None).expect("python3 has been confirmed above");
+        let (report, _) =
+            connection_report(true, resumed, None).expect("python3 has been confirmed above");
         assert_eq!(
             report["seen"],
             serde_json::json!([
@@ -6507,7 +6518,7 @@ for line in sys.stdin:
     }
 
     /// If the agent declines `providers/set`, do not open the session (without sending `session/new`)
-/// Return with [`connections::ProviderRejected`] — silently do not run under the agent's own login.
+    /// Return with [`connections::ProviderRejected`] — silently do not run under the agent's own login.
     #[test]
     fn a_rejected_provider_keeps_the_session_closed() {
         let script = AGENT_THAT_REPORTS_CONNECTION
@@ -6594,7 +6605,8 @@ for line in sys.stdin:
             ),
             ..SessionPreferences::default()
         };
-        let (report, _) = connection_report(true, opencode, None).expect("python3 has been confirmed above");
+        let (report, _) =
+            connection_report(true, opencode, None).expect("python3 has been confirmed above");
         assert_eq!(
             report["seen"],
             serde_json::json!(["initialize", "session/new", "session/prompt"]),
@@ -7002,10 +7014,16 @@ for line in sys.stdin:
             .expect("Can be retrieved by display name (ignoring case)");
         assert_eq!(by_name.config_id, "model");
         assert_eq!(by_name.value, ConfigValue::Id("claude-opus-5".into()));
-        assert!(!by_name.is_current, "Target to send because it is different from current");
+        assert!(
+            !by_name.is_current,
+            "Target to send because it is different from current"
+        );
         let by_id = find_config_choice(&configs, ConfigCategory::Model, "CLAUDE-FABLE-5")
             .expect("You can also subtract with value_id");
-        assert!(by_id.is_current, "If it is the same as current, do not send");
+        assert!(
+            by_id.is_current,
+            "If it is the same as current, do not send"
+        );
         assert!(
             find_config_choice(&configs, ConfigCategory::Model, "claude-sonnet-5").is_none(),
             "If the request is not in the advertisement, select None (agent default)"
@@ -7037,7 +7055,11 @@ for line in sys.stdin:
         ]))
         .expect("Can be read as ACP");
         let configs = map_config_options(&advertised);
-        assert_eq!(configs.len(), 3, "Don't throw away boolean either: {configs:?}");
+        assert_eq!(
+            configs.len(),
+            3,
+            "Don't throw away boolean either: {configs:?}"
+        );
         assert_eq!(configs[0].category, ConfigCategory::Mode);
         assert_eq!(
             configs[1].choices()[0].description.as_deref(),
@@ -7060,7 +7082,7 @@ for line in sys.stdin:
         assert_eq!(
             fast.value_from_stored("opus"),
             None,
-            "Do not read values ​​that do not match the type."
+            "Do not read values that do not match the type."
         );
         assert_eq!(
             configs[1].value_from_stored("opus"),
@@ -7491,7 +7513,9 @@ for line in sys.stdin:
                     .expect("cancel");
                 read_until(event_rx, seen, is_turn_end).await;
                 command_tx
-                    .unbounded_send(SessionCommand::Prompt("After all, fix README as well.".into()))
+                    .unbounded_send(SessionCommand::Prompt(
+                        "After all, fix README as well.".into(),
+                    ))
                     .expect("resend");
                 read_until(event_rx, seen, is_turn_end).await;
             },
@@ -7571,7 +7595,9 @@ for line in sys.stdin:
                 })
                 .await;
                 command_tx
-                    .unbounded_send(SessionCommand::Prompt("Sentences that didn't arrive in time".into()))
+                    .unbounded_send(SessionCommand::Prompt(
+                        "Sentences that didn't arrive in time".into(),
+                    ))
                     .expect("resend");
                 read_until(event_rx, seen, is_turn_end).await;
             },
@@ -7902,7 +7928,9 @@ for line in sys.stdin:
         let started = std::time::Instant::now();
         let result = futures::executor::block_on(connect_and_initialize(&command));
         let elapsed = started.elapsed();
-        let error = result.expect_err("Silent hang results in a timeout error (does not result in an infinite wait)");
+        let error = result.expect_err(
+            "Silent hang results in a timeout error (does not result in an infinite wait)",
+        );
         assert!(
             format!("{error:#}").contains("does not respond"),
             "The reason appears in the UI: {error}"
@@ -7944,8 +7972,10 @@ for line in sys.stdin:
     fn live_prompt() {
         let cwd = std::env::current_dir().expect("cwd");
         let command = AgentCommand::claude(&cwd).expect("claude-agent-acp is missing from PATH");
-        let result =
-            futures::executor::block_on(prompt_once(&command, "1 1? Please answer with numbers only."));
+        let result = futures::executor::block_on(prompt_once(
+            &command,
+            "1 1? Please answer with numbers only.",
+        ));
         println!("prompt response: {result:?}");
         let text = result.expect("prompt succeeds");
         assert!(!text.trim().is_empty(), "response is not empty");
@@ -7962,7 +7992,8 @@ for line in sys.stdin:
         let (event_tx, mut event_rx) = mpsc::unbounded();
         prompt_tx
             .unbounded_send(SessionCommand::Prompt(
-                "Answer 5 multiples of 3 in descending order, separated by commas only.".to_string(),
+                "Answer 5 multiples of 3 in descending order, separated by commas only."
+                    .to_string(),
             ))
             .expect("send");
         drop(prompt_tx); // Close the send handle → run_session will end after this turn
@@ -7994,8 +8025,12 @@ for line in sys.stdin:
                         }
                         AgentEvent::RateLimits(limits) => eprintln!("[rate limits] {limits:?}"),
                         AgentEvent::Connectors(report) => eprintln!("[connectors] {report:?}"),
-                        AgentEvent::ConnectorsReconnecting => eprintln!("[connectors] wake up again"),
-                        AgentEvent::ConnectorsUnavailable => eprintln!("[connectors] can't connect"),
+                        AgentEvent::ConnectorsReconnecting => {
+                            eprintln!("[connectors] wake up again")
+                        }
+                        AgentEvent::ConnectorsUnavailable => {
+                            eprintln!("[connectors] can't connect")
+                        }
                         AgentEvent::TurnUsage(tokens) => eprintln!("[turn usage] {tokens:?}"),
                         AgentEvent::Modes { modes, current } => {
                             eprintln!("[modes] current={current} available={modes:?}")
@@ -8167,7 +8202,10 @@ for line in sys.stdin:
             let [AgentEvent::ToolStarted(started)] = events.as_slice() else {
                 panic!("ToolStarted one: {events:?}");
             };
-            assert!(started.parent.is_none(), "If there is no parent's mark, it is a normal procedure.");
+            assert!(
+                started.parent.is_none(),
+                "If there is no parent's mark, it is a normal procedure."
+            );
         }
     }
 

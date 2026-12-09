@@ -139,7 +139,7 @@ mod tests {
         assert_eq!(
             font_families_from(&settings::Settings::default()),
             ui::FontFamilies::default(),
-"the default is the bundled font"
+            "the default is the bundled font"
         );
         let settings = settings::Settings {
             ui_font_family: "Inter".to_string(),
@@ -192,7 +192,11 @@ mod tests {
             workspace.commit_font(1, cx);
             assert_eq!(settings::get(cx).code_font_family, "Test Mono");
             workspace.commit_font(0, cx);
-            assert_eq!(settings::get(cx).code_font_family, "", "first entry = restore default");
+            assert_eq!(
+                settings::get(cx).code_font_family,
+                "",
+                "first entry = restore default"
+            );
         });
         let _ = std::fs::remove_dir_all(&root);
     }

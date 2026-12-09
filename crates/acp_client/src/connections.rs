@@ -365,7 +365,10 @@ impl std::fmt::Display for Refusal {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Refusal::Protocol { needed } => {
-                write!(formatter, "agent that only accepts {needed:?}-compatible endpoints")
+                write!(
+                    formatter,
+                    "agent that only accepts {needed:?}-compatible endpoints"
+                )
             }
             Refusal::OnlyDeepSeek => {
                 write!(
@@ -374,7 +377,10 @@ impl std::fmt::Display for Refusal {
                 )
             }
             Refusal::NotAnOpenCodeProvider => {
-                write!(formatter, "connection that doesn't match a built-in OpenCode provider")
+                write!(
+                    formatter,
+                    "connection that doesn't match a built-in OpenCode provider"
+                )
             }
             Refusal::CustomUrlForOpenCode => {
                 write!(

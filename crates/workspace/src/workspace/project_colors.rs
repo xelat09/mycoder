@@ -150,7 +150,10 @@ mod tests {
         assert!(colors_close(colors[3], palette(3)));
         for (left, first) in colors.iter().enumerate() {
             for second in colors.iter().skip(left + 1) {
-                assert!(!colors_close(*first, *second), "two identical colors were assigned");
+                assert!(
+                    !colors_close(*first, *second),
+                    "two identical colors were assigned"
+                );
             }
         }
     }
@@ -227,7 +230,10 @@ mod tests {
 
         // First run: assigned by order and baked into the DB right away.
         let first = colors_of(vec![project_a.clone(), project_b.clone()], &storage, cx);
-        assert!(!colors_close(first[0], first[1]), "started with two identical colors");
+        assert!(
+            !colors_close(first[0], first[1]),
+            "started with two identical colors"
+        );
         let stored_a = storage
             .project_color(LOCAL_SCOPE, &project_a.to_string_lossy())
             .unwrap()

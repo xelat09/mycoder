@@ -90,7 +90,6 @@ fn pty_starts_a_shell_and_delivers_its_output() {
         working_directory: None,
         drain_on_exit: true,
         env,
-        ..Default::default()
     };
     let window_size = WindowSize {
         num_lines: size.lines as u16,
@@ -99,9 +98,10 @@ fn pty_starts_a_shell_and_delivers_its_output() {
         cell_height: 16,
     };
 
-    let pty = tty::new(&options, window_size, 0).expect("Could not create the PTY (ConPTY / posix_openpt)");
-    let event_loop =
-        EventLoop::new(term.clone(), listener, pty, true, false).expect("Could not create the EventLoop");
+    let pty = tty::new(&options, window_size, 0)
+        .expect("Could not create the PTY (ConPTY / posix_openpt)");
+    let event_loop = EventLoop::new(term.clone(), listener, pty, true, false)
+        .expect("Could not create the EventLoop");
     let notifier = Notifier(event_loop.channel());
     let io_thread = event_loop.spawn();
 

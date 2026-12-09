@@ -3,6 +3,8 @@
 //! ARCHITECTURE §4: the command palette, file finder and project switcher all ride on this Picker.
 //! It holds a list of [`PickerItem`]s and reports confirm/cancel via [`PickerEvent`]
 //! (the host interprets the ids). Colors are used only in the positions allowed by UI-SPEC §1.3 (selected face = accent-dim).
+// Clippy baseline: type_complexity: GPUI callbacks and protocol payloads intentionally carry wide tuple types.
+#![allow(clippy::type_complexity)]
 
 /// Font settings (UI and code, O27). Pull names from here instead of hardcoding them.
 mod density;
@@ -15,9 +17,9 @@ pub mod scroll;
 pub use density::{row_height, row_padding, RowDensity};
 pub use fonts::{code_font, ui_font, FontFamilies};
 pub use scroll::{
-    on_scroll_actions, scrollbar, scrollbar_horizontal, ScrollLineDown, ScrollLineUp,
-    ScrollPageDown, ScrollPageUp, ScrollTarget, ScrollToBottom, ScrollToTop, ScrollbarState,
-    DelegateTarget, PAGE_OVERLAP,
+    on_scroll_actions, scrollbar, scrollbar_horizontal, DelegateTarget, ScrollLineDown,
+    ScrollLineUp, ScrollPageDown, ScrollPageUp, ScrollTarget, ScrollToBottom, ScrollToTop,
+    ScrollbarState, PAGE_OVERLAP,
 };
 
 use gpui::{
@@ -799,7 +801,7 @@ pub fn rank_items(query: &str, items: &[PickerItem]) -> Vec<usize> {
                 .map(|score| (index, score.saturating_add(item.boost)))
         })
         .collect();
-    scored.sort_by(|a, b| b.1.cmp(&a.1));
+    scored.sort_by_key(|a| std::cmp::Reverse(a.1));
     scored.into_iter().map(|(index, _)| index).collect()
 }
 
@@ -977,6 +979,9 @@ mod tests {
     fn contiguous_scores_higher_than_scattered() {
         let contiguous = fuzzy_score("main", "main.rs").unwrap();
         let scattered = fuzzy_score("main", "m-a-i-n.rs").unwrap();
-        assert!(contiguous > scattered, "Consecutive matches score higher than scattered ones");
+        assert!(
+            contiguous > scattered,
+            "Consecutive matches score higher than scattered ones"
+        );
     }
 }

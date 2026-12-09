@@ -47,7 +47,7 @@ pub(crate) enum ConflictSide {
 }
 
 /// Is this a marker line (seven in a row as in `<<<<<<<`, followed by whitespace or end of line)? Returns the trailing name.
-fn marker<'a>(line: &'a str, character: char) -> Option<&'a str> {
+fn marker(line: &str, character: char) -> Option<&str> {
     let line = line.trim_end_matches(['\n', '\r']);
     let rest = line.strip_prefix(&character.to_string().repeat(7))?;
     if rest.is_empty() {
@@ -321,7 +321,7 @@ enum InProgress {
 }
 
 impl Workspace {
-/// Recount conflicts in the active editor (only when the version changed, from `on_editor_changed`).
+    /// Recount conflicts in the active editor (only when the version changed, from `on_editor_changed`).
     pub(crate) fn refresh_conflicts(
         &mut self,
         editor: &Entity<EditorView>,
@@ -359,7 +359,7 @@ impl Workspace {
         self.refresh_conflict_view(cx);
     }
 
-/// Active editor and its conflicts (`None` if absent or before recounting).
+    /// Active editor and its conflicts (`None` if absent or before recounting).
     fn active_conflicts(&self) -> Option<(Entity<EditorView>, Rc<[ConflictBlock]>)> {
         let editor = self.active_editor()?;
         let cache = self.chrome.conflicts.as_ref()?;
@@ -367,13 +367,13 @@ impl Workspace {
             .then(|| (editor, cache.blocks.clone()))
     }
 
-/// Resolve the conflict at the caret (else after it, else the first) with `side` (band button / palette).
+    /// Resolve the conflict at the caret (else after it, else the first) with `side` (band button / palette).
     pub(crate) fn resolve_conflict(&mut self, side: ConflictSide, cx: &mut Context<Self>) {
         self.replace_conflict(conflict_at, |text, block| resolution(text, block, side), cx);
     }
 
-/// Replace the conflict shown by the side-by-side surface (not the caret's conflict). Even if F8 or ⌃G inside the field moves
-/// the main caret, resolve what is being shown. Do nothing if the copy is stale.
+    /// Replace the conflict shown by the side-by-side surface (not the caret's conflict). Even if F8 or ⌃G inside the field moves
+    /// the main caret, resolve what is being shown. Do nothing if the copy is stale.
     fn replace_shown_conflict(
         &mut self,
         make: impl FnOnce(&str, &ConflictBlock) -> String,
@@ -400,8 +400,8 @@ impl Workspace {
         );
     }
 
-/// Replace the conflict chosen by `pick` (conflict order and caret → index) with `make`'s text, markers included
-/// (one edit). Move the caret to the replacement.
+    /// Replace the conflict chosen by `pick` (conflict order and caret → index) with `make`'s text, markers included
+    /// (one edit). Move the caret to the replacement.
     fn replace_conflict(
         &mut self,
         pick: impl FnOnce(&[ConflictBlock], usize) -> Option<usize>,
@@ -427,14 +427,14 @@ impl Workspace {
             (block.whole.clone(), make(&view.buffer().text(), block))
         };
         editor.update(cx, |view, cx| {
-            view.replace_ranges(&[range.clone()], &text, cx);
+            view.replace_ranges(std::slice::from_ref(&range), &text, cx);
             view.select_byte_range(range.start..range.start, cx);
         });
         self.refresh_conflicts(&editor, cx);
         cx.notify();
     }
 
-/// Go to the next conflict (after the caret, wrapping to the top).
+    /// Go to the next conflict (after the caret, wrapping to the top).
     pub(crate) fn next_conflict(&mut self, cx: &mut Context<Self>) {
         let Some((editor, blocks)) = self.active_conflicts() else {
             let color = self.accent();
@@ -457,8 +457,8 @@ impl Workspace {
         }
     }
 
-/// "Next" on the side-by-side surface: move the caret to the conflict after the one shown (wrapping to the top). Not the one after
-/// the caret but **the one after what is shown** (even if the caret is before the first conflict, one step advances to the second).
+    /// "Next" on the side-by-side surface: move the caret to the conflict after the one shown (wrapping to the top). Not the one after
+    /// the caret but **the one after what is shown** (even if the caret is before the first conflict, one step advances to the second).
     fn show_next_conflict(&mut self, cx: &mut Context<Self>) {
         let Some((editor, blocks)) = self.active_conflicts() else {
             return;
@@ -477,7 +477,7 @@ impl Workspace {
         }
     }
 
-/// Band's "Compare side by side" / palette "Merge: Compare Conflicts Side by Side".
+    /// Band's "Compare side by side" / palette "Merge: Compare Conflicts Side by Side".
     pub(crate) fn show_conflict_side_by_side(
         &mut self,
         _: &ShowConflictSideBySide,
@@ -516,10 +516,10 @@ impl Workspace {
         cx.notify();
     }
 
-/// A surface whose original editor is gone (another tab opened, closed, or project switched) or which has no conflict left to show.
-/// Not painted and closed before the next paint ([`Self::process_pending_shell_effects`]).
-/// There are many ways to leave a tab (selecting, opening, closing, switching projects) and not all of them refresh the copy,
-/// so the showing side checks it.
+    /// A surface whose original editor is gone (another tab opened, closed, or project switched) or which has no conflict left to show.
+    /// Not painted and closed before the next paint ([`Self::process_pending_shell_effects`]).
+    /// There are many ways to leave a tab (selecting, opening, closing, switching projects) and not all of them refresh the copy,
+    /// so the showing side checks it.
     pub(crate) fn conflict_view_is_stale(&self) -> bool {
         self.chrome.conflict_view.as_ref().is_some_and(|view| {
             view.shown.is_none()
@@ -527,7 +527,7 @@ impl Workspace {
         })
     }
 
-/// Close (Esc, outside, close button, or conflict gone). Return focus to the editor.
+    /// Close (Esc, outside, close button, or conflict gone). Return focus to the editor.
     pub(crate) fn close_conflict_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.chrome.conflict_view.take().is_none() {
             return;
@@ -539,7 +539,7 @@ impl Workspace {
         cx.notify();
     }
 
-/// Buttons on the side-by-side surface: same resolution as the band (or next), then show the next conflict. Close if none left.
+    /// Buttons on the side-by-side surface: same resolution as the band (or next), then show the next conflict. Close if none left.
     pub(crate) fn conflict_view_act(
         &mut self,
         act: ConflictViewAct,
@@ -591,12 +591,12 @@ impl Workspace {
         }
     }
 
-/// Refresh the copy while open (the caret's conflict changed or the buffer changed). If the shown conflict changed, refill the
-/// result field with the current side (otherwise keep the in-progress edit).
+    /// Refresh the copy while open (the caret's conflict changed or the buffer changed). If the shown conflict changed, refill the
+    /// result field with the current side (otherwise keep the in-progress edit).
     ///
-/// Close if moved to another tab or the conflict vanished (rewritten outside). This has no window, so focus returns to the editor
-/// on the next paint (leaving it open would refill the field on return and lose the in-progress edit, while focus stayed in the
-/// editor below and neither Esc nor ⌘⏎ reached it).
+    /// Close if moved to another tab or the conflict vanished (rewritten outside). This has no window, so focus returns to the editor
+    /// on the next paint (leaving it open would refill the field on return and lose the in-progress edit, while focus stayed in the
+    /// editor below and neither Esc nor ⌘⏎ reached it).
     fn refresh_conflict_view(&mut self, cx: &mut Context<Self>) {
         let Some(opened_for) = self.chrome.conflict_view.as_ref().map(|view| view.editor) else {
             return;
@@ -628,7 +628,7 @@ impl Workspace {
         cx.notify();
     }
 
-/// Copy of the conflict at the caret (else after it, else first; read the whole file only once).
+    /// Copy of the conflict at the caret (else after it, else first; read the whole file only once).
     fn conflict_snapshot(&self, cx: &App) -> Option<ShownConflict> {
         let (editor, blocks) = self.active_conflicts()?;
         let view = editor.read(cx);
@@ -664,8 +664,8 @@ impl Workspace {
         }
     }
 
-/// One side-by-side surface (center of screen, 86% wide, 86% high): columns for current / base / incoming, result field below,
-/// and the same buttons as the band.
+    /// One side-by-side surface (center of screen, 86% wide, 86% high): columns for current / base / incoming, result field below,
+    /// and the same buttons as the band.
     pub(crate) fn render_conflict_view(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         if self.conflict_view_is_stale() {
             return None;
@@ -1208,7 +1208,7 @@ mod tests {
 
     const THREE_WAY: &str = "<<<<<<< HEAD\nlet x = 1;\n||||||| base\nlet x = 0;\n=======\nlet x = 2;\n>>>>>>> feature/x\n";
 
-/// Also pick up base (common ancestor) if diff3 markers (`|||||||`) exist. Absent for two-way markers.
+    /// Also pick up base (common ancestor) if diff3 markers (`|||||||`) exist. Absent for two-way markers.
     #[test]
     fn the_base_comes_from_diff3_markers() {
         let block = &parse_conflicts(THREE_WAY)[0];
@@ -1221,8 +1221,8 @@ mod tests {
         assert_eq!(parse_conflicts(TWO_WAY)[0].base, None);
     }
 
-/// Compare side by side (O19): show current / base / incoming for the caret's conflict; buttons resolve like the band and
-/// show the next conflict, closing when none are left. If there are no conflicts, notify without opening.
+    /// Compare side by side (O19): show current / base / incoming for the caret's conflict; buttons resolve like the band and
+    /// show the next conflict, closing when none are left. If there are no conflicts, notify without opening.
     #[gpui::test]
     fn conflicts_can_be_compared_side_by_side(cx: &mut gpui::TestAppContext) {
         let root =
@@ -1277,7 +1277,10 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         workspace.update_in(cx, |workspace, window, cx| {
             workspace.conflict_view_act(ConflictViewAct::Resolve(ConflictSide::Ours), window, cx);
-            assert!(workspace.chrome.conflict_view.is_none(), "closes when none are left");
+            assert!(
+                workspace.chrome.conflict_view.is_none(),
+                "closes when none are left"
+            );
             let editor = workspace.active_editor().expect("editor");
             assert_eq!(
                 editor.read(cx).plain_text(),
@@ -1419,7 +1422,10 @@ mod tests {
                 .expect("reopened");
             result.update(cx, |editor, cx| editor.set_plain_text("", cx));
             workspace.conflict_view_act(ConflictViewAct::ResolveWithResult, window, cx);
-            assert!(workspace.chrome.conflict_view.is_none(), "closes when none are left");
+            assert!(
+                workspace.chrome.conflict_view.is_none(),
+                "closes when none are left"
+            );
             let editor = workspace.active_editor().expect("editor");
             assert_eq!(
                 editor.read(cx).plain_text(),
@@ -1481,9 +1487,17 @@ mod tests {
                 "caret is before the first conflict"
             );
             workspace.conflict_view_act(ConflictViewAct::Next, window, cx);
-            assert_eq!(shown(workspace), Some((2, 2)), "one step reaches the second");
+            assert_eq!(
+                shown(workspace),
+                Some((2, 2)),
+                "one step reaches the second"
+            );
             workspace.conflict_view_act(ConflictViewAct::Next, window, cx);
-            assert_eq!(shown(workspace), Some((1, 2)), "after the last wraps to the first");
+            assert_eq!(
+                shown(workspace),
+                Some((1, 2)),
+                "after the last wraps to the first"
+            );
             // Keep showing the first while moving only the main caret into the second conflict (as F8 / ⌃G would).
             let editor = workspace.active_editor().expect("editor");
             let second = content.rfind("<<<<<<<").expect("second") + 3;
@@ -1508,7 +1522,10 @@ mod tests {
                 editor.read(cx).plain_text(),
                 "head\nfn a() {}\nlet z = 9;\nfn b() {}\nlet x = 2;\n"
             );
-            assert!(workspace.chrome.conflict_view.is_none(), "closes when none are left");
+            assert!(
+                workspace.chrome.conflict_view.is_none(),
+                "closes when none are left"
+            );
         });
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1530,7 +1547,10 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.run_until_parked();
         workspace.update_in(cx, |workspace, window, cx| {
-            assert!(workspace.chrome.conflict_view.is_none(), "closes on the next paint");
+            assert!(
+                workspace.chrome.conflict_view.is_none(),
+                "closes on the next paint"
+            );
             let merge = workspace
                 .tabs
                 .iter()
@@ -1888,7 +1908,7 @@ mod tests {
         let text = format!("{TWO_WAY}{TWO_WAY}");
         let blocks = parse_conflicts(&text);
         assert_eq!(blocks.len(), 2);
-            assert_eq!(conflict_at(&blocks, 0), Some(0), "before → first");
+        assert_eq!(conflict_at(&blocks, 0), Some(0), "before → first");
         assert_eq!(
             conflict_at(&blocks, blocks[0].whole.start + 3),
             Some(0),

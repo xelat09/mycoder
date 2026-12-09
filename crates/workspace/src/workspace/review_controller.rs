@@ -362,7 +362,10 @@ mod tests {
             assert!(!review.read(cx).send_menu_open());
 
             // Closing the chosen thread itself means no send; reopen the menu so it can be chosen again.
-            let thread_id = chosen.thread.clone().expect("recipient with an existing thread");
+            let thread_id = chosen
+                .thread
+                .clone()
+                .expect("recipient with an existing thread");
             let index = panel
                 .read(cx)
                 .thread_position(&thread_id)

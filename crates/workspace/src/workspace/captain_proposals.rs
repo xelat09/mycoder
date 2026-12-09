@@ -376,7 +376,9 @@ impl Workspace {
             let _ = workspace.update(cx, |workspace, cx| {
                 match rows {
                     Ok(rows) => workspace.restore_proposal_rows(rows, cx),
-                    Err(error) => eprintln!("breakdown proposal's interrupted row cannot be restored: {error:#}"),
+                    Err(error) => eprintln!(
+                        "breakdown proposal's interrupted row cannot be restored: {error:#}"
+                    ),
                 }
                 match proposals {
                     Ok(records) => {
@@ -2147,14 +2149,20 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(tasks.len(), 2);
-        assert_eq!(tasks[0].title, "Typo README", "leading and trailing spaces are trimmed");
+        assert_eq!(
+            tasks[0].title, "Typo README",
+            "leading and trailing spaces are trimmed"
+        );
         assert_eq!(
             tasks[0].agent.as_deref(),
             Some("Codex"),
             "falls back to the display name when addressed by id"
         );
         assert_eq!(tasks[1].scope.as_deref(), Some("calc.py and tests/"));
-        assert_eq!(note.as_deref(), Some("Bundle implementation and tests into one Task"));
+        assert_eq!(
+            note.as_deref(),
+            Some("Bundle implementation and tests into one Task")
+        );
 
         assert!(arguments(serde_json::json!({ "tasks": [] })).is_err());
         assert!(arguments(serde_json::json!({})).is_err());
@@ -2245,7 +2253,8 @@ mod tests {
         {
             return None;
         }
-        std::fs::write(repo.join("calc.py"), "def add(a, b):\n    return a + b\n").expect("I can write");
+        std::fs::write(repo.join("calc.py"), "def add(a, b):\n    return a + b\n")
+            .expect("I can write");
         git_in(&repo, &["add", "-A"]);
         git_in(&repo, &["commit", "-qm", "initial"]);
         let settings = base.join("settings.json");
@@ -2392,7 +2401,9 @@ mod tests {
 
     /// Ledger events for a Task: `(number of ⚑ attributions, number of created events)`.
     fn ledger_counts(storage: &storage::Storage, task_id: &str) -> (usize, usize) {
-        let events = storage.load_task_events(task_id).expect("can read the ledger");
+        let events = storage
+            .load_task_events(task_id)
+            .expect("can read the ledger");
         let attributions = events
             .iter()
             .filter(|event| event.kind == CAPTAIN_TASK_EVENT)
@@ -2676,7 +2687,11 @@ mod tests {
             .storage
             .load_proposal_rows(&proposal_id)
             .expect("Can read");
-        assert_eq!(rows.len(), 1, "rows whose marker is removed are not recorded: {rows:?}");
+        assert_eq!(
+            rows.len(),
+            1,
+            "rows whose marker is removed are not recorded: {rows:?}"
+        );
         assert_eq!(rows[0].status, ProposalRowStatus::Succeeded);
         assert_eq!(rows[0].branch.as_deref(), Some("task/rope-buffer"));
         let task_id = rows[0].task_id.clone().expect("Task of id");
@@ -2766,7 +2781,11 @@ mod tests {
         // Restart.
         let (second, cx) = open_window(cx, &scratch, "after");
         let shown = proposal_rows_shown(&second, cx);
-        assert_eq!(shown.len(), 2, "row 1 (finished) does not appear: {shown:?}");
+        assert_eq!(
+            shown.len(),
+            2,
+            "row 1 (finished) does not appear: {shown:?}"
+        );
         assert_eq!(shown[0].0, 1);
         assert!(
             matches!(&shown[0].1, CreationStage::Failed(reason) if !reason.is_empty()),
@@ -2999,7 +3018,11 @@ mod tests {
                 "setup passed, so it returns from failure"
             );
         });
-        assert_eq!(task_branches(&scratch.repo).len(), 2, "does not recreate the Task");
+        assert_eq!(
+            task_branches(&scratch.repo).len(),
+            2,
+            "does not recreate the Task"
+        );
         std::fs::remove_dir_all(&scratch.base).ok();
     }
 

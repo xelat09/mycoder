@@ -304,7 +304,10 @@ mod tests {
         assert_eq!(preferences.mcp_servers, vec![mycoder_server()]);
         assert!(preferences.preset.strict_mcp);
         assert_eq!(preferences.preset.setting_sources, Some(Vec::new()));
-        assert_eq!(preferences.preset.tools, None, "don't narrow built-in tools");
+        assert_eq!(
+            preferences.preset.tools, None,
+            "don't narrow built-in tools"
+        );
         assert_eq!(
             preferences.preset.env["ENABLE_CLAUDEAI_MCP_SERVERS"],
             "false"

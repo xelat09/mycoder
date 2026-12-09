@@ -227,10 +227,10 @@ fn install_package(
     npm: &Npm,
     environment: &BTreeMap<String, String>,
 ) -> Result<PathBuf> {
-    std::fs::create_dir_all(&root)?;
+    std::fs::create_dir_all(root)?;
     let staging = tempfile::Builder::new()
         .prefix("install-")
-        .tempdir_in(&root)?;
+        .tempdir_in(root)?;
     std::fs::write(staging.path().join("package.json"), r#"{"private":true}"#)?;
     let mut child = npm
         .command()
@@ -266,17 +266,17 @@ fn install_package(
     };
     anyhow::ensure!(status.success(), "npm install: {status}");
     anyhow::ensure!(
-        installed_entry(staging.path(), &package, &bin).is_some(),
+        installed_entry(staging.path(), package, bin).is_some(),
         "\u{5c0e}\u{5165}\u{3057}\u{305f}\u{5b9f}\u{884c}\u{30d5}\u{30a1}\u{30a4}\u{30eb}\u{3092}\u{691c}\u{8a3c}\u{3067}\u{304d}\u{306a}\u{3044}"
     );
-    if let Err(error) = std::fs::rename(staging.path(), &directory) {
+    if let Err(error) = std::fs::rename(staging.path(), directory) {
         // Use the finished product only if another mycoder process published the same version first.
         anyhow::ensure!(
-            installed_entry(&directory, &package, &bin).is_some(),
+            installed_entry(directory, package, bin).is_some(),
             "\u{5c0e}\u{5165}\u{5148}\u{3092}\u{78ba}\u{5b9a}\u{3067}\u{304d}\u{306a}\u{3044}: {error}"
         );
     }
-    let entry = installed_entry(&directory, &package, &bin).context("No implementation results")?;
+    let entry = installed_entry(directory, package, bin).context("No implementation results")?;
     remove_stale_versions(root, package, directory);
     Ok(entry)
 }
@@ -522,7 +522,7 @@ fn installed_entry(directory: &Path, package: &str, bin: &str) -> Option<PathBuf
     let bins = manifest.get("bin")?;
     let relative = bins.as_str().or_else(|| bins.get(bin)?.as_str())?;
     // paths::canonicalize removes the Windows verbatim form (`\\?\C:\…`) = the path passed to the node becomes a normal form.
-    let entry = paths::canonicalize(&package_dir.join(relative)).ok()?;
+    let entry = paths::canonicalize(package_dir.join(relative)).ok()?;
     if !entry.starts_with(paths::canonicalize(&package_dir).ok()?) {
         return None;
     }
@@ -630,7 +630,10 @@ printf '%s' 'console.log("adapter")' > node_modules/adapter/index.js
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        assert!(!running.exists(), "The used version disappears by cleaning.");
+        assert!(
+            !running.exists(),
+            "The used version disappears by cleaning."
+        );
         assert!(current.is_dir());
         assert!(
             !lock_path(&running).exists(),
@@ -658,7 +661,10 @@ printf '%s' 'console.log("adapter")' > node_modules/adapter/index.js
             std::thread::sleep(std::time::Duration::from_millis(20));
             leased = VersionLease::take(&removing);
         }
-        assert!(leased.is_some(), "Once the lock is released, you can mark it.");
+        assert!(
+            leased.is_some(),
+            "Once the lock is released, you can mark it."
+        );
     }
 
     /// Cleaning leaves the version in `keep` and the current version of another package, and cleans up the traces of deletions that stopped along the way and the marks with no version.
@@ -688,8 +694,14 @@ printf '%s' 'console.log("adapter")' > node_modules/adapter/index.js
         assert!(codex.is_dir());
         assert!(claude.is_dir());
         assert!(!old_codex.exists());
-        assert!(!interrupted.exists(), "Erase the traces of stopped deletions");
-        assert!(!orphan_lock.exists(), "Erase the mark that does not have a version");
+        assert!(
+            !interrupted.exists(),
+            "Erase the traces of stopped deletions"
+        );
+        assert!(
+            !orphan_lock.exists(),
+            "Erase the mark that does not have a version"
+        );
         assert!(
             installing.is_dir(),
             "\u{5c0e}\u{5165}\u{9014}\u{4e2d}\u{306e}\u{30c7}\u{30a3}\u{30ec}\u{30af}\u{30c8}\u{30ea}\u{306f}\u{6383}\u{9664}\u{306e}\u{5bfe}\u{8c61}\u{306b}\u{3057}\u{306a}\u{3044}\u{ff08}\u{5c0e}\u{5165}\u{306e}\u{5074}\u{304c}\u{7247}\u{4ed8}\u{3051}\u{308b}\u{ff09}"

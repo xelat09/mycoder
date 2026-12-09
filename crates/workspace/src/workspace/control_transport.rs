@@ -166,7 +166,8 @@ mod tests {
             let mut line = String::new();
             reader.read_line(&mut line).expect("can read request");
             let stream = reader.get_mut();
-            writeln!(stream, "{{\"ok\":true,\"echo\":{}}}", line.trim()).expect("can write response");
+            writeln!(stream, "{{\"ok\":true,\"echo\":{}}}", line.trim())
+                .expect("can write response");
             let _ = stream.flush();
         });
 

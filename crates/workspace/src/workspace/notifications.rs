@@ -21,6 +21,7 @@ pub(crate) enum ToastAction {
     /// Opens full text that does not fit in the toast (e.g. git hook output) in a read-only tab.
     OpenDetails { title: SharedString, text: String },
     /// Opens a page when clicked (release notes, O45 / H17). `label` is the text at the right of the toast.
+    #[allow(dead_code)] // Reserved for release-note / O45 / H17 toast links; no producer yet.
     OpenUrl { url: String, label: SharedString },
 }
 
@@ -641,7 +642,6 @@ impl Workspace {
     }
 
     /// A toast that opens a page when clicked (shown longer because it takes time to read).
-
     fn push_toast_entry(
         &mut self,
         text: SharedString,

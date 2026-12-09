@@ -21,7 +21,7 @@ pub(crate) struct ChatThreadState {
     pub(crate) pinned: bool,
 }
 
-    /// One row of the list (painted by workspace in the left column).
+/// One row of the list (painted by workspace in the left column).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChatRow {
     pub id: String,
@@ -1626,14 +1626,22 @@ mod tests {
                 .as_ref()
                 .expect("confirmation card");
             assert_eq!(pending.chat_grantable, vec![note.clone()]);
-            assert_eq!(pending.options.len(), 3, "do not thin out choices, to preserve indices");
+            assert_eq!(
+                pending.options.len(),
+                3,
+                "do not thin out choices, to preserve indices"
+            );
             panel.respond_permission(active, 0, cx);
             assert_eq!(
                 panel.threads[active].chat.as_ref().unwrap().write_grants,
                 vec![note.clone()]
             );
         });
-        assert_eq!(answers.try_recv().ok(), Some(1), "answer with Allow (this time only)");
+        assert_eq!(
+            answers.try_recv().ok(),
+            Some(1),
+            "answer with Allow (this time only)"
+        );
 
         // No asking the second time.
         let (event, mut answers) = edit_request(&note);
@@ -1681,15 +1689,16 @@ mod tests {
                 .iter()
                 .find(|row| row.id == id)
                 .expect("list row");
-            assert_eq!(
-                row.activity, None,
-                "a closed chat has no agent"
-            );
+            assert_eq!(row.activity, None, "a closed chat has no agent");
             panel.open_chat(&id, cx);
             let thread = &panel.threads[panel.active];
             assert_eq!(thread.id, id);
             let chat = thread.chat.as_ref().expect("Chat state");
-            assert_eq!(chat.dir.as_ref(), Some(&dir), "cwd is the same path as before");
+            assert_eq!(
+                chat.dir.as_ref(),
+                Some(&dir),
+                "cwd is the same path as before"
+            );
             assert_eq!(chat.write_grants, vec![note.clone()]);
             assert_eq!(
                 thread.context,
@@ -1827,7 +1836,10 @@ mod tests {
 
             assert_eq!(panel.stop_idle_agents(cx), 1);
             assert!(panel.threads[0].command_tx.is_none());
-            assert!(!panel.threads[0].entries.is_empty(), "the conversation remains");
+            assert!(
+                !panel.threads[0].entries.is_empty(),
+                "the conversation remains"
+            );
             assert_eq!(
                 panel.chat_rows()[0].activity,
                 None,

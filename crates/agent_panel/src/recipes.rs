@@ -153,7 +153,11 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
         let folder = root.join(".mycoder/recipes");
         std::fs::create_dir_all(folder.join("nested")).expect("can create");
-        std::fs::write(folder.join("review.md"), "# Read and give feedback\nRead the diff").expect("can write");
+        std::fs::write(
+            folder.join("review.md"),
+            "# Read and give feedback\nRead the diff",
+        )
+        .expect("can write");
         std::fs::write(folder.join("audit.md"), "Check the dependencies").expect("can write");
         std::fs::write(folder.join("notes.txt"), "not md").expect("can write");
         let recipes = load_recipes(&LocalHost, &root);

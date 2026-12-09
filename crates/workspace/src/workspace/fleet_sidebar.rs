@@ -1978,8 +1978,14 @@ mod tests {
             for slot in &mut workspace.project_sessions.projects {
                 slot.task_space.repository_id = "repo".to_string();
             }
-            for index in 1..=4 {
-                workspace.project_sessions.projects[index].task_space.kind = SpaceKind::Task;
+            for slot in workspace
+                .project_sessions
+                .projects
+                .iter_mut()
+                .skip(1)
+                .take(4)
+            {
+                slot.task_space.kind = SpaceKind::Task;
             }
             workspace.switch_project(0, window, cx);
             let ids: Vec<SpaceId> = workspace
@@ -2193,7 +2199,10 @@ mod tests {
             task_row_matches(&row, "oauth tests"),
             "words may be in different fields"
         );
-        assert!(!task_row_matches(&row, "oauth payment"), "all words are required");
+        assert!(
+            !task_row_matches(&row, "oauth payment"),
+            "all words are required"
+        );
     }
 
     /// Captain tokens (FLEET §5.6): the Captain bar shows only the Captain thread's tokens (not the integration target's
@@ -2327,8 +2336,14 @@ mod tests {
             workspace.project_sessions.projects[0]
                 .task_space
                 .repository_id = key.clone();
-            for index in 1..=3 {
-                let slot = &mut workspace.project_sessions.projects[index];
+            for (index, slot) in workspace
+                .project_sessions
+                .projects
+                .iter_mut()
+                .enumerate()
+                .skip(1)
+                .take(3)
+            {
                 slot.task_space.kind = SpaceKind::Task;
                 slot.task_space.repository_id = key.clone();
                 slot.task_space.title = SharedString::from(format!("task{index}"));
@@ -2344,7 +2359,10 @@ mod tests {
             workspace.switch_project(0, window, cx); // rail = a
             let (integration, rows, _) = workspace.fleet_sidebar_rows(cx);
             let (integration_index, ..) = integration.expect("integration row appears");
-            assert_eq!(integration_index, 0, "integration target is not mixed with Task rows");
+            assert_eq!(
+                integration_index, 0,
+                "integration target is not mixed with Task rows"
+            );
             assert_eq!(rows.len(), 3, "only this repository's Tasks, 3 rows");
             for (offset, row) in rows.iter().enumerate() {
                 let index = offset + 1;
@@ -2364,7 +2382,10 @@ mod tests {
             workspace.switch_project(4, window, cx);
             let (integration, rows, _) = workspace.fleet_sidebar_rows(cx);
             assert_eq!(integration.map(|(index, ..)| index), Some(4));
-            assert!(rows.is_empty(), "other repositories' Tasks are not mixed in");
+            assert!(
+                rows.is_empty(),
+                "other repositories' Tasks are not mixed in"
+            );
 
             // Typing in the filter field updates the query and filters rows (O21).
             workspace.switch_project(0, window, cx);

@@ -46,8 +46,8 @@ impl Rng {
 /// Building blocks for random text. No `\r` (to keep the LineType::LF line-reconstruction
 /// invariant straightforward; CRLF-specific behavior is covered by editor_core's unit tests).
 const FRAGMENTS: &[&str] = &[
-    "a", "b", "Z", "0", "_", " ", " ", "\n", "\n", "é", "※", "※€", "🦀", "𝄞", "()", "{", "\"",
-    "'", "//", "…", "fn ", "let x",
+    "a", "b", "Z", "0", "_", " ", " ", "\n", "\n", "é", "※", "※€", "🦀", "𝄞", "()", "{", "\"", "'",
+    "//", "…", "fn ", "let x",
 ];
 
 fn random_text(rng: &mut Rng, max_pieces: usize) -> String {

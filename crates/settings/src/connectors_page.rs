@@ -118,7 +118,7 @@ impl SettingsView {
             .filter(|connector| {
                 settings
                     .connectors
-                    .get(&service_key(&connector))
+                    .get(&service_key(connector))
                     .is_none_or(|setting| setting.enabled)
             })
             .count();
@@ -151,9 +151,9 @@ impl SettingsView {
                 .spawn(async move {
                     let claude = std::thread::spawn(acp_client::connector::probe_claude_connectors);
                     let codex = acp_client::connector::probe_codex_connectors(&codex_env);
-                    let claude = claude.join().unwrap_or_else(|_| {
-                        Err(anyhow::anyhow!("Claude connection check exited"))
-                    });
+                    let claude = claude
+                        .join()
+                        .unwrap_or_else(|_| Err(anyhow::anyhow!("Claude connection check exited")));
                     match (claude, codex) {
                         (Ok(mut services), Ok(apps)) => {
                             services.extend(apps);
@@ -373,7 +373,7 @@ impl SettingsView {
     ) -> impl IntoElement {
         let theme = self.theme.clone();
         let name = connector.name.clone();
-        let setting = settings.connectors.get(&service_key(&connector));
+        let setting = settings.connectors.get(&service_key(connector));
         let enabled = setting.is_none_or(|setting| setting.enabled);
         let connected = connector.state == ConnectorState::Connected;
         let dimmed = !connected || !enabled;

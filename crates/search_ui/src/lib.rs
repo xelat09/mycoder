@@ -1,6 +1,8 @@
 //! Project search panel. This crate is intentionally independent from the workspace shell.
 //! The query row is a real `EditorView` (IME, caret, paste and selection all work); the panel
 //! only owns the search state and the result list.
+// Clippy baseline: too_many_arguments: view-construction helpers stay explicit rather than hiding arguments in a struct.
+#![allow(clippy::too_many_arguments)]
 
 use editor_view::{
     Backspace, Cancel, EditorView, InsertNewline, MoveDown, MoveUp, Newline, Outdent, Paste,

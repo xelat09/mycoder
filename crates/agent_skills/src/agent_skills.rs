@@ -486,8 +486,8 @@ pub enum InstallOutcome {
 /// Place `desired` in `path`. If there is a file with different contents, overwrite only when `force`
 /// (It's caller's job to notify before overwriting: CLI sees `Refused` and guides `--force`).
 pub fn install_stub(path: &Path, desired: &str, force: bool) -> Result<InstallOutcome> {
-    let state = read_stub_state(path, desired)
-        .with_context(|| format!("Can't read {}", path.display()))?;
+    let state =
+        read_stub_state(path, desired).with_context(|| format!("Can't read {}", path.display()))?;
     match state {
         StubState::Current => return Ok(InstallOutcome::Unchanged),
         StubState::Outdated | StubState::Foreign if !force => {

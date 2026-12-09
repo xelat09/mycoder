@@ -1202,7 +1202,10 @@ mod tests {
             "the key does not appear in settings.json: {text}"
         );
         view.update(cx, |view, cx| {
-            assert!(view.connection_editor.is_none(), "close after a successful save");
+            assert!(
+                view.connection_editor.is_none(),
+                "close after a successful save"
+            );
             let settings = get(cx);
             let setting = settings
                 .connections
@@ -1210,7 +1213,10 @@ mod tests {
                 .expect("add using the template id");
             assert_eq!(setting.base_url, "https://api.z.ai/api/anthropic");
             assert_eq!(setting.protocol, ConnectionProtocol::Anthropic);
-            assert_eq!(setting.name, None, "do not write it if the template name is kept");
+            assert_eq!(
+                setting.name, None,
+                "do not write it if the template name is kept"
+            );
             assert_eq!(
                 view.connection_keys.get("zai-coding-plan"),
                 Some(&KeyState::Present)

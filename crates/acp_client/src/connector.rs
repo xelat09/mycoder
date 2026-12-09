@@ -204,7 +204,7 @@ fn bundled_binaries(home: &std::path::Path) -> Vec<PathBuf> {
             }
         }
     }
-    found.sort_by(|left, right| right.0.cmp(&left.0));
+    found.sort_by_key(|left| std::cmp::Reverse(left.0));
     found.into_iter().map(|(_, binary)| binary).collect()
 }
 
@@ -512,7 +512,10 @@ mod tests {
             !is_settled(&[], Duration::from_secs(1)),
             "has not been fetched yet"
         );
-        assert!(is_settled(&[], EMPTY_GRACE), "empty after waiting really means none");
+        assert!(
+            is_settled(&[], EMPTY_GRACE),
+            "empty after waiting really means none"
+        );
         assert!(!is_settled(
             &[connector(ConnectorState::Pending)],
             Duration::from_secs(1)

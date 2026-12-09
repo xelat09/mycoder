@@ -594,7 +594,9 @@ impl Workspace {
                     let edit = edit.clone();
                     workspace.apply_workspace_edit(&edit, cx);
                 } else {
-                    eprintln!("code action: no applicable edit (command-only is unsupported in v1)");
+                    eprintln!(
+                        "code action: no applicable edit (command-only is unsupported in v1)"
+                    );
                 }
             });
         })

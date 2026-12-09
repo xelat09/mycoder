@@ -727,7 +727,7 @@ impl Workspace {
         let digest = status
             .digest
             .clone()
-            .unwrap_or_else(|| SharedString::from(activity_label(activity)));
+            .unwrap_or_else(|| activity_label(activity));
         let sub_line = |text: SharedString, text_color: Hsla| {
             div()
                 .pl(px(21.))
@@ -1197,10 +1197,13 @@ mod tests {
                 session._watch = None;
                 session._watch_pump = None;
             }
-            for index in 0..projects.len() {
-                let panel = workspace.project_sessions.sessions[index]
-                    .agent_panel
-                    .clone();
+            for session in workspace
+                .project_sessions
+                .sessions
+                .iter()
+                .take(projects.len())
+            {
+                let panel = session.agent_panel.clone();
                 panel.update(cx, |panel, cx| {
                     panel.new_thread(cx);
                     panel.new_thread(cx);
@@ -1283,10 +1286,8 @@ mod tests {
                 session._watch = None;
                 session._watch_pump = None;
             }
-            for index in 0..2 {
-                let panel = workspace.project_sessions.sessions[index]
-                    .agent_panel
-                    .clone();
+            for session in workspace.project_sessions.sessions.iter().take(2) {
+                let panel = session.agent_panel.clone();
                 panel.update(cx, |panel, cx| {
                     panel.new_thread(cx);
                     panel.new_thread(cx);

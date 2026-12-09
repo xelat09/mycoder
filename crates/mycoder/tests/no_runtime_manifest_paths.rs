@@ -171,7 +171,10 @@ fn build_time_paths_are_never_opened_at_runtime() {
 #[test]
 fn every_allowance_states_a_reason() {
     for (path, _, reason) in ALLOWED {
-        assert!(reason.len() > 20, "{path} allowance reason is too short: {reason:?}");
+        assert!(
+            reason.len() > 20,
+            "{path} allowance reason is too short: {reason:?}"
+        );
     }
 }
 
@@ -192,7 +195,10 @@ fn the_detector_itself_catches_the_bug_it_is_meant_to_catch() {
     let inline = r#"
         include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/mascot/", $name)).as_slice()
     "#;
-    assert!(runtime_uses(inline).is_empty(), "false positive on embedding");
+    assert!(
+        runtime_uses(inline).is_empty(),
+        "false positive on embedding"
+    );
 
     // Should pass: split across lines (`load_fonts` in main.rs).
     let wrapped = r#"

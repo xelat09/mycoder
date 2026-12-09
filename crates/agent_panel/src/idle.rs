@@ -254,7 +254,10 @@ mod tests {
                 "stop even right after use if quiet"
             );
             assert_eq!(panel.stoppable_agent_count(), 0);
-            assert!(panel.threads[1].command_tx.is_some(), "don't stop a running thread");
+            assert!(
+                panel.threads[1].command_tx.is_some(),
+                "don't stop a running thread"
+            );
             assert!(
                 panel.threads[2].command_tx.is_some(),
                 "don't stop conversations that can't be resumed"
@@ -283,7 +286,10 @@ mod tests {
 
             assert!(panel.threads[0].can_compact());
             assert_eq!(panel.stop_idle_agents(cx), 2);
-            assert!(panel.threads[0].command_tx.is_none(), "the valve stopped it");
+            assert!(
+                panel.threads[0].command_tx.is_none(),
+                "the valve stopped it"
+            );
             assert!(
                 panel.threads[0].can_compact(),
                 "stopping keeps the id, so the next send resumes and /compact stays available"

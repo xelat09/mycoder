@@ -15,6 +15,8 @@
 //! keys) or `u64` (autoincrement rows); values are JSON (serde). `NULL` columns are `None`
 //! fields (never 0, R08). Autoincrement ids live as counters in the `meta` table, bumped in
 //! the same write transaction as the insert (the `last_insert_rowid()` equivalent).
+// Clippy baseline: should_implement_trait: these `from_str` helpers intentionally return `Option`, not `FromStr::Result`.
+#![allow(clippy::should_implement_trait)]
 
 use anyhow::{Context as _, Result};
 #[allow(unused_imports)] // `begin_read` resolves through this trait in the test module
@@ -542,7 +544,8 @@ fn write_blob(blobs_dir: &Path, content: &str) -> Result<String> {
         // Temporary file → rename (never leave a partially written blob).
         let temp = dir.join(format!("{hash}.tmp"));
         std::fs::write(&temp, content).with_context(|| format!("failed to write blob: {hash}"))?;
-        std::fs::rename(&temp, &path).with_context(|| format!("failed to finalize blob: {hash}"))?;
+        std::fs::rename(&temp, &path)
+            .with_context(|| format!("failed to finalize blob: {hash}"))?;
     }
     Ok(hash)
 }
@@ -629,36 +632,44 @@ fn sha256_hex(bytes: &[u8]) -> String {
     h.iter().map(|word| format!("{word:08x}")).collect()
 }
 
-
 // ── redb tables (one per former SQL table) ──────────────────────────────────────────
 
-pub(crate) const WINDOW_SESSIONS: TableDefinition<&str, &str> = TableDefinition::new("window_sessions");
+pub(crate) const WINDOW_SESSIONS: TableDefinition<&str, &str> =
+    TableDefinition::new("window_sessions");
 pub(crate) const HOT_EXIT: TableDefinition<&[u8], &str> = TableDefinition::new("hot_exit");
 pub(crate) const THREADS: TableDefinition<&str, &str> = TableDefinition::new("threads");
 pub(crate) const TURNS: TableDefinition<u64, &str> = TableDefinition::new("turns");
 /// Secondary index: `thread_id \0 u64be(turn id)` → unit, so per-thread scans keep id order.
-pub(crate) const TURNS_BY_THREAD: TableDefinition<&[u8], ()> = TableDefinition::new("turns_by_thread");
+pub(crate) const TURNS_BY_THREAD: TableDefinition<&[u8], ()> =
+    TableDefinition::new("turns_by_thread");
 pub(crate) const TURN_USAGE: TableDefinition<u64, &str> = TableDefinition::new("turn_usage");
-pub(crate) const THREAD_SESSIONS: TableDefinition<&str, &str> = TableDefinition::new("thread_sessions");
+pub(crate) const THREAD_SESSIONS: TableDefinition<&str, &str> =
+    TableDefinition::new("thread_sessions");
 pub(crate) const THREAD_PAST_SESSIONS: TableDefinition<&str, &str> =
     TableDefinition::new("thread_past_sessions");
-pub(crate) const THREAD_CUSTOM_NAMES: TableDefinition<&str, u64> = TableDefinition::new("thread_custom_names");
+pub(crate) const THREAD_CUSTOM_NAMES: TableDefinition<&str, u64> =
+    TableDefinition::new("thread_custom_names");
 pub(crate) const THREAD_MUTES: TableDefinition<&str, u64> = TableDefinition::new("thread_mutes");
 pub(crate) const THREAD_UNSEEN: TableDefinition<&str, u64> = TableDefinition::new("thread_unseen");
 pub(crate) const THREAD_CHATS: TableDefinition<&str, &str> = TableDefinition::new("thread_chats");
 pub(crate) const CHECKPOINTS: TableDefinition<u64, &str> = TableDefinition::new("checkpoints");
 /// `u64be(checkpoint id) \0 path` → content hash (empty string = file did not exist).
-pub(crate) const CHECKPOINT_FILES: TableDefinition<&[u8], &str> = TableDefinition::new("checkpoint_files");
+pub(crate) const CHECKPOINT_FILES: TableDefinition<&[u8], &str> =
+    TableDefinition::new("checkpoint_files");
 /// `scope \0 path` → 0xRRGGBB.
-pub(crate) const PROJECT_COLORS: TableDefinition<&[u8], u64> = TableDefinition::new("project_colors");
-pub(crate) const LOCAL_PROJECTS: TableDefinition<&str, &str> = TableDefinition::new("local_projects");
+pub(crate) const PROJECT_COLORS: TableDefinition<&[u8], u64> =
+    TableDefinition::new("project_colors");
+pub(crate) const LOCAL_PROJECTS: TableDefinition<&str, &str> =
+    TableDefinition::new("local_projects");
 pub(crate) const TASK_SPACES: TableDefinition<&str, &str> = TableDefinition::new("task_spaces");
 /// `task id \0 depends-on id` → unit (per-task prefix scans return deps sorted).
 pub(crate) const TASK_DEPS: TableDefinition<&[u8], ()> = TableDefinition::new("task_deps");
 pub(crate) const TASK_PARENTS: TableDefinition<&str, &str> = TableDefinition::new("task_parents");
 pub(crate) const TASK_EVENTS: TableDefinition<u64, &str> = TableDefinition::new("task_events");
-pub(crate) const CAPTAIN_CURSORS: TableDefinition<&str, u64> = TableDefinition::new("captain_cursors");
-pub(crate) const CAPTAIN_PROPOSALS: TableDefinition<&str, &str> = TableDefinition::new("captain_proposals");
+pub(crate) const CAPTAIN_CURSORS: TableDefinition<&str, u64> =
+    TableDefinition::new("captain_cursors");
+pub(crate) const CAPTAIN_PROPOSALS: TableDefinition<&str, &str> =
+    TableDefinition::new("captain_proposals");
 /// `proposal id \0 u64be(row index)` → row record.
 pub(crate) const CAPTAIN_PROPOSAL_ROWS: TableDefinition<&[u8], &str> =
     TableDefinition::new("captain_proposal_rows");
@@ -761,7 +772,11 @@ impl TaskSpaceRow {
             base_oid: task.base_oid.clone(),
             head_oid: task.head_oid.clone(),
             result_summary: task.result_summary.clone(),
-            created_at: if task.created_at > 0 { task.created_at } else { now },
+            created_at: if task.created_at > 0 {
+                task.created_at
+            } else {
+                now
+            },
             updated_at: now,
         }
     }
@@ -971,10 +986,7 @@ fn scan_prefix(
 }
 
 /// Advance an autoincrement counter in the open write transaction and return the new id.
-fn next_id(
-    meta: &mut redb::Table<'_, &'static str, u64>,
-    name: &str,
-) -> Result<u64> {
+fn next_id(meta: &mut redb::Table<'_, &'static str, u64>, name: &str) -> Result<u64> {
     let next = meta.get(name)?.map(|value| value.value()).unwrap_or(0) + 1;
     meta.insert(name, next)?;
     Ok(next)
@@ -999,7 +1011,12 @@ fn initialize_schema(db: &Database) -> Result<()> {
         ] {
             txn.open_table(*table).context("schema init table")?;
         }
-        for table in [&THREAD_CUSTOM_NAMES, &THREAD_MUTES, &THREAD_UNSEEN, &CAPTAIN_CURSORS] {
+        for table in [
+            &THREAD_CUSTOM_NAMES,
+            &THREAD_MUTES,
+            &THREAD_UNSEEN,
+            &CAPTAIN_CURSORS,
+        ] {
             txn.open_table(*table).context("schema init table")?;
         }
         for table in [&HOT_EXIT, &CHECKPOINT_FILES] {
@@ -1008,13 +1025,15 @@ fn initialize_schema(db: &Database) -> Result<()> {
         for table in [&TURNS_BY_THREAD, &TASK_DEPS] {
             txn.open_table(*table).context("schema init table")?;
         }
-        for table in [&PROJECT_COLORS] {
+        {
+            let table = &PROJECT_COLORS;
             txn.open_table(*table).context("schema init table")?;
         }
         for table in [&TURNS, &TURN_USAGE, &TASK_EVENTS, &CHECKPOINTS] {
             txn.open_table(*table).context("schema init table")?;
         }
-        txn.open_table(CAPTAIN_PROPOSAL_ROWS).context("schema init table")?;
+        txn.open_table(CAPTAIN_PROPOSAL_ROWS)
+            .context("schema init table")?;
         let mut meta = txn.open_table(META).context("schema init meta")?;
         meta.insert("schema_version", 1).context("schema version")?;
     }
@@ -1125,7 +1144,9 @@ impl Storage {
             let txn = db.begin_write().context("hot_exit write")?;
             {
                 let mut table = txn.open_table(HOT_EXIT).context("hot_exit table")?;
-                table.remove(key.as_slice()).context("failed to delete hot_exit")?;
+                table
+                    .remove(key.as_slice())
+                    .context("failed to delete hot_exit")?;
             }
             txn.commit().context("hot_exit commit")
         })
@@ -1159,7 +1180,9 @@ impl Storage {
                     .map(|(key, _)| key.value().to_vec())
                     .collect();
                 for key in keys {
-                    table.remove(key.as_slice()).context("failed to clear hot_exit")?;
+                    table
+                        .remove(key.as_slice())
+                        .context("failed to clear hot_exit")?;
                 }
             }
             txn.commit().context("hot_exit commit")
@@ -1229,7 +1252,8 @@ impl Storage {
             for row in deps.iter().context("failed to read task_deps")? {
                 let (key, _) = row.context("failed to get task_deps row")?;
                 let (task_id, depends_on) = parse_key2(key.value())?;
-                if let Some((record, _)) = result.iter_mut().find(|(record, _)| record.id == task_id)
+                if let Some((record, _)) =
+                    result.iter_mut().find(|(record, _)| record.id == task_id)
                 {
                     record.depends_on.push(depends_on);
                 }
@@ -1237,15 +1261,16 @@ impl Storage {
             let parents = txn.open_table(TASK_PARENTS).context("task_parents table")?;
             for row in parents.iter().context("failed to read task_parents")? {
                 let (task_id, parent) = row.context("failed to get task_parents row")?;
-                if let Some((record, _)) =
-                    result.iter_mut().find(|(record, _)| record.id == task_id.value())
+                if let Some((record, _)) = result
+                    .iter_mut()
+                    .find(|(record, _)| record.id == task_id.value())
                 {
                     record.parent = Some(parent.value().to_string());
                 }
             }
             let mut records: Vec<TaskSpaceRecord> =
                 result.into_iter().map(|(record, _)| record).collect();
-            records.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+            records.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
             Ok(records)
         })
     }
@@ -1315,7 +1340,9 @@ impl Storage {
                     .map(|(key, _)| key.value().to_vec())
                     .collect();
                 for key in stale {
-                    table.remove(key.as_slice()).context("failed to delete task_deps")?;
+                    table
+                        .remove(key.as_slice())
+                        .context("failed to delete task_deps")?;
                 }
                 for dep in &depends_on {
                     table
@@ -1379,7 +1406,10 @@ impl Storage {
             let txn = db.begin_read().context("task_events read")?;
             let table = txn.open_table(TASK_EVENTS).context("task_events table")?;
             let mut result = Vec::new();
-            for row in table.range(since_id + 1..).context("failed to read task_events (delta)")? {
+            for row in table
+                .range(since_id + 1..)
+                .context("failed to read task_events (delta)")?
+            {
                 let (id, value) = row.context("failed to get task_events row")?;
                 if result.len() as i64 >= limit {
                     break;
@@ -1403,7 +1433,11 @@ impl Storage {
             let txn = db.begin_read().context("task_events read")?;
             let table = txn.open_table(TASK_EVENTS).context("task_events table")?;
             let mut result = Vec::new();
-            for row in table.iter().context("failed to read task_events (cross-task)")?.rev() {
+            for row in table
+                .iter()
+                .context("failed to read task_events (cross-task)")?
+                .rev()
+            {
                 let (id, value) = row.context("failed to get task_events row")?;
                 if result.len() as i64 >= limit {
                     break;
@@ -1467,7 +1501,9 @@ impl Storage {
         let repository_id = repository_id.to_string();
         self.run(move |db| {
             let txn = db.begin_read().context("captain_cursors read")?;
-            let table = txn.open_table(CAPTAIN_CURSORS).context("captain_cursors table")?;
+            let table = txn
+                .open_table(CAPTAIN_CURSORS)
+                .context("captain_cursors table")?;
             let cursor = table
                 .get(repository_id.as_str())
                 .context("failed to read captain_cursors")?
@@ -1483,7 +1519,9 @@ impl Storage {
         self.run(move |db| {
             let txn = db.begin_write().context("captain_cursors write")?;
             {
-                let mut table = txn.open_table(CAPTAIN_CURSORS).context("captain_cursors table")?;
+                let mut table = txn
+                    .open_table(CAPTAIN_CURSORS)
+                    .context("captain_cursors table")?;
                 if let Some(current) = table
                     .get(repository_id.as_str())
                     .context("failed to read captain_cursors")?
@@ -1525,7 +1563,10 @@ impl Storage {
             let proposals = txn
                 .open_table(CAPTAIN_PROPOSALS)
                 .context("captain_proposals table")?;
-            for row in proposals.iter().context("failed to read captain_proposals")? {
+            for row in proposals
+                .iter()
+                .context("failed to read captain_proposals")?
+            {
                 let (id, value) = row.context("failed to get captain_proposals row")?;
                 let proposal: ProposalRowData = de(value.value())?;
                 task_repo
@@ -1534,7 +1575,10 @@ impl Storage {
             }
             let events = txn.open_table(TASK_EVENTS).context("task_events table")?;
             let mut result = Vec::new();
-            for row in events.range(since_id + 1..).context("failed to read repository ledger delta")? {
+            for row in events
+                .range(since_id + 1..)
+                .context("failed to read repository ledger delta")?
+            {
                 let (id, value) = row.context("failed to get task_events row")?;
                 if result.len() as i64 >= cap {
                     break;
@@ -1571,7 +1615,10 @@ impl Storage {
                     .open_table(CAPTAIN_PROPOSALS)
                     .context("captain_proposals table")?;
                 table
-                    .insert(proposal.id.as_str(), json(&ProposalRowData::from_record(&proposal)).as_str())
+                    .insert(
+                        proposal.id.as_str(),
+                        json(&ProposalRowData::from_record(&proposal)).as_str(),
+                    )
                     .context("failed to insert captain_proposals")?;
                 let mut events = txn.open_table(TASK_EVENTS).context("task_events table")?;
                 let mut meta = txn.open_table(META).context("meta table")?;
@@ -1635,7 +1682,10 @@ impl Storage {
         outcome: &str,
         rows: &[usize],
     ) -> Result<i64> {
-        anyhow::ensure!(status != ProposalStatus::Pending, "cannot revert to pending");
+        anyhow::ensure!(
+            status != ProposalStatus::Pending,
+            "cannot revert to pending"
+        );
         anyhow::ensure!(
             status == ProposalStatus::Approved || rows.is_empty(),
             "a rejected proposal has no rows to create"
@@ -1650,7 +1700,10 @@ impl Storage {
                     .open_table(CAPTAIN_PROPOSALS)
                     .context("captain_proposals table")?;
                 let mut proposal: ProposalRowData = {
-                    let Some(existing) = table.get(id.as_str()).context("failed to read captain_proposals")? else {
+                    let Some(existing) = table
+                        .get(id.as_str())
+                        .context("failed to read captain_proposals")?
+                    else {
                         return Err(anyhow::Error::new(ProposalNotPending {
                             id: id.clone(),
                             missing: true,
@@ -1717,7 +1770,10 @@ impl Storage {
             let txn = db.begin_read().context("task_events read")?;
             let table = txn.open_table(TASK_EVENTS).context("task_events table")?;
             let mut seen = std::collections::BTreeSet::new();
-            for row in table.iter().context("failed to read task_events (by kind)")? {
+            for row in table
+                .iter()
+                .context("failed to read task_events (by kind)")?
+            {
                 let (_, value) = row.context("failed to get task_events row")?;
                 let event: TaskEventRow = de(value.value())?;
                 if event.kind == kind {
@@ -1744,7 +1800,10 @@ impl Storage {
             let table = txn
                 .open_table(CAPTAIN_PROPOSAL_ROWS)
                 .context("captain_proposal_rows table")?;
-            let record = match table.get(key.as_slice()).context("failed to read captain_proposal_rows")? {
+            let record = match table
+                .get(key.as_slice())
+                .context("failed to read captain_proposal_rows")?
+            {
                 Some(value) => de::<ProposalRowRec>(value.value())?,
                 None => return Ok(None),
             };
@@ -1782,14 +1841,14 @@ impl Storage {
                 .context("captain_proposals table")?;
             let spaces = txn.open_table(TASK_SPACES).context("task_spaces table")?;
             let mut result = Vec::new();
-            for row in rows.iter().context("failed to read captain_proposal_rows (unfinished)")? {
+            for row in rows
+                .iter()
+                .context("failed to read captain_proposal_rows (unfinished)")?
+            {
                 let (key, value) = row.context("failed to get captain_proposal_rows row")?;
                 let (proposal_id, _) = parse_key2(key.value())?;
                 let record: ProposalRowRec = de(value.value())?;
-                if !matches!(
-                    record.status.as_str(),
-                    "waiting" | "creating" | "failed"
-                ) {
+                if !matches!(record.status.as_str(), "waiting" | "creating" | "failed") {
                     continue;
                 }
                 // INNER JOIN captain_proposals: rows without their proposal are meaningless.
@@ -2152,13 +2211,17 @@ impl Storage {
             let mut result = Vec::new();
             for row in current.iter().context("failed to read thread_sessions")? {
                 let (thread_id, session) = row.context("failed to get thread_sessions row")?;
-                if let Some(session) = known(session.value().to_string(), thread_id.value().to_string())? {
+                if let Some(session) =
+                    known(session.value().to_string(), thread_id.value().to_string())?
+                {
                     result.push(session);
                 }
             }
             for row in past.iter().context("failed to read thread_past_sessions")? {
                 let (session, thread_id) = row.context("failed to get thread_past_sessions row")?;
-                if let Some(session) = known(session.value().to_string(), thread_id.value().to_string())? {
+                if let Some(session) =
+                    known(session.value().to_string(), thread_id.value().to_string())?
+                {
                     result.push(session);
                 }
             }
@@ -2268,7 +2331,9 @@ impl Storage {
         self.run(move |db| {
             let txn = db.begin_write().context("thread_unseen write")?;
             {
-                let mut table = txn.open_table(THREAD_UNSEEN).context("thread_unseen table")?;
+                let mut table = txn
+                    .open_table(THREAD_UNSEEN)
+                    .context("thread_unseen table")?;
                 match interrupted {
                     Some(interrupted) => {
                         table
@@ -2290,7 +2355,9 @@ impl Storage {
     pub fn load_unseen_threads(&self) -> Result<Vec<(String, bool)>> {
         self.run(move |db| {
             let txn = db.begin_read().context("thread_unseen read")?;
-            let table = txn.open_table(THREAD_UNSEEN).context("thread_unseen table")?;
+            let table = txn
+                .open_table(THREAD_UNSEEN)
+                .context("thread_unseen table")?;
             let mut result = Vec::new();
             for row in table.iter().context("failed to read thread_unseen")? {
                 let (thread_id, interrupted) = row.context("failed to get thread_unseen row")?;
@@ -2462,7 +2529,7 @@ impl Storage {
             // Order by the matching turn id, newest first; fetch thread metadata with the SQL filters.
             let mut candidates: Vec<(u64, &String)> =
                 latest_match.iter().map(|(id, turn)| (*turn, id)).collect();
-            candidates.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+            candidates.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
             let mut result = Vec::new();
             for (turn_id, thread_id) in candidates {
                 if result.len() >= limit {
@@ -2563,12 +2630,14 @@ impl Storage {
                     index
                         .remove(key2_num(&id, turn_id).as_slice())
                         .context("failed to delete turns index")?;
-                    turns
-                        .remove(turn_id)
-                        .context("failed to delete turns")?;
+                    turns.remove(turn_id).context("failed to delete turns")?;
                 }
-                let mut sessions = txn.open_table(THREAD_SESSIONS).context("thread_sessions table")?;
-                sessions.remove(id.as_str()).context("failed to delete thread_sessions")?;
+                let mut sessions = txn
+                    .open_table(THREAD_SESSIONS)
+                    .context("thread_sessions table")?;
+                sessions
+                    .remove(id.as_str())
+                    .context("failed to delete thread_sessions")?;
                 let mut past = txn
                     .open_table(THREAD_PAST_SESSIONS)
                     .context("thread_past_sessions table")?;
@@ -2581,20 +2650,33 @@ impl Storage {
                     .map(|(session, _)| session.value().to_string())
                     .collect();
                 for session in stale {
-                    past.remove(session.as_str()).context("failed to delete thread_past_sessions")?;
+                    past.remove(session.as_str())
+                        .context("failed to delete thread_past_sessions")?;
                 }
                 let mut names = txn
                     .open_table(THREAD_CUSTOM_NAMES)
                     .context("thread_custom_names table")?;
-                names.remove(id.as_str()).context("failed to delete thread_custom_names")?;
+                names
+                    .remove(id.as_str())
+                    .context("failed to delete thread_custom_names")?;
                 let mut mutes = txn.open_table(THREAD_MUTES).context("thread_mutes table")?;
-                mutes.remove(id.as_str()).context("failed to delete thread_mutes")?;
-                let mut unseen = txn.open_table(THREAD_UNSEEN).context("thread_unseen table")?;
-                unseen.remove(id.as_str()).context("failed to delete thread_unseen")?;
+                mutes
+                    .remove(id.as_str())
+                    .context("failed to delete thread_mutes")?;
+                let mut unseen = txn
+                    .open_table(THREAD_UNSEEN)
+                    .context("thread_unseen table")?;
+                unseen
+                    .remove(id.as_str())
+                    .context("failed to delete thread_unseen")?;
                 let mut chats = txn.open_table(THREAD_CHATS).context("thread_chats table")?;
-                chats.remove(id.as_str()).context("failed to delete thread_chats")?;
+                chats
+                    .remove(id.as_str())
+                    .context("failed to delete thread_chats")?;
                 let mut threads = txn.open_table(THREADS).context("threads table")?;
-                threads.remove(id.as_str()).context("failed to delete threads")?;
+                threads
+                    .remove(id.as_str())
+                    .context("failed to delete threads")?;
             }
             txn.commit().context("thread delete commit")
         })
@@ -2745,7 +2827,10 @@ impl Storage {
             {
                 let mut table = txn.open_table(THREADS).context("threads table")?;
                 let mut row: ThreadRow = {
-                    let Some(existing) = table.get(thread_id.as_str()).context("failed to read threads")? else {
+                    let Some(existing) = table
+                        .get(thread_id.as_str())
+                        .context("failed to read threads")?
+                    else {
                         return Ok(());
                     };
                     de(existing.value())?
@@ -2854,7 +2939,7 @@ impl Storage {
                     result.push((id.value() as i64, checkpoint.label, checkpoint.created_at));
                 }
             }
-            result.sort_by(|a, b| b.0.cmp(&a.0));
+            result.sort_by_key(|a| std::cmp::Reverse(a.0));
             Ok(result)
         })
     }
@@ -2976,7 +3061,9 @@ impl Storage {
     pub fn load_project_colors(&self) -> Result<Vec<(String, String, u32)>> {
         self.run(move |db| {
             let txn = db.begin_read().context("project_colors read")?;
-            let table = txn.open_table(PROJECT_COLORS).context("project_colors table")?;
+            let table = txn
+                .open_table(PROJECT_COLORS)
+                .context("project_colors table")?;
             let mut result = Vec::new();
             for row in table.iter().context("failed to read project_colors")? {
                 let (key, color) = row.context("failed to get project_colors row")?;
@@ -2992,7 +3079,9 @@ impl Storage {
         let key = key2(scope, path);
         self.run(move |db| {
             let txn = db.begin_read().context("project_colors read")?;
-            let table = txn.open_table(PROJECT_COLORS).context("project_colors table")?;
+            let table = txn
+                .open_table(PROJECT_COLORS)
+                .context("project_colors table")?;
             let color = table
                 .get(key.as_slice())
                 .context("failed to read project_colors")?
@@ -3007,7 +3096,9 @@ impl Storage {
         self.run(move |db| {
             let txn = db.begin_write().context("project_colors write")?;
             {
-                let mut table = txn.open_table(PROJECT_COLORS).context("project_colors table")?;
+                let mut table = txn
+                    .open_table(PROJECT_COLORS)
+                    .context("project_colors table")?;
                 table
                     .insert(key.as_slice(), color as u64)
                     .context("failed to write project_colors")?;
@@ -3025,7 +3116,9 @@ impl Storage {
         self.run(move |db| {
             let txn = db.begin_write().context("local_projects write")?;
             {
-                let mut table = txn.open_table(LOCAL_PROJECTS).context("local_projects table")?;
+                let mut table = txn
+                    .open_table(LOCAL_PROJECTS)
+                    .context("local_projects table")?;
                 table
                     .insert(
                         path.as_str(),
@@ -3045,14 +3138,16 @@ impl Storage {
     pub fn recent_local_projects(&self) -> Result<Vec<(String, String, i64)>> {
         self.run(move |db| {
             let txn = db.begin_read().context("local_projects read")?;
-            let table = txn.open_table(LOCAL_PROJECTS).context("local_projects table")?;
+            let table = txn
+                .open_table(LOCAL_PROJECTS)
+                .context("local_projects table")?;
             let mut result = Vec::new();
             for row in table.iter().context("failed to read local_projects")? {
                 let (path, value) = row.context("failed to get local_projects row")?;
                 let project: LocalProjectRow = de(value.value())?;
                 result.push((path.value().to_string(), project.name, project.opened_at));
             }
-            result.sort_by(|a, b| b.2.cmp(&a.2));
+            result.sort_by_key(|a| std::cmp::Reverse(a.2));
             Ok(result)
         })
     }
@@ -3063,7 +3158,9 @@ impl Storage {
         self.run(move |db| {
             let txn = db.begin_write().context("local_projects write")?;
             {
-                let mut table = txn.open_table(LOCAL_PROJECTS).context("local_projects table")?;
+                let mut table = txn
+                    .open_table(LOCAL_PROJECTS)
+                    .context("local_projects table")?;
                 table
                     .remove(path.as_str())
                     .context("failed to delete local_projects")?;
@@ -3128,7 +3225,11 @@ impl Storage {
                     notes.push(note.into_record(id.value().to_string()));
                 }
             }
-            notes.sort_by(|a, b| a.created_at.cmp(&b.created_at).then_with(|| a.id.cmp(&b.id)));
+            notes.sort_by(|a, b| {
+                a.created_at
+                    .cmp(&b.created_at)
+                    .then_with(|| a.id.cmp(&b.id))
+            });
             Ok(notes)
         })
     }
@@ -3388,13 +3489,19 @@ fn delete_closed_windows(
         .iter()
         .context("failed to read window_sessions")?
         .filter_map(|row| row.ok())
-        .filter_map(|(id, value)| de::<WindowRow>(value.value()).ok().map(|row| (id.value().to_string(), row)))
+        .filter_map(|(id, value)| {
+            de::<WindowRow>(value.value())
+                .ok()
+                .map(|row| (id.value().to_string(), row))
+        })
         .filter(|(_, row)| row.closed_at.is_some())
         .collect();
     match keep {
         Some(keep) => {
             for (id, _) in closed.iter().filter(|(id, _)| id != keep) {
-                table.remove(id.as_str()).context("failed to delete old closed windows")?;
+                table
+                    .remove(id.as_str())
+                    .context("failed to delete old closed windows")?;
             }
         }
         None => {
@@ -3404,7 +3511,9 @@ fn delete_closed_windows(
                     .then_with(|| b.1.updated_at.cmp(&a.1.updated_at))
             });
             for (id, _) in closed.iter().skip(1) {
-                table.remove(id.as_str()).context("failed to delete old closed windows")?;
+                table
+                    .remove(id.as_str())
+                    .context("failed to delete old closed windows")?;
             }
         }
     }
@@ -3419,7 +3528,7 @@ fn thread_rows(txn: &redb::ReadTransaction) -> Result<Vec<(String, ThreadRow)>> 
         let (id, value) = row.context("failed to get threads row")?;
         rows.push((id.value().to_string(), de(value.value())?));
     }
-    rows.sort_by(|a, b| b.1.updated_at.cmp(&a.1.updated_at));
+    rows.sort_by_key(|a| std::cmp::Reverse(a.1.updated_at));
     Ok(rows)
 }
 
@@ -3574,7 +3683,10 @@ mod tests {
         assert_eq!(notes[0].body, "fixed text");
         assert_eq!(notes[0].state, ReviewNoteState::Sent);
         assert_eq!(notes[0].sent_at, Some(99));
-        assert_eq!(notes[0].created_at, 10, "overwrite does not change creation time");
+        assert_eq!(
+            notes[0].created_at, 10,
+            "overwrite does not change creation time"
+        );
         assert_eq!(notes[0].updated_at, 30);
         assert_eq!(storage.load_review_notes("task-2").unwrap().len(), 1);
         assert!(storage.load_review_notes("none").unwrap().is_empty());
@@ -3690,7 +3802,11 @@ mod tests {
             .unwrap();
 
         let all = storage.load_hot_exit_all().unwrap();
-        assert_eq!(all.len(), 2, "same path with different scopes yields separate records");
+        assert_eq!(
+            all.len(),
+            2,
+            "same path with different scopes yields separate records"
+        );
         let local = all.iter().find(|(scope, ..)| scope == "local").unwrap();
         let other = all.iter().find(|(scope, ..)| scope == "other").unwrap();
         assert_eq!(local.2, "local unsaved");
@@ -3811,9 +3927,7 @@ mod tests {
             .any(|row| row.0 == "/Users/d/Work/mycoder" && row.1 == "mycoder"));
 
         // forget: removed from history.
-        storage
-            .forget_recent_project("/Users/d/Work/blog")
-            .unwrap();
+        storage.forget_recent_project("/Users/d/Work/blog").unwrap();
         let after = storage.recent_local_projects().unwrap();
         assert_eq!(after.len(), 1);
         assert!(!after.iter().any(|row| row.0 == "/Users/d/Work/blog"));
@@ -3920,7 +4034,17 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let storage = Storage::open(&path).unwrap();
         storage
-            .upsert_thread("t1", "design question", 0, "mycoder", None, None, None, 0, 0)
+            .upsert_thread(
+                "t1",
+                "design question",
+                0,
+                "mycoder",
+                None,
+                None,
+                None,
+                0,
+                0,
+            )
             .unwrap();
         assert!(storage.load_custom_named_threads().unwrap().is_empty());
         storage.set_thread_name_custom("t1", true).unwrap();
@@ -4042,9 +4166,7 @@ mod tests {
             .insert_turn("c2", "user", "I want to write 100% progress")
             .unwrap();
 
-        let hits = storage
-            .search_turns("mycoder:chat", "timer", 10)
-            .unwrap();
+        let hits = storage.search_turns("mycoder:chat", "timer", 10).unwrap();
         assert_eq!(
             hits,
             vec![("c1".to_string(), "I made the timer".to_string())],
@@ -4099,7 +4221,9 @@ mod tests {
         storage
             .insert_turn("chat", "user", "rope in Kyoto?")
             .unwrap();
-        storage.insert_turn("other", "user", "unrelated topic").unwrap();
+        storage
+            .insert_turn("other", "user", "unrelated topic")
+            .unwrap();
         storage.archive_thread("fleet").unwrap();
 
         let hits = storage.search_thread_turns(None, true, "rope", 10).unwrap();
@@ -4122,7 +4246,10 @@ mod tests {
             hits[2].thread_last_input_at.is_some(),
             "thread with human input"
         );
-        assert_eq!(hits[1].thread_last_input_at, None, "thread without human input");
+        assert_eq!(
+            hits[1].thread_last_input_at, None,
+            "thread without human input"
+        );
         assert_eq!(hits[2].project, "space:mycoder");
         assert_eq!(hits[2].color_index, 3);
         assert_eq!(hits[2].role, "agent");
@@ -4180,7 +4307,10 @@ mod tests {
             excerpt.starts_with('…') && excerpt.ends_with('…'),
             "{excerpt}"
         );
-        assert!(excerpt.contains("Rope index"), "includes the match: {excerpt}");
+        assert!(
+            excerpt.contains("Rope index"),
+            "includes the match: {excerpt}"
+        );
         assert!(
             excerpt.chars().count() as i64 <= SEARCH_EXCERPT_CHARS + 2,
             "excerpt is capped at the limit: {}",
@@ -4258,7 +4388,17 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let storage = Storage::open(&path).unwrap();
         storage
-            .upsert_thread("seed", "tab colors", 1, "proj", None, None, None, 0, 200_000)
+            .upsert_thread(
+                "seed",
+                "tab colors",
+                1,
+                "proj",
+                None,
+                None,
+                None,
+                0,
+                200_000,
+            )
             .unwrap();
         storage
             .upsert_thread(
@@ -4376,7 +4516,10 @@ mod tests {
         let first = storage.insert_turn("t1", "user", "run the tests").unwrap();
         let running = storage.insert_turn("t1", "shell", "running").unwrap();
         let after = storage.insert_turn("t1", "agent", "running").unwrap();
-        assert!(first < running && running < after, "ids increase in append order");
+        assert!(
+            first < running && running < after,
+            "ids increase in append order"
+        );
         storage.update_turn(running, "exited 0").unwrap();
         assert_eq!(
             storage.load_recent_turns("t1", 10).unwrap(),
@@ -4727,8 +4870,7 @@ mod tests {
             repository_id: "repo-a".into(),
             root: PathBuf::from("/work/main"),
             note: Some("bundled implementation and tests into one".into()),
-            tasks: r#"[{"title":"division","goal":"add divide","done_when":"tests pass"}]"#
-                .into(),
+            tasks: r#"[{"title":"division","goal":"add divide","done_when":"tests pass"}]"#.into(),
             status: ProposalStatus::Pending,
             outcome: None,
             created_at: 5,
@@ -4944,7 +5086,10 @@ mod tests {
             .into_iter()
             .find(|record| record.id == "space-rope")
             .expect("registered in the ledger");
-        assert_eq!(registered.parent, None, "does not inherit the previous task parent");
+        assert_eq!(
+            registered.parent, None,
+            "does not inherit the previous task parent"
+        );
         assert_eq!(
             storage
                 .load_proposal_row("proposal-1", 0)

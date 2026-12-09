@@ -146,8 +146,9 @@ fn remove_created(path: &Path) -> Result<(), UndoError> {
     } else {
         crate::move_to_trash_local(path).map(|_location| ())
     };
-    removed
-        .map_err(|error| UndoError::Io(error.context(format!("failed to clean up: {}", path.display()))))
+    removed.map_err(|error| {
+        UndoError::Io(error.context(format!("failed to clean up: {}", path.display())))
+    })
 }
 
 fn directory_is_empty(path: &Path) -> bool {

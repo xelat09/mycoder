@@ -207,10 +207,8 @@ pub(crate) fn setup_steps(
     let lacks = |item: &Missing| missing.contains(item);
     let runnable = true;
     let builtin = agent.builtin();
-    let installs =
-        builtin.is_some_and(agent_setup::installs_in_background);
-    let logs_in =
-        builtin.is_some_and(agent_setup::logs_in_in_background);
+    let installs = builtin.is_some_and(agent_setup::installs_in_background);
+    let logs_in = builtin.is_some_and(agent_setup::logs_in_in_background);
     let install_button = i18n::t!("settings.agent_step_install_button");
     let tool_step = |tool: &Missing| -> SetupStep {
         let done = !lacks(tool);
@@ -655,9 +653,10 @@ impl SettingsView {
                         .gap(px(2.))
                         .child(heading(i18n::t!("settings.agents_setup_heading")))
                         .child(
-                            div().text_size(px(10.5)).text_color(theme.fg2).child(
-                                SharedString::from(i18n::t!("settings.agents_setup_sub")),
-                            ),
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(theme.fg2)
+                                .child(SharedString::from(i18n::t!("settings.agents_setup_sub"))),
                         ),
                 )
                 .child(card(setup_rows))
@@ -807,9 +806,7 @@ impl SettingsView {
                 )
             });
         let action = match (group, next_step) {
-            (AgentGroup::Usable, _) => {
-                self.header_action(index, agent, &assessment, cx)
-            }
+            (AgentGroup::Usable, _) => self.header_action(index, agent, &assessment, cx),
             (AgentGroup::Setup, Some(next)) if !expanded => {
                 self.step_button(("agent-next-step", index), agent, &steps[next], cx)
             }
@@ -1207,9 +1204,7 @@ impl SettingsView {
         };
         match &found.readiness {
             Readiness::Ready => line(theme.fg1, i18n::t!("settings.agent_status_ready")),
-            Readiness::Unverified => {
-                line(theme.fg0, i18n::t!("settings.agent_status_unverified"))
-            }
+            Readiness::Unverified => line(theme.fg0, i18n::t!("settings.agent_status_unverified")),
             Readiness::Missing(items) => div()
                 .flex()
                 .flex_wrap()
@@ -1418,8 +1413,8 @@ impl SettingsView {
                 .local_facts
                 .as_ref()
                 .is_some_and(|facts| facts.has_command(kind.cli_command()));
-            if let Some(var) = settings_core::account_env_var(kind.id)
-                .filter(|_| enabled && cli_present)
+            if let Some(var) =
+                settings_core::account_env_var(kind.id).filter(|_| enabled && cli_present)
             {
                 if let Some(agent_index) = acp_client::AGENTS
                     .iter()
@@ -1807,7 +1802,6 @@ impl SettingsView {
         }
         cx.notify();
     }
-
 }
 
 #[cfg(test)]
@@ -1815,9 +1809,7 @@ mod tests {
     use super::*;
 
     fn version_text(version: &VersionInfo) -> Option<String> {
-        version_text_with(version, &|key| {
-            i18n::translate(key)
-        })
+        version_text_with(version, &|key| i18n::translate(key))
     }
 
     fn managed(

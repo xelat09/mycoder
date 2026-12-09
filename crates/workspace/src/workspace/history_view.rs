@@ -1314,7 +1314,9 @@ mod tests {
             storage
                 .insert_turn("found", "user", "crashes on a boundary value")
                 .expect("can write");
-            storage.archive_thread("found").expect("can write the closed flag");
+            storage
+                .archive_thread("found")
+                .expect("can write the closed flag");
             let panel = workspace.agent_panel.clone();
             panel.update(cx, |panel, cx| {
                 panel.set_storage_for_scope(storage.clone(), scope, &legacy, cx)
@@ -1327,11 +1329,7 @@ mod tests {
         cx.run_until_parked();
 
         workspace.update_in(cx, |workspace, window, cx| {
-            let state = workspace
-                .overlays
-                .thread_history
-                .as_ref()
-                .expect("open");
+            let state = workspace.overlays.thread_history.as_ref().expect("open");
             assert!(
                 matches!(state.agent_sessions, AgentSessions::Failed(_)),
                 "unlaunchable agent shows a failure line (no real agent started)"
@@ -1367,7 +1365,10 @@ mod tests {
                 workspace.overlays.thread_history.is_none(),
                 "closes after opening"
             );
-            assert!(workspace.selected_surface().is_agent(), "show the Agent dock");
+            assert!(
+                workspace.selected_surface().is_agent(),
+                "show the Agent dock"
+            );
             assert!(
                 workspace.agent_active,
                 "opening a thread selects the Agents tab (the right dock uses permanent tabs)"

@@ -456,7 +456,8 @@ mod tests {
         let directory =
             std::env::temp_dir().join(format!("mycoder_cli_goto_{}", std::process::id()));
         if directory.exists() {
-            std::fs::remove_dir_all(&directory).expect("can remove leftovers from the previous run");
+            std::fs::remove_dir_all(&directory)
+                .expect("can remove leftovers from the previous run");
         }
         std::fs::create_dir_all(&directory).expect("can create");
         std::fs::write(directory.join("a.rs"), "fn a() {}\n").expect("can write");

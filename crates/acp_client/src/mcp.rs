@@ -772,7 +772,10 @@ startup_timeout_sec = 120
         let resolved = resolve(&overrides, parse_codex_config(CODEX_CONFIG));
         let pencil = find(&resolved, "pencil");
         assert_eq!(pencil.source, McpSource::Mycoder);
-        assert!(pencil.enabled, "mycoder's own definitions are on by default");
+        assert!(
+            pencil.enabled,
+            "mycoder's own definitions are on by default"
+        );
         assert_eq!(pencil.transport, stdio("/usr/local/bin/pencil"));
         assert!(!find(&resolved, "muted").enabled);
         // Silently ignore on/off rows with no match (copying another machine's settings.json won't
@@ -833,7 +836,10 @@ startup_timeout_sec = 120
         off.enabled = false;
         let (passed, skipped) = to_acp_servers(&[off], &capabilities(true, true));
         assert!(passed.is_empty());
-        assert!(skipped.is_empty(), "don't list disabled rows among skip reasons");
+        assert!(
+            skipped.is_empty(),
+            "don't list disabled rows among skip reasons"
+        );
     }
 
     #[test]

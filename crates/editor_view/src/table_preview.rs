@@ -344,13 +344,20 @@ mod tests {
         assert_eq!(table.rows.len(), 3);
         assert!(table.truncated);
         let exact = parse_delimited("1\n2\n3\n", ',', 3);
-        assert!(!exact.truncated, "If it's just the upper limit, there's no continuation.");
+        assert!(
+            !exact.truncated,
+            "If it's just the upper limit, there's no continuation."
+        );
     }
 
     #[test]
     fn column_widths_follow_the_longest_cell_within_bounds() {
         let long = "x".repeat(100);
-        let table = parse_delimited(&format!("a,\u{65e5}\u{672c}\u{8a9e},{long}\nb,c\n"), ',', MAX_ROWS);
+        let table = parse_delimited(
+            &format!("a,\u{65e5}\u{672c}\u{8a9e},{long}\nb,c\n"),
+            ',',
+            MAX_ROWS,
+        );
         assert_eq!(table.columns(), 3);
         assert_eq!(
             table.column_chars(),

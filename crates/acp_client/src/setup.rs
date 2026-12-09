@@ -267,7 +267,7 @@ pub fn install_agent(
             write_log(&mut log, &format!("adapter: {package}"));
             install::preinstall(package, bin, &BTreeMap::new())?;
         }
-            // Windows: the toolbox is added to PATH at startup, but also reread the registry PATH while we are here.
+        // Windows: the toolbox is added to PATH at startup, but also reread the registry PATH while we are here.
         host::refresh_search_path();
         Ok(())
     })();
@@ -333,13 +333,18 @@ fn download_node() -> Result<()> {
     std::fs::create_dir_all(&unpacked).context("cannot create the unpack destination")?;
     deploy::extract(&file, &url, &unpacked, Path::new("node")).map_err(anyhow::Error::msg)?;
     let inner = unpacked.join(&archive.folder);
-    anyhow::ensure!(inner.is_dir(), "Node.js archive does not contain {}", archive.folder);
+    anyhow::ensure!(
+        inner.is_dir(),
+        "Node.js archive does not contain {}",
+        archive.folder
+    );
     let target = toolchain.join("node");
     if target.exists() {
         std::fs::remove_dir_all(&target)
             .with_context(|| format!("cannot remove previous {}", target.display()))?;
     }
-    std::fs::rename(&inner, &target).with_context(|| format!("cannot place into {}", target.display()))?;
+    std::fs::rename(&inner, &target)
+        .with_context(|| format!("cannot place into {}", target.display()))?;
     Ok(())
 }
 
@@ -352,7 +357,8 @@ fn install_globally(
 ) -> Result<()> {
     let npm = install::Npm::find(node).context("npm not found")?;
     let prefix = npm_prefix().context("cannot determine the toolbox location")?;
-    std::fs::create_dir_all(&prefix).with_context(|| format!("cannot create {}", prefix.display()))?;
+    std::fs::create_dir_all(&prefix)
+        .with_context(|| format!("cannot create {}", prefix.display()))?;
     write_log(log, &format!("npm install -g {}", packages.join(" ")));
     // Make the node used by npm's postinstall and by the installed CLIs the node we are using.
     let search_path = node
@@ -611,8 +617,7 @@ pub(crate) fn login_url(output: &str) -> Option<String> {
         .split(|character: char| {
             character.is_whitespace() || matches!(character, '"' | '\'' | '<' | '>')
         })
-        .filter(|word| word.starts_with("https://"))
-        .last()
+        .rfind(|word| word.starts_with("https://"))
         .map(|word| word.trim_end_matches(['.', ',', ')']).to_string())
 }
 
@@ -677,8 +682,14 @@ mod tests {
         let copilot = install_plan(kind("copilot"), None).expect("installed via npm");
         assert_eq!(copilot.cli_packages, vec!["@github/copilot".to_string()]);
         assert_eq!(copilot.adapter, None);
-        assert!(install_plan(kind("kimi"), None).is_none(), "installed via uv");
-        assert!(install_plan(kind("grok"), None).is_none(), "installed via curl");
+        assert!(
+            install_plan(kind("kimi"), None).is_none(),
+            "installed via uv"
+        );
+        assert!(
+            install_plan(kind("grok"), None).is_none(),
+            "installed via curl"
+        );
         assert!(can_install(kind("claude")));
         assert!(!can_install(kind("kimi")));
     }
@@ -722,11 +733,7 @@ mod tests {
             format!("v{NODE_VERSION}")
         );
         let npm = install::Npm::find(&node).expect("bundled npm is found");
-        let npm_version = npm
-            .command()
-            .arg("--version")
-            .output()
-            .expect("npm starts");
+        let npm_version = npm.command().arg("--version").output().expect("npm starts");
         assert!(npm_version.status.success(), "{npm_version:?}");
         std::env::remove_var("MYCODER_HOME");
     }

@@ -8,8 +8,8 @@
 //! and write the `pending` marker (also chained to the default hook = stderr display remains the same) → Next startup
 //! [`take_pending_crash`] consumes marker → chips → [`write_bug_report`] + [`open_url`].
 
-use std::path::{Path, PathBuf};
 use anyhow::Context as _;
+use std::path::{Path, PathBuf};
 
 /// Maximum size of the log excerpt embedded in a bug report (full log stays on disk).
 const EXCERPT_MAX_BYTES: usize = 8000;
@@ -214,7 +214,10 @@ pub fn open_url(url: &str) -> anyhow::Result<()> {
         .arg(url)
         .status()
         .map_err(|error| anyhow::anyhow!("Unable to open browser ({command}): {error}"))?;
-    anyhow::ensure!(status.success(), "Unable to open browser ({command} failed)");
+    anyhow::ensure!(
+        status.success(),
+        "Unable to open browser ({command} failed)"
+    );
     Ok(())
 }
 
@@ -237,7 +240,10 @@ mod tests {
         let dir = temp_dir("append");
         let first = append_crash_log(&dir, 100, "panic: original cause\n").unwrap();
         let second = append_crash_log(&dir, 100, "panic: cannot unwind\n").unwrap();
-        assert_eq!(first, second, "Same seconds and same PIDs are listed in the same file");
+        assert_eq!(
+            first, second,
+            "Same seconds and same PIDs are listed in the same file"
+        );
         let text = std::fs::read_to_string(&first).unwrap();
         assert!(text.contains("original cause"), "The first panic is gone");
         assert!(text.contains("cannot unwind"));

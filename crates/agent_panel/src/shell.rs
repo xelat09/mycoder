@@ -1165,7 +1165,11 @@ mod tests {
             Some("echo a\necho b"),
             "multi-line input goes to the shell verbatim"
         );
-        assert_eq!(shell_command_input(" !git status"), None, "starts with whitespace");
+        assert_eq!(
+            shell_command_input(" !git status"),
+            None,
+            "starts with whitespace"
+        );
         assert_eq!(shell_command_input("!"), None, "`!` alone");
         assert_eq!(shell_command_input("!   \n "), None, "whitespace only");
         assert_eq!(shell_command_input(""), None);
@@ -1274,10 +1278,7 @@ mod tests {
             let commands = attach_fake_session(panel, active);
             type_and_submit(panel, "!echo hi; ls", cx);
             assert_eq!(panel.composer_text(cx), "", "composer is cleared");
-            assert!(
-                !panel.threads[active].running,
-                "don't start an agent turn"
-            );
+            assert!(!panel.threads[active].running, "don't start an agent turn");
             let runs = shell_runs(panel, active);
             assert_eq!(runs.len(), 1);
             assert!(runs[0].is_running());
@@ -1407,10 +1408,7 @@ mod tests {
                 cx,
             );
             assert_eq!(settle(panel), "!touch pwned-queue");
-            assert!(
-                shell_runs(panel, active).is_empty(),
-                "no shell rows"
-            );
+            assert!(shell_runs(panel, active).is_empty(), "no shell rows");
         });
         cx.run_until_parked();
         let stray: Vec<_> = std::fs::read_dir(fixture.project())
@@ -1453,7 +1451,11 @@ mod tests {
         panel.read_with(cx, |panel, _| {
             let run = shell_runs(panel, panel.active)[0];
             assert_eq!(run.status, ShellStatus::Interrupted);
-            assert_eq!(run.stdout.as_ref(), "started", "output up to the stop is kept");
+            assert_eq!(
+                run.stdout.as_ref(),
+                "started",
+                "output up to the stop is kept"
+            );
             assert_eq!(
                 run.status_label(),
                 Some(i18n::t!("agent.shell_interrupted"))
@@ -1540,10 +1542,7 @@ mod tests {
         };
         assert_eq!(
             restore(cx),
-            (
-                ShellStatus::Interrupted,
-                SharedString::default()
-            ),
+            (ShellStatus::Interrupted, SharedString::default()),
             "a row saved mid-run reads as interrupted"
         );
 

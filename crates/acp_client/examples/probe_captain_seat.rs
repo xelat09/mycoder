@@ -3,8 +3,8 @@
 //! Without opening a window, run one turn using the same parts mycoder gives Captain:
 //! `acp_client::run_session_on` (ACP) + `mycoder mcp --captain` in `session/new`'s `mcpServers`
 //! + the seat's permission mode (Claude Code = `default`, Codex = `read-only`) + answering
-//! permission requests with the same judgement as the seat (allow read/search/think/fetch and
-//! mycoder tools, deny everything else).
+//!   permission requests with the same judgement as the seat (allow read/search/think/fetch and
+//!   mycoder tools, deny everything else).
 //!
 //! What to verify: does the agent produce a breakdown using mycoder tools, does it stay away from
 //! shell and edits, and in what shape do permission requests arrive (codex-acp sends MCP approvals
@@ -66,8 +66,8 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let label = args.next().unwrap_or_else(|| "Codex".to_string());
     let repo = PathBuf::from(args.next().expect("practice repo path"));
-    let prompt = std::fs::read_to_string(args.next().expect("prompt file"))
-        .expect("cannot read prompt");
+    let prompt =
+        std::fs::read_to_string(args.next().expect("prompt file")).expect("cannot read prompt");
     let mycoder =
         std::env::var("MYCODER_BIN").unwrap_or_else(|_| "target/debug/mycoder".to_string());
     let mycoder = std::fs::canonicalize(&mycoder).expect("mycoder binary not found");

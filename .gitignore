@@ -1,5 +1,7 @@
 # Rust
 /target/
+# Cargo target directory for the helper crate under scripts/ (build output, not source)
+/scripts/target/
 # Windows native build artifacts (separate from WSL/mac target caches; WINDOWS-PORT.md §1)
 /target-win/
 # For verification with -D warnings (same conditions as CI, separate cache)

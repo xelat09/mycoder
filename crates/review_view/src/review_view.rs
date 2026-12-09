@@ -20,6 +20,8 @@
 //! Reference: `docs/site/content/docs/review/diff-viewer.mdx` of stablyai/orca@646e9a5 (switching comparison standard/
 //! File tree/folding/white space handling) and `docs/site/content/docs/review/annotate-ai-diff.mdx`
 //! (+ / `c` to note lines, send all together, Resolve to resend unresolved items). The code is not shown, just a comparison of functions.
+// Clippy baseline: type_complexity: GPUI callbacks and protocol payloads intentionally carry wide tuple types.
+#![allow(clippy::type_complexity)]
 
 mod annotations;
 mod notes;
@@ -946,10 +948,10 @@ impl ReviewView {
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         if keystroke.key == "escape" {
-            if self.send_menu.take().is_some() || self.base_menu.take().is_some() {
-                cx.stop_propagation();
-                cx.notify();
-            } else if self.selection.take().is_some() {
+            if self.send_menu.take().is_some()
+                || self.base_menu.take().is_some()
+                || self.selection.take().is_some()
+            {
                 cx.stop_propagation();
                 cx.notify();
             }
@@ -1142,7 +1144,7 @@ fn load_syntax(
         let bytes =
             texts.old.as_ref().map_or(0, String::len) + texts.new.as_ref().map_or(0, String::len);
         let reserved = budget
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
                 left.checked_sub(bytes)
             })
             .is_ok();
@@ -2437,7 +2439,10 @@ mod tests {
             assert_eq!(view.notes_to_send(true).len(), 1);
             view.toggle_resolved(0, cx);
             assert_eq!(view.notes[0].state, ReviewNoteState::Resolved);
-            assert!(view.notes_to_send(true).is_empty(), "resolved notes are not resent");
+            assert!(
+                view.notes_to_send(true).is_empty(),
+                "resolved notes are not resent"
+            );
             view.toggle_resolved(0, cx);
             assert_eq!(
                 view.notes[0].state,
@@ -2666,7 +2671,10 @@ mod tests {
             view.reload(cx);
             (first, second)
         });
-        assert!(first.is_cancelled(), "changing the base stops the previous load");
+        assert!(
+            first.is_cancelled(),
+            "changing the base stops the previous load"
+        );
         assert!(second.is_cancelled(), "reloading stops the previous load");
         run_until(&view, cx, loaded_fully);
         assert_eq!(
@@ -2769,7 +2777,10 @@ mod tests {
             "does not reread the two finished files and continues from the third"
         );
         view.read_with(cx, |view, _| {
-            assert!(view.syntax_text_bytes > held, "the budget continues from where it was");
+            assert!(
+                view.syntax_text_bytes > held,
+                "the budget continues from where it was"
+            );
         });
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2801,7 +2812,11 @@ mod tests {
         wait_until_loaded(&view, cx);
         view.read_with(cx, |view, _| {
             let NoteTarget::DiffLines(target) = &view.notes[0].target;
-            assert_eq!((target.start, target.end), (7, 7), "moves to the line with the same content");
+            assert_eq!(
+                (target.start, target.end),
+                (7, 7),
+                "moves to the line with the same content"
+            );
             assert!(!view.is_note_lost(&view.notes[0].id));
             assert!(!view.is_reviewed(0), "content changed after viewing");
             assert!(view.is_reviewed_stale(0), "shows 'changed after viewing'");
@@ -2815,7 +2830,10 @@ mod tests {
         view.update(cx, |view, cx| view.reload(cx));
         wait_until_loaded(&view, cx);
         view.read_with(cx, |view, _| {
-            assert!(view.is_note_lost(&view.notes[0].id), "note whose position changed");
+            assert!(
+                view.is_note_lost(&view.notes[0].id),
+                "note whose position changed"
+            );
             let header = view
                 .rows
                 .iter()
@@ -3012,7 +3030,11 @@ mod tests {
         cx.simulate_keystrokes("escape");
         view.read_with(cx, |view, _| {
             assert!(view.draft.is_none(), "closes with Esc");
-            assert_eq!(view.note_counts(), (1, 1), "cancellation leaves nothing behind");
+            assert_eq!(
+                view.note_counts(),
+                (1, 1),
+                "cancellation leaves nothing behind"
+            );
         });
 
         view.update_in(cx, |view, window, cx| {
@@ -3029,7 +3051,11 @@ mod tests {
         cx.simulate_keystrokes("c");
         view.read_with(cx, |view, cx| {
             let draft = view.draft.as_ref().expect("input field stays open");
-            assert_eq!(draft.editor.read(cx).plain_text(), "c", "c in the field is a character");
+            assert_eq!(
+                draft.editor.read(cx).plain_text(),
+                "c",
+                "c in the field is a character"
+            );
         });
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3101,7 +3127,11 @@ mod tests {
             view.expand_first_fold(cx);
             assert_eq!(folds(view), vec![48, 17], "opened the first line");
             view.expand_first_fold(cx);
-            assert_eq!(folds(view), vec![8, 17], "the gap opens 20 lines from each side");
+            assert_eq!(
+                folds(view),
+                vec![8, 17],
+                "the gap opens 20 lines from each side"
+            );
         });
         let _ = std::fs::remove_dir_all(&dir);
     }

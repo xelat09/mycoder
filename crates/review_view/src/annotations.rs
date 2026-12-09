@@ -1322,7 +1322,9 @@ fn spawn_note_writer(
                     .update(cx, |this, cx| this.note_write_failed(write, cx))
                     .is_err()
                 {
-                    eprintln!("There is no one to report the failure to save the note (window closed)");
+                    eprintln!(
+                        "There is no one to report the failure to save the note (window closed)"
+                    );
                 }
             }
         }

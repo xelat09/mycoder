@@ -1182,9 +1182,7 @@ mod tests {
             MouseButton::Left,
             Modifiers::none(),
         );
-        let hue = view.read_with(cx, |view, _| {
-            view.color_editor.as_ref().expect("open").hue
-        });
+        let hue = view.read_with(cx, |view, _| view.color_editor.as_ref().expect("open").hue);
         assert!(
             (hue - 0.5).abs() < 0.05,
             "dragging to the middle gives half hue: {hue}"

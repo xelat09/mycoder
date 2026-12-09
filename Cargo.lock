@@ -3080,7 +3080,6 @@ dependencies = [
  "paths",
  "regex",
  "serde",
- "serde_json",
 ]
 
 [[package]]

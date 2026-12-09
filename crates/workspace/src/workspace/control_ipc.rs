@@ -1356,7 +1356,8 @@ mod tests {
         let directory =
             std::env::temp_dir().join(format!("mycoder_control_{}_{}", tag, std::process::id()));
         if directory.exists() {
-            std::fs::remove_dir_all(&directory).expect("Could remove leftovers from a previous run");
+            std::fs::remove_dir_all(&directory)
+                .expect("Could remove leftovers from a previous run");
         }
         std::fs::create_dir_all(directory.join("project")).expect("Could create");
         std::fs::write(directory.join("settings.json"), r#"{"onboarded":true}"#).expect("Writable");
@@ -1820,7 +1821,10 @@ mod tests {
                 .iter()
                 .find(|slot| slot.worktree.root() == child.as_path())
                 .expect("It became a slot");
-            assert!(!slot.task_space.is_integration(), "A Task not shown on the rail");
+            assert!(
+                !slot.task_space.is_integration(),
+                "A Task not shown on the rail"
+            );
             let space = slot.task_space.id.clone();
             assert!(
                 workspace
@@ -1833,7 +1837,10 @@ mod tests {
         });
 
         let missing = request(&workspace, cx, "adopt_task", serde_json::json!({}));
-        assert_eq!(missing["ok"], false, "Rejects when root and branch are missing");
+        assert_eq!(
+            missing["ok"], false,
+            "Rejects when root and branch are missing"
+        );
 
         let _ = std::fs::remove_dir_all(&directory);
     }

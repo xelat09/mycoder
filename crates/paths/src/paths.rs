@@ -112,7 +112,7 @@ pub fn cache_dir() -> Option<PathBuf> {
 /// - macOS: `~/.mycoder/gui.sock` (short path that fits in `SUN_LEN` ~104B)
 /// - Linux: `$XDG_RUNTIME_DIR/mycoder/gui.sock` (same as mac if not `~/.mycoder/gui.sock`)
 /// - Windows: `\\.\pipe\mycoder-gui-<user>` (**named pipe**. TCP loopback is
-/// I won't take it because it will get hit and the "single path of operations that should be protected" will be broken., §D2)
+///   I won't take it because it will get hit and the "single path of operations that should be protected" will be broken., §D2)
 pub fn runtime_socket() -> Option<PathBuf> {
     runtime_socket_on(Platform::current(), &real_var)
 }
@@ -131,8 +131,8 @@ pub fn is_dev_bundle() -> bool {
 /// - macOS: `~/Documents` (Display name in Finder is "Document". Actual path remains in English)
 /// - Linux: `XDG_DOCUMENTS_DIR` for `user-dirs.dirs` (`~/documents` in Japanese environments). If not, `~/Documents`
 /// - Windows: **The caller draws and passes Known Folder (`FOLDERID_Documents`)**. OneDrive backup
-/// If on, the entity is redirected to `OneDrive\Documents`, and `%USERPROFILE%\Documents`'s
-/// The decisive blow is off. This crate has zero dependencies, so it can't call Win32 — only kill it decisively if it's not passed.
+///   If on, the entity is redirected to `OneDrive\Documents`, and `%USERPROFILE%\Documents`'s
+///   The decisive blow is off. This crate has zero dependencies, so it can't call Win32 — only kill it decisively if it's not passed.
 ///
 /// Replaceable with `MYCODER_DOCUMENTS_DIR` (for testing and isolation runs). Don't get involved in `MYCODER_HOME`.
 pub fn documents_dir(windows_known_folder: Option<PathBuf>) -> Option<PathBuf> {
@@ -334,7 +334,7 @@ fn xdg_user_dir(text: &str, key: &str, home: &Path) -> Option<PathBuf> {
                 None
             }
         })
-        .last()
+        .next_back()
 }
 
 fn config_dir_on(platform: Platform, var: &impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
@@ -684,7 +684,9 @@ mod tests {
                 Platform::Windows,
                 &env(WINDOWS),
                 &no_file,
-                Some(PathBuf::from("C:\\Users\\test\\OneDrive\\\u{30c9}\u{30ad}\u{30e5}\u{30e1}\u{30f3}\u{30c8}")),
+                Some(PathBuf::from(
+                    "C:\\Users\\test\\OneDrive\\\u{30c9}\u{30ad}\u{30e5}\u{30e1}\u{30f3}\u{30c8}",
+                )),
             ),
             "C:\\Users\\test\\OneDrive\\\u{30c9}\u{30ad}\u{30e5}\u{30e1}\u{30f3}\u{30c8}",
             "Known Folder \u{3092}\u{305d}\u{306e}\u{307e}\u{307e}\u{4f7f}\u{3046}",
@@ -707,7 +709,9 @@ mod tests {
         };
         assert_eq!(
             documents_dir_on(Platform::Linux, &var, &japanese, None),
-            Some(PathBuf::from("/home/test/\u{30c9}\u{30ad}\u{30e5}\u{30e1}\u{30f3}\u{30c8}"))
+            Some(PathBuf::from(
+                "/home/test/\u{30c9}\u{30ad}\u{30e5}\u{30e1}\u{30f3}\u{30c8}"
+            ))
         );
         assert_eq!(
             documents_dir_on(Platform::Linux, &var, &no_file, None),

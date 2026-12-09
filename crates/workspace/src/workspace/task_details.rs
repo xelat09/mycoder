@@ -67,7 +67,11 @@ impl Workspace {
                 .iter()
                 .map(|(_, _, status)| status.agent.to_string())
                 .collect();
-            format!("{}\u{ff08}{}\u{ff09}", statuses.len(), agents.join("\u{30fb}"))
+            format!(
+                "{}\u{ff08}{}\u{ff09}",
+                statuses.len(),
+                agents.join("\u{30fb}")
+            )
         };
         // Last request = the original text of the most recently started thread (first line, truncated if long).
         let asked = statuses
@@ -121,7 +125,11 @@ impl Workspace {
             .chain((!children.is_empty()).then(|| {
                 row(
                     "fleet.details_children",
-                    format!("{}\u{ff08}{}\u{ff09}", children.len(), children.join("\u{30fb}")),
+                    format!(
+                        "{}\u{ff08}{}\u{ff09}",
+                        children.len(),
+                        children.join("\u{30fb}")
+                    ),
                 )
             }))
             .collect();
@@ -333,7 +341,11 @@ mod tests {
                 "{}",
                 value("fleet.details_path")
             );
-            assert_eq!(value("fleet.details_base"), "\u{2014}", "integration destination without a base");
+            assert_eq!(
+                value("fleet.details_base"),
+                "\u{2014}",
+                "integration destination without a base"
+            );
             assert_eq!(value("fleet.details_asked"), "—");
             assert!(workspace.task_detail_rows(9, cx).is_none());
 

@@ -770,9 +770,7 @@ impl Workspace {
                             .flex_none()
                             .text_size(px(10.))
                             .text_color(self.theme.fg2)
-                            .child(SharedString::from(agent_panel::relative_time_label(
-                                item.at_ms,
-                            ))),
+                            .child(agent_panel::relative_time_label(item.at_ms)),
                     )
                     .child(
                         div()

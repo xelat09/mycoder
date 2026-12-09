@@ -99,6 +99,10 @@ impl Workspace {
         };
         let mut tree_changed = false;
         let mut git_changed = false;
+        // One watch batch can contain thousands of paths from build output. Cache
+        // the gitignore decision for each top-level entry so `target/` and friends
+        // are matched once, not once per file.
+        let mut ignored_top = std::collections::HashMap::new();
         for path in &paths {
             // Only index/HEAD/refs under .git is used to signal the update of git (ignoring objects etc.).
             if path
@@ -145,7 +149,7 @@ impl Workspace {
                             match content {
                                 Ok(content) => {
                                     // Err = Finished reading after the tab was closed and view disappeared (harmless).
-                                    let _ = view.update(cx, |view, cx| {
+                                    view.update(cx, |view, cx| {
                                         view.set_bytes(&image_path, content.bytes, cx)
                                     });
                                 }
@@ -166,7 +170,7 @@ impl Workspace {
                 git_changed = true;
                 continue;
             }
-            if !worktree.is_ignored(path) {
+            if !project::is_ignored_for_watch(&worktree, path, &mut ignored_top) {
                 tree_changed = true;
                 git_changed = true;
             }

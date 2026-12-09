@@ -605,7 +605,9 @@ impl Workspace {
         cx.spawn(async move |_workspace, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { project::ai_commit_message_on(host.as_ref(), &root, &template) })
+                .spawn(
+                    async move { project::ai_commit_message_on(host.as_ref(), &root, &template) },
+                )
                 .await;
             let _ = handle.update(cx, |workspace, _window, cx| {
                 git_panel.update(cx, |panel, cx| panel.set_busy(false, cx));
@@ -813,7 +815,10 @@ mod tests {
         assert_eq!(gist.lines().count(), 3);
         assert!(gist.contains("[rejected]") && gist.contains("error: failed to push"));
         assert!(!gist.contains("hint:"));
-        assert!(truncated, "Dropping hints should allow reading the full text");
+        assert!(
+            truncated,
+            "Dropping hints should allow reading the full text"
+        );
 
         // Long hook output is truncated to the beginning (full text in another tab).
         let hook: String = (1..=10)
@@ -951,7 +956,10 @@ mod tests {
             let toasts = workspace.toast_snapshot();
             let (text, has_details) = toasts.last().cloned().expect("A failure toast appears");
             assert!(text.contains("pre-commit: lint error 1"), "{text}");
-            assert!(has_details, "Five lines of output don't fit the gist, so full text is available");
+            assert!(
+                has_details,
+                "Five lines of output don't fit the gist, so full text is available"
+            );
             assert_eq!(
                 message(workspace, cx),
                 "fix: pasted",
@@ -967,7 +975,11 @@ mod tests {
                 2,
                 "⌃⏎ also attempts a commit"
             );
-            assert_eq!(message(workspace, cx), "fix: pasted", "⌃⏎ inserted a newline");
+            assert_eq!(
+                message(workspace, cx),
+                "fix: pasted",
+                "⌃⏎ inserted a newline"
+            );
             for session in workspace.project_sessions.sessions.iter_mut() {
                 session._watch = None;
                 session._watch_pump = None;

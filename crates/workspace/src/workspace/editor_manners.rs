@@ -192,8 +192,7 @@ impl Workspace {
         let quote = quote_lines(&relative, start, end, &lines);
         let panel = self.agent_panel.clone();
         panel.update(cx, |panel, cx| panel.append_quote_to_composer(&quote, cx));
-        if !self.chat_mode() {
-        }
+        self.chat_mode();
         self.select_surface(SurfaceSelection::Agent);
         panel.update(cx, |panel, cx| panel.focus_composer(window, cx));
         cx.notify();
@@ -214,11 +213,11 @@ impl Workspace {
     pub(crate) fn close_saved_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut kept = 0;
         let mut targets = Vec::new();
-        for index in 0..self.tabs.len() {
-            if self.tabs[index].pinned {
+        for (index, tab) in self.tabs.iter().enumerate() {
+            if tab.pinned {
                 continue;
             }
-            if self.tabs[index].is_dirty(cx) {
+            if tab.is_dirty(cx) {
                 kept += 1;
                 continue;
             }
@@ -285,17 +284,16 @@ impl Workspace {
             Some((path, editor.primary_line_range().0))
         });
         let command = match app.cli() {
-            Some(cli) => match host::find_in_path(cli) {
-                Some(program) => Some((
+            Some(cli) => host::find_in_path(cli).map(|program| {
+                (
                     program.display().to_string(),
                     editor_cli_args(
                         app,
                         &folder,
                         file.as_ref().map(|(path, line)| (path.as_path(), *line)),
                     ),
-                )),
-                None => None,
-            },
+                )
+            }),
             None => terminal_command(&folder),
         };
         let Some((program, args)) = command else {
@@ -417,7 +415,7 @@ mod tests {
         std::fs::create_dir_all(root.join("project/docs")).unwrap();
         // Work with the normalized spelling from the start (macOS temp_dir is a /var → /private/var link, and the rail's
         // root is normalized when opened. A file opened with the /var spelling will not be project-relative).
-        let project = paths::canonicalize(&root.join("project")).unwrap();
+        let project = paths::canonicalize(root.join("project")).unwrap();
         let plan = project.join("docs/PLAN.md");
         std::fs::write(&plan, "# Plan\n## Steps\n1. Build\n2. Try\n").unwrap();
         let settings_path = root.join("settings.json");
@@ -459,7 +457,10 @@ mod tests {
             let panel = workspace.agent_panel.read(cx);
             assert_eq!(panel.composer_text(cx), first);
             assert!(panel.contains_focus(window, cx), "focus moves to the input");
-            assert!(workspace.selected_surface().is_agent(), "opens the right panel");
+            assert!(
+                workspace.selected_surface().is_agent(),
+                "opens the right panel"
+            );
             // Second time: caret only (line 4). Append again after a blank line.
             let editor = workspace.active_editor().expect("editor");
             let caret = "# Plan\n## Steps\n1. Build\n".len();

@@ -16,7 +16,7 @@ use anyhow::{Context as _, Result};
 use host::{CommandOutput, CommandSpec, Host, LocalHost};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -1065,7 +1065,11 @@ pub struct MergeConflicts {
 
 impl std::fmt::Display for MergeConflicts {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "can't integrate due to conflicts: {}", self.detail)
+        write!(
+            formatter,
+            "can't integrate due to conflicts: {}",
+            self.detail
+        )
     }
 }
 
@@ -1332,8 +1336,7 @@ fn abort_started_merge_on(host: &dyn Host, dir: &Path) -> Result<()> {
     if !merging.success() {
         return Ok(());
     }
-    let output =
-        run_git(host, dir, ["merge", "--abort"]).context("git merge --abort failed")?;
+    let output = run_git(host, dir, ["merge", "--abort"]).context("git merge --abort failed")?;
     anyhow::ensure!(output.success(), "{}", git_fail_message(&output));
     Ok(())
 }
@@ -1389,8 +1392,9 @@ pub fn integrate_branch_on(
     .context("git merge failed")?;
     if !output.success() {
         let detail = git_fail_message(&output);
-        abort_started_merge_on(host, integration_dir)
-            .with_context(|| format!("integration failed and aborting the merge also failed: {detail}"))?;
+        abort_started_merge_on(host, integration_dir).with_context(|| {
+            format!("integration failed and aborting the merge also failed: {detail}")
+        })?;
         anyhow::bail!("aborted the merge because integration failed: {detail}");
     }
     git_head_oid_on(host, integration_dir).context("can't get HEAD after integration")
@@ -1409,8 +1413,7 @@ pub fn remove_worktree_on(host: &dyn Host, dir: &Path, path: &Path, force: bool)
     } else {
         &["worktree", "remove", path.as_str()]
     };
-    let output =
-        run_git(host, dir, args.iter().copied()).context("git worktree remove failed")?;
+    let output = run_git(host, dir, args.iter().copied()).context("git worktree remove failed")?;
     anyhow::ensure!(
         output.success(),
         "worktree removal failed: {}",
@@ -1477,8 +1480,7 @@ pub fn stage_path(dir: &Path, path: &Path) -> Result<()> {
 
 pub fn stage_path_on(host: &dyn Host, dir: &Path, path: &Path) -> Result<()> {
     let path = path.to_string_lossy().into_owned();
-    let output =
-        run_git(host, dir, ["add", "--", path.as_str()]).context("git add failed")?;
+    let output = run_git(host, dir, ["add", "--", path.as_str()]).context("git add failed")?;
     ensure_command_success(&output, "staging failed")
 }
 
@@ -1598,8 +1600,8 @@ pub fn commit(dir: &Path, message: &str) -> Result<()> {
 
 pub fn commit_on(host: &dyn Host, dir: &Path, message: &str) -> Result<()> {
     anyhow::ensure!(!message.trim().is_empty(), "commit message is empty");
-    let output = run_git_user_action(host, dir, ["commit", "-m", message])
-        .context("git commit failed")?;
+    let output =
+        run_git_user_action(host, dir, ["commit", "-m", message]).context("git commit failed")?;
     ensure_command_success(&output, "commit failed")
 }
 
@@ -1610,8 +1612,7 @@ pub fn create_branch(dir: &Path, name: &str) -> Result<()> {
 
 pub fn create_branch_on(host: &dyn Host, dir: &Path, name: &str) -> Result<()> {
     anyhow::ensure!(!name.trim().is_empty(), "branch name is empty");
-    let output =
-        run_git(host, dir, ["switch", "-c", name]).context("git switch -c failed")?;
+    let output = run_git(host, dir, ["switch", "-c", name]).context("git switch -c failed")?;
     ensure_command_success(&output, "branch creation failed")
 }
 
@@ -1622,8 +1623,7 @@ pub fn delete_branch(dir: &Path, name: &str, force: bool) -> Result<()> {
 
 pub fn delete_branch_on(host: &dyn Host, dir: &Path, name: &str, force: bool) -> Result<()> {
     let flag = if force { "-D" } else { "-d" };
-    let output =
-        run_git(host, dir, ["branch", flag, name]).context("git branch -d failed")?;
+    let output = run_git(host, dir, ["branch", flag, name]).context("git branch -d failed")?;
     anyhow::ensure!(
         output.success(),
         "branch deletion failed: {}",
@@ -1748,7 +1748,10 @@ pub fn ai_commit_message_on(host: &dyn Host, dir: &Path, template: &str) -> Resu
     let output = run_git(host, dir, ["diff", "HEAD"]).context("can't run git diff")?;
     ensure_command_success(&output, "can't get the diff")?;
     let diff = String::from_utf8_lossy(&output.stdout).to_string();
-    anyhow::ensure!(!diff.trim().is_empty(), "no diff (stage or edit something first)");
+    anyhow::ensure!(
+        !diff.trim().is_empty(),
+        "no diff (stage or edit something first)"
+    );
     let diff = bound_diff_for_commit_message(&diff);
     let message = oneshot_text_on(host, dir, &diff, template, COMMIT_MESSAGE_PROMPT)?;
     anyhow::ensure!(!message.trim().is_empty(), "generated result is empty");
@@ -1769,8 +1772,8 @@ pub struct WorktreeStatus {
 /// Get a worktree's ahead/behind and dirty status in one command (`git status --short --branch`).
 pub fn worktree_status_on(host: &dyn Host, dir: &Path) -> Result<WorktreeStatus> {
     // Go through run_git to apply `.git/config` hardening (disable fsmonitor/hooks/ext).
-    let output = run_git(host, dir, ["status", "--short", "--branch"])
-        .context("can't run git status")?;
+    let output =
+        run_git(host, dir, ["status", "--short", "--branch"]).context("can't run git status")?;
     anyhow::ensure!(
         output.success(),
         "git status failed: {}",
@@ -1943,7 +1946,12 @@ pub fn oneshot_line_on(
         .map(str::trim)
         .find(|line| !line.is_empty())
         .unwrap_or_default()
-        .trim_matches(|c: char| matches!(c, '"' | '\'' | '\u{300c}' | '\u{300d}' | '\u{300e}' | '\u{300f}' | '\u{3000}' | ' '))
+        .trim_matches(|c: char| {
+            matches!(
+                c,
+                '"' | '\'' | '\u{300c}' | '\u{300d}' | '\u{300e}' | '\u{300f}' | '\u{3000}' | ' '
+            )
+        })
         .chars()
         .take(max_chars)
         .collect();
@@ -2851,7 +2859,8 @@ pub fn duplicate_local(path: &Path) -> Result<PathBuf> {
     if path.is_dir() {
         copy_dir_recursive(path, &target)?;
     } else {
-        std::fs::copy(path, &target).with_context(|| format!("duplication failed: {}", path.display()))?;
+        std::fs::copy(path, &target)
+            .with_context(|| format!("duplication failed: {}", path.display()))?;
     }
     Ok(target)
 }
@@ -2989,18 +2998,66 @@ pub struct Watch {
     _watcher: notify::RecommendedWatcher,
 }
 
+/// Whether a notify event is a real change, rather than someone merely reading the tree.
+///
+/// notify's Linux backend watches with `OPEN` and `ATTRIB` in its inotify mask
+/// (`notify-8.2.2/src/inotify.rs`), so an explorer rescan of a large project
+/// produces thousands of `Access(Open)` events. Forwarding those lets the
+/// watcher trigger another rescan, which produces another batch: a self-sustaining
+/// loop that pins the UI thread on gitignore matching. Zed's worktree filters
+/// events by kind for the same reason.
+fn is_watch_event_relevant(kind: &notify::EventKind) -> bool {
+    !matches!(kind, notify::EventKind::Access(_))
+}
+
+/// Gitignore-aware check with a per-batch cache of top-level ignored entries.
+///
+/// A watch batch from a project with build output can hold tens of thousands of
+/// paths under `target/`. Calling [`Worktree::is_ignored`] for every one of them
+/// re-walks the ancestors of each path twice (once as file, once as directory).
+/// Checking the first component under the root once per batch collapses that to
+/// a handful of matcher calls; the exact path is still checked when its top-level
+/// entry is not ignored.
+pub fn is_ignored_for_watch(
+    worktree: &Worktree,
+    path: &Path,
+    ignored_top: &mut HashMap<PathBuf, bool>,
+) -> bool {
+    if let Ok(relative) = path.strip_prefix(worktree.root()) {
+        if let Some(first) = relative.components().next() {
+            let prefix = worktree.root().join(first.as_os_str());
+            let ignored = *ignored_top
+                .entry(prefix.clone())
+                .or_insert_with(|| worktree.is_ignored(&prefix));
+            if ignored {
+                return true;
+            }
+        }
+    }
+    worktree.is_ignored(path)
+}
+
 /// Recursively watch `root` and pass changed paths (**absolute**) to the callback.
 /// Uses notify (FSEvents on macOS). Called on the watcher thread.
-/// Event kinds are ignored (granularity: "something happened at this path"). The UI receives via a channel and forwards to the executor.
+/// Non-mutating access events (opens/reads/closes) are dropped; the UI receives
+/// via a channel and forwards to the executor.
 pub fn watch_root(
     _host: &std::sync::Arc<dyn Host>,
     root: &Path,
     on_paths: impl Fn(Vec<PathBuf>) + Send + 'static,
 ) -> Result<Watch> {
     use notify::Watcher as _;
+    let debug = std::env::var_os("MYCODER_WATCH_DEBUG").is_some();
     let mut watcher = notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
         if let Ok(event) = result {
-            if !event.paths.is_empty() {
+            if is_watch_event_relevant(&event.kind) && !event.paths.is_empty() {
+                if debug {
+                    eprintln!(
+                        "watch: relevant event {:?} for {} path(s)",
+                        event.kind,
+                        event.paths.len()
+                    );
+                }
                 on_paths(event.paths);
             }
         }
@@ -3009,9 +3066,7 @@ pub fn watch_root(
     watcher
         .watch(root, notify::RecursiveMode::Recursive)
         .with_context(|| format!("can't start file watching: {}", root.display()))?;
-    Ok(Watch {
-        _watcher: watcher,
-    })
+    Ok(Watch { _watcher: watcher })
 }
 
 #[derive(Default)]
@@ -3043,6 +3098,30 @@ impl imara_diff::Sink for HunkCollector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn watch_events_drop_non_mutating_access_but_keep_changes() {
+        use notify::event::{AccessKind, AccessMode, CreateKind, DataChange, ModifyKind};
+
+        assert!(!is_watch_event_relevant(&notify::EventKind::Access(
+            AccessKind::Open(AccessMode::Any)
+        )));
+        assert!(!is_watch_event_relevant(&notify::EventKind::Access(
+            AccessKind::Read
+        )));
+        assert!(!is_watch_event_relevant(&notify::EventKind::Access(
+            AccessKind::Close(AccessMode::Write)
+        )));
+        assert!(is_watch_event_relevant(&notify::EventKind::Create(
+            CreateKind::Any
+        )));
+        assert!(is_watch_event_relevant(&notify::EventKind::Modify(
+            ModifyKind::Data(DataChange::Any)
+        )));
+        assert!(is_watch_event_relevant(&notify::EventKind::Remove(
+            notify::event::RemoveKind::File
+        )));
+    }
 
     #[test]
     fn oneshot_body_is_single_quoted_for_the_timeout_wrapper() {
@@ -3333,7 +3412,10 @@ mod tests {
 
         assert!(!is_linked_worktree_on(&LocalHost, &main));
         assert!(is_linked_worktree_on(&LocalHost, &linked));
-        assert!(!is_linked_worktree_on(&LocalHost, &base), "false outside a repo");
+        assert!(
+            !is_linked_worktree_on(&LocalHost, &base),
+            "false outside a repo"
+        );
         // The main worktree can be derived from a linked one (basis for a child Task's location).
         let canonical_main = paths::canonicalize(&main).unwrap();
         let from_linked = main_worktree_root_on(&LocalHost, &linked)
@@ -4065,7 +4147,9 @@ mod tests {
             vec!["a.txt".to_string()],
             "only the conflicted file"
         );
-        assert!(error.to_string().starts_with("can't integrate due to conflicts"));
+        assert!(error
+            .to_string()
+            .starts_with("can't integrate due to conflicts"));
         assert_eq!(
             git_head_oid_on(&LocalHost, &root).unwrap(),
             before,
@@ -4197,8 +4281,9 @@ mod tests {
         assert_eq!(local_before.untracked.len(), 4, "{local_before:?}");
         let before = git_head_oid_on(&LocalHost, &root).unwrap();
 
-        let after = integrate_branch_on(&LocalHost, &root, &branch)
-            .unwrap_or_else(|error| panic!("integrate despite non-overlapping local changes: {error:#}"));
+        let after = integrate_branch_on(&LocalHost, &root, &branch).unwrap_or_else(|error| {
+            panic!("integrate despite non-overlapping local changes: {error:#}")
+        });
 
         assert_ne!(before, after);
         let parent = |spec: &str| {
@@ -4207,7 +4292,11 @@ mod tests {
                 .trim()
                 .to_string()
         };
-        assert_eq!(parent("HEAD^1"), before, "the target's previous HEAD is the first parent");
+        assert_eq!(
+            parent("HEAD^1"),
+            before,
+            "the target's previous HEAD is the first parent"
+        );
         assert_eq!(
             parent("HEAD^2"),
             parent(&branch),
@@ -4349,7 +4438,11 @@ mod tests {
         assert!(error.to_string().contains("b.txt"));
         assert_eq!(git_head_oid_on(&LocalHost, &root).unwrap(), before);
         assert_eq!(std::fs::read(root.join("a.txt")).unwrap(), b"base\n");
-        assert_eq!(local_changes_now(&root), local_before, "staging is also unchanged");
+        assert_eq!(
+            local_changes_now(&root),
+            local_before,
+            "staging is also unchanged"
+        );
         assert_eq!(
             integration_git(&root, &["show", ":b.txt"]).stdout,
             b"staged\n"
@@ -4391,11 +4484,11 @@ mod tests {
                 "added.txt",      // integration adds a file at the same path
                 "dir",            // a file sits where integration creates `dir/`
                 "file/inner.txt", // a folder sits where integration adds a file
-                "nested/",        // integration adds a file inside a nested repo (shown as a folder)
-                "dir/mine.txt",   // another file in the same folder
-                "di",             // only the name prefix matches
-                "other-nested/",  // nested repo unrelated to the integration
-                "modified.txt",   // a path the integration changes rather than adds
+                "nested/", // integration adds a file inside a nested repo (shown as a folder)
+                "dir/mine.txt", // another file in the same folder
+                "di",      // only the name prefix matches
+                "other-nested/", // nested repo unrelated to the integration
+                "modified.txt", // a path the integration changes rather than adds
             ]
             .map(String::from)
             .into(),
@@ -4600,7 +4693,10 @@ mod tests {
     #[test]
     fn task_slug_is_ascii_first_line_and_never_empty() {
         // First line only, lowercase ASCII, separators collapsed to '-' (FLEET §4.1).
-        assert_eq!(task_slug("Rope design (undo)\nsecond line ignored"), "rope-design-undo");
+        assert_eq!(
+            task_slug("Rope design (undo)\nsecond line ignored"),
+            "rope-design-undo"
+        );
         assert_eq!(task_slug("  --Fix:  Login!!  "), "fix-login");
         // Truncate to 40 chars and don't keep a trailing '-'.
         let long = task_slug(&"abcdefghij-".repeat(6));
@@ -4718,7 +4814,11 @@ mod tests {
         let (target, branch, _) =
             create_task_with_on(&LocalHost, &root, "From default", &start("", "")).unwrap();
         assert_eq!(branch, "task/from-default");
-        assert_eq!(head_of(&target), first, "name and base both empty = use the repo default");
+        assert_eq!(
+            head_of(&target),
+            first,
+            "name and base both empty = use the repo default"
+        );
         let (target, _, _) =
             create_task_with_on(&LocalHost, &root, "x", &start("feature/named", "")).unwrap();
         assert_eq!(head_of(&target), first, "name only = use the repo default");
@@ -4726,7 +4826,11 @@ mod tests {
             create_task_with_on(&LocalHost, &root, "Explicit", &start("", "HEAD")).unwrap();
         assert_eq!(head_of(&target), head_of(&root), "explicit base wins");
         let (target, _, _) = create_named_task_on(&LocalHost, &root, "CLI", false).unwrap();
-        assert_eq!(head_of(&target), first, "mycodercli fleet create uses the same default");
+        assert_eq!(
+            head_of(&target),
+            first,
+            "mycodercli fleet create uses the same default"
+        );
         std::fs::write(
             root.join(".mycoder/settings.json"),
             r#"{ "task_base": "" }"#,
@@ -4874,7 +4978,10 @@ mod tests {
             !target.join("api").exists(),
             "don't check out folders not listed"
         );
-        assert!(root.join("api/src/b.txt").exists(), "integration target is untouched");
+        assert!(
+            root.join("api/src/b.txt").exists(),
+            "integration target is untouched"
+        );
         let status = child_process::command("git")
             .current_dir(&target)
             .args(["status", "--porcelain"])
@@ -4889,7 +4996,10 @@ mod tests {
         };
         let (target, _, _) = create_task_with_on(&LocalHost, &root, "x", &existing).unwrap();
         assert!(target.join("web/src/a.txt").exists());
-        assert!(!target.join("api").exists(), "existing branches behave the same");
+        assert!(
+            !target.join("api").exists(),
+            "existing branches behave the same"
+        );
         std::fs::remove_dir_all(&base).ok();
     }
 
@@ -5217,9 +5327,7 @@ mod tests {
         git_in(&root, &["commit", "-qm", "first"]);
         std::fs::write(root.join("node_modules/pkg/index.js"), "1\n").unwrap();
 
-        let host = ScopedHost {
-            root: root.clone(),
-        };
+        let host = ScopedHost { root: root.clone() };
         let (target, branch, failure) =
             create_task_with_on(&host, &root, "Scoped", &TaskStart::default()).unwrap();
         assert!(
@@ -5252,9 +5360,7 @@ mod tests {
         );
 
         // Retry: don't re-place either link.
-        let host = ScopedHost {
-            root: root.clone(),
-        };
+        let host = ScopedHost { root: root.clone() };
         prepare_task_worktree_on(&host, &root, &target, &branch, false).expect("can retry");
         assert!(target
             .join("cache")
@@ -5891,7 +5997,8 @@ pub fn name_branch_on(
     template: &str,
 ) -> Result<String> {
     // No quotes, dollar signs or backticks: embedded in double quotes for sh -c.
-    let prompt = "The input describes work requested from an agent. Give that work a git branch name. \
+    let prompt =
+        "The input describes work requested from an agent. Give that work a git branch name. \
         Use two to five lowercase English words joined by hyphens. No symbols, slashes or quotes. \
         Answer immediately without using tools. Output only the branch name on one line.";
     oneshot_line_on(host, dir, excerpt, template, prompt, 48)
@@ -5928,7 +6035,7 @@ pub fn rename_task_branch_on(host: &dyn Host, dir: &Path, old: &str, stem: &str)
     let known = git_branches_on(host, dir);
     let mut candidate = format!("task/{stem}");
     let mut number = 2;
-    while candidate != old && known.iter().any(|branch| *branch == candidate) {
+    while candidate != old && known.contains(&candidate) {
         candidate = format!("task/{stem}-{number}");
         number += 1;
     }
@@ -5941,7 +6048,10 @@ pub fn rename_task_branch_on(host: &dyn Host, dir: &Path, old: &str, stem: &str)
         ["check-ref-format", "--branch", candidate.as_str()],
     )
     .is_ok_and(|output| output.success());
-    anyhow::ensure!(valid, "branch name contains invalid characters: {candidate}");
+    anyhow::ensure!(
+        valid,
+        "branch name contains invalid characters: {candidate}"
+    );
     let renamed = run_git(host, dir, ["branch", "-m", old, candidate.as_str()])?;
     anyhow::ensure!(
         renamed.success(),
@@ -6073,7 +6183,10 @@ pub fn create_task_worktree_from_on(
     branch: &str,
     base: &str,
 ) -> Result<()> {
-    anyhow::ensure!(!base.starts_with('-'), "name can't be used as a base: {base}");
+    anyhow::ensure!(
+        !base.starts_with('-'),
+        "name can't be used as a base: {base}"
+    );
     add_task_worktree_on(host, dir, path, Some(branch), base)
 }
 
@@ -6238,7 +6351,9 @@ pub fn link_shared_folders_on(
         let source = main.join(&entry);
         let destination = target.join(&entry);
         if !host.metadata(&source).is_ok_and(|metadata| metadata.is_dir) {
-            result.skipped.push((entry, "no folder in the integration target"));
+            result
+                .skipped
+                .push((entry, "no folder in the integration target"));
             continue;
         }
         match git_ignores_on(host, main, &entry) {

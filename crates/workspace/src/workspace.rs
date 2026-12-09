@@ -2104,11 +2104,10 @@ impl Workspace {
             let keeps_focus = std::mem::take(&mut self.pending_preview_keeps_focus);
             self.record_nav_position(cx);
             let kind = chat_core::folder::preview_kind(&path);
-            self.open_file_then(path, window, cx, move |editor, cx| match kind {
-                Some(chat_core::folder::PreviewKind::Markdown) => {
+            self.open_file_then(path, window, cx, move |editor, cx| {
+                if let Some(chat_core::folder::PreviewKind::Markdown) = kind {
                     editor.set_rendered_markdown(true, cx)
                 }
-                _ => {} // No in-app rendering for other kinds; the file opens as text.
             });
             // When showing an agent-written artifact, do not steal focus from a partially typed input.
             if keeps_focus && self.chat_mode() {
@@ -2196,7 +2195,7 @@ impl Render for Workspace {
         if self.has_pending_shell_effects() {
             let workspace = cx.entity();
             window.defer(cx, move |window, cx| {
-                let _ = workspace.update(cx, |workspace, cx| {
+                workspace.update(cx, |workspace, cx| {
                     workspace.process_pending_shell_effects(window, cx);
                 });
             });

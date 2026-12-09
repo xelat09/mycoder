@@ -470,7 +470,7 @@ impl Workspace {
             }
         }
         // Blocked items are ordered by longest wait (mock: by elapsed time).
-        blocked.sort_by(|a, b| b.0.cmp(&a.0));
+        blocked.sort_by_key(|a| std::cmp::Reverse(a.0));
         let mut queue: Vec<AttentionItem> = blocked.into_iter().map(|(_, item)| item).collect();
         queue.extend(self.proposal_attention_items(cx));
         queue.extend(failed);

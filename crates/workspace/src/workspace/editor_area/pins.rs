@@ -223,7 +223,10 @@ mod tests {
                 .last()
                 .map(|toast| toast.text.to_string())
                 .unwrap_or_default();
-            assert!(!toast.is_empty(), "notify instead of silently doing nothing");
+            assert!(
+                !toast.is_empty(),
+                "notify instead of silently doing nothing"
+            );
             workspace.toggle_tab_pin(0, cx);
             assert_eq!(names(workspace), ["📌c.txt", "a.txt"]);
             let a = index_of(workspace, "a.txt");

@@ -55,7 +55,6 @@ impl ProcessExit {
     }
 }
 
-
 /// Revision of the unique path within the Host. Since it includes the content hash, external changes with the same mtime/size are also detected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FileRevision {
@@ -159,7 +158,9 @@ impl HostProcess {
     }
 
     pub fn take_stdout(&mut self) -> Result<Box<dyn Read + Send>> {
-        self.stdout.take().context("process stdout already obtained")
+        self.stdout
+            .take()
+            .context("process stdout already obtained")
     }
 
     /// Is the process still alive?
@@ -574,7 +575,7 @@ pub trait Host: Send + Sync {
     /// Only human operations (esc / ■). stdin is empty (no interaction).
     ///
     /// - Output has up to `output_limit` bytes for each stream, head to tail, and the rest are discarded
-    /// (The child will not stop). Don't eat up memory with huge `cat` or non-stop output
+    ///   (The child will not stop). Don't eat up memory with huge `cat` or non-stop output
     /// - Stop when `cancel` is set and return output up to that point with `cancelled`
     ///
     /// - Output while running is sent to `live` (the end for display purposes, separate from the upper limit of import)
@@ -657,7 +658,8 @@ impl Host for LocalHost {
     }
 
     fn canonicalize(&self, path: &Path) -> Result<PathBuf> {
-        paths::canonicalize(path).with_context(|| format!("Unable to resolve path: {}", path.display()))
+        paths::canonicalize(path)
+            .with_context(|| format!("Unable to resolve path: {}", path.display()))
     }
 
     fn metadata(&self, path: &Path) -> Result<HostMetadata> {
@@ -919,8 +921,9 @@ fn write_file_local(path: &Path, bytes: &[u8], condition: WriteCondition) -> Res
             // You can rescue your work (such as saving while git checkout deletes a file. Same behavior as VSCode).
             // If it cannot be read (permissions, etc./exists), it cannot be determined → Set it to the side that does not overwrite.
             if path.exists() {
-                let current = read_file_local(path)
-                    .with_context(|| format!("Failed to determine save conflict: {}", path.display()))?;
+                let current = read_file_local(path).with_context(|| {
+                    format!("Failed to determine save conflict: {}", path.display())
+                })?;
                 if current.revision != expected {
                     bail!("Save conflict: Externally modified: {}", path.display());
                 }
@@ -928,9 +931,15 @@ fn write_file_local(path: &Path, bytes: &[u8], condition: WriteCondition) -> Res
         }
     }
 
-    let parent = path.parent().context("There is no parent directory in the save destination")?;
-    std::fs::create_dir_all(parent)
-        .with_context(|| format!("Unable to create destination directory: {}", parent.display()))?;
+    let parent = path
+        .parent()
+        .context("There is no parent directory in the save destination")?;
+    std::fs::create_dir_all(parent).with_context(|| {
+        format!(
+            "Unable to create destination directory: {}",
+            parent.display()
+        )
+    })?;
     let name = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -953,8 +962,12 @@ fn write_file_local(path: &Path, bytes: &[u8], condition: WriteCondition) -> Res
         }
         file.write_all(bytes)?;
         file.sync_all()?;
-        std::fs::rename(&temp, path)
-            .with_context(|| format!("Unable to replace temporary file to destination: {}", path.display()))?;
+        std::fs::rename(&temp, path).with_context(|| {
+            format!(
+                "Unable to replace temporary file to destination: {}",
+                path.display()
+            )
+        })?;
         Ok(())
     })();
     if result.is_err() {
@@ -1599,7 +1612,11 @@ mod tests {
         let total: u64 = (1..=100_000u64)
             .map(|n| n.to_string().len() as u64 + 1)
             .sum();
-        assert_eq!(output.stdout.omitted, total - 1_000, "Count the amount you throw away");
+        assert_eq!(
+            output.stdout.omitted,
+            total - 1_000,
+            "Count the amount you throw away"
+        );
 
         // Round remote (default implementation) to the same upper limit.
         let captured = CapturedOutput::from_bytes(b"0123456789", 4);
@@ -1651,7 +1668,10 @@ mod tests {
             "\u{6b62}\u{3081}\u{305f}\u{3089}\u{3059}\u{3050}\u{623b}\u{308b}: {:?}",
             started.elapsed()
         );
-        assert_eq!(output.stdout.head, b"started\n", "Returns output until stopped");
+        assert_eq!(
+            output.stdout.head, b"started\n",
+            "Returns output until stopped"
+        );
         let pid: libc::pid_t = std::fs::read_to_string(&pid_file)
             .expect("Grandchild's pid")
             .trim()
@@ -1675,7 +1695,10 @@ mod tests {
             // SAFETY: The grandchild's pid that I woke up.
             unsafe { libc::kill(pid, libc::SIGKILL) };
         }
-        assert!(gone, "Grandchildren's sleep(pid {pid}) stops for the whole group");
+        assert!(
+            gone,
+            "Grandchildren's sleep(pid {pid}) stops for the whole group"
+        );
 
         // Commands that ignore SIGTERM also stop with SIGKILL after grace (ignoring is inherited by grandchild sleep).
         let stubborn = CommandSpec::new("sh", &scratch)
@@ -1855,7 +1878,11 @@ pub fn task_environment(host: &dyn Host, root: &Path) -> Result<HashMap<String, 
             && key.chars().enumerate().all(|(index, c)| {
                 c == '_' || c.is_ascii_alphabetic() || (index > 0 && c.is_ascii_digit())
             });
-        anyhow::ensure!(valid, "task.env:{}: \u{7121}\u{52b9}\u{306a}\u{30ad}\u{30fc}", index + 1);
+        anyhow::ensure!(
+            valid,
+            "task.env:{}: \u{7121}\u{52b9}\u{306a}\u{30ad}\u{30fc}",
+            index + 1
+        );
         environment.insert(key.to_string(), value.to_string());
     }
     Ok(environment)
@@ -1869,7 +1896,8 @@ mod task_environment_tests {
         let root =
             std::env::temp_dir().join(format!("mycoder_task_env_{name}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join(".mycoder")).expect("Unable to create temporary directory");
+        std::fs::create_dir_all(root.join(".mycoder"))
+            .expect("Unable to create temporary directory");
         root
     }
 

@@ -8,6 +8,8 @@
 //! snapshots always clip to char boundaries (1:1 with ropey 2.0's byte-index APIs). undo/redo is
 //! per [`Transaction`]. Position-tracking anchors are a simple offset-based version in M2 (turned
 //! into anchors when multibuffer arrives).
+// Clippy baseline: should_implement_trait: these `from_str` helpers intentionally return `Option`, not `FromStr::Result`; single_range_in_vec_init: the edit APIs take a slice of ranges, so one-element slices are the intended shape.
+#![allow(clippy::should_implement_trait, clippy::single_range_in_vec_init)]
 
 use anyhow::{Context as _, Result};
 use host::{FileRevision, Host, LocalHost, WriteCondition};
@@ -585,8 +587,8 @@ impl Buffer {
         let snapshot = self.snapshot();
         let (first, last) = self.primary_rows();
         let span = snapshot.line_span_bytes(first, last);
-        let id = self.edit(&[span], "");
-        id
+
+        self.edit(&[span], "")
     }
 
     /// ⌘/ toggle comments. If all non-empty rows in the range start with `prefix`, remove it;
@@ -773,7 +775,7 @@ impl Buffer {
                 },
             };
             let range = found..found + needle.len();
-            if already.iter().any(|existing| *existing == range) {
+            if already.contains(&range) {
                 // Already selected → continue past it (if all are selected, one full loop ends it).
                 cursor = range.end;
                 if already.len() >= self.selections.len() && found < search_from {
@@ -882,7 +884,6 @@ impl Buffer {
             text: self.rope.to_string(),
             condition: self
                 .file_revision
-                .clone()
                 .map(WriteCondition::Matches)
                 .unwrap_or(WriteCondition::Any),
             version: self.version,
@@ -1225,13 +1226,12 @@ pub fn classify_pair_input(
     }
     // Opening bracket: don't pair if the next char is an identifier (avoid getting in the way when
     // inserting before existing code).
-    if matches!(typed, '(' | '[' | '{') {
-        if next
+    if matches!(typed, '(' | '[' | '{')
+        && next
             .map(|c| c.is_alphanumeric() || c == '_')
             .unwrap_or(false)
-        {
-            return PairAction::Insert;
-        }
+    {
+        return PairAction::Insert;
     }
     PairAction::Pair(close)
 }
@@ -1695,7 +1695,9 @@ mod tests {
         let mut buffer = Buffer::from_file(&path).unwrap();
         buffer.set_selections(vec![Selection::new(0, buffer.len_bytes())]);
         buffer.insert("after");
-        let pending = buffer.prepare_save().expect("can save because there is a path");
+        let pending = buffer
+            .prepare_save()
+            .expect("can save because there is a path");
         let revision = pending.write().expect("equivalent to a background write");
         buffer.complete_save(revision, pending.version);
         assert!(!buffer.is_dirty());
@@ -1713,7 +1715,9 @@ mod tests {
         // A second save picks up the edit made during the write and becomes clean (our revision =
         // no conflict).
         let pending = buffer.prepare_save().unwrap();
-        let revision = pending.write().expect("continuation of our own save, so no conflict");
+        let revision = pending
+            .write()
+            .expect("continuation of our own save, so no conflict");
         buffer.complete_save(revision, pending.version);
         assert!(!buffer.is_dirty());
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "after!?");

@@ -58,13 +58,10 @@ impl Workspace {
                     .ok()
                     .flatten()
             })
-            .and_then(|launch| match launch {
-                host::TerminalLaunch::Program(launch) => Some((launch.program, launch.args)),
+            .map(|launch| match launch {
+                host::TerminalLaunch::Program(launch) => (launch.program, launch.args),
             });
-        let launch = TerminalLaunch {
-            cwd: home,
-            shell,
-        };
+        let launch = TerminalLaunch { cwd: home, shell };
         let theme = self.theme.clone();
         let accent = self.theme.fg2;
         let key = Self::shortcut_label_for("workspace::ToggleFloatingTerminal").unwrap_or_default();
@@ -218,10 +215,21 @@ mod tests {
             let dock = workspace.floating_terminal_dock(cx);
             dock.update(cx, |dock, _cx| dock.use_test_terminals());
             workspace.toggle_floating_terminal(&ToggleFloatingTerminal, window, cx);
-            let floating = workspace.chrome.floating_terminal.as_ref().expect("created");
+            let floating = workspace
+                .chrome
+                .floating_terminal
+                .as_ref()
+                .expect("created");
             assert!(floating.visible);
-            assert!(dock.read(cx).contains_focus(window, cx), "focus moves inside when shown");
-            let first = dock.read(cx).active_terminal().expect("terminal").entity_id();
+            assert!(
+                dock.read(cx).contains_focus(window, cx),
+                "focus moves inside when shown"
+            );
+            let first = dock
+                .read(cx)
+                .active_terminal()
+                .expect("terminal")
+                .entity_id();
 
             workspace.toggle_floating_terminal(&ToggleFloatingTerminal, window, cx);
             assert!(!workspace.chrome.floating_terminal.as_ref().unwrap().visible);
@@ -251,7 +259,11 @@ mod tests {
         cx.dispatch_action(terminal_view::actions::CloseTab);
         cx.run_until_parked();
         workspace.update_in(cx, |workspace, window, cx| {
-            let floating = workspace.chrome.floating_terminal.as_ref().expect("remains");
+            let floating = workspace
+                .chrome
+                .floating_terminal
+                .as_ref()
+                .expect("remains");
             assert!(!floating.visible, "hides when the last terminal closes");
             assert!(floating.dock.read(cx).active_terminal().is_none());
             // Showing it next time starts a new shell.

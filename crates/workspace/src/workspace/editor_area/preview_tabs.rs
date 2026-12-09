@@ -99,7 +99,8 @@ mod tests {
         let project = root.join("project");
         std::fs::create_dir_all(&project).expect("Could not create the working folder");
         for file in files {
-            std::fs::write(project.join(file), format!("{file}\n")).expect("Could not write the file");
+            std::fs::write(project.join(file), format!("{file}\n"))
+                .expect("Could not write the file");
         }
         let settings_path = root.join("settings.json");
         std::fs::write(

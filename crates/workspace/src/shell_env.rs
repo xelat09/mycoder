@@ -5,8 +5,8 @@
 //! I can't see `~/.local/bin`'s CLI or `~/.cargo/bin`'s rust-analyzer. This creates a child process
 //! Works for all stand-up functions:
 //! - ACP agent — `claude-agent-acp` is `#!/usr/bin/env node` = **node is required in PATH**.
-//! If you don't have it, you will die instantly with `env: node: No such file or directory`, and "binary exists", so
-//! Appears to be successful at the resolution stage (= freezes while waiting for handshake/inexplicable error)
+//!   If you don't have it, you will die instantly with `env: node: No such file or directory`, and "binary exists", so
+//!   Appears to be successful at the resolution stage (= freezes while waiting for handshake/inexplicable error)
 //! - Resolution of LSP server (rust-analyzer etc.) (`lang::lsp`)
 //! - One-shot generation of thread title (`claude -p` / `codex exec`)
 //!
@@ -145,8 +145,10 @@ fn write_cache_to(cache: &std::path::Path, path: &str) {
             return;
         }
     }
-    if let Err(error) = std::fs::write(&cache, path) {
-        eprintln!("Unable to write shell PATH cache (Next time will be synchronous acquisition): {error}");
+    if let Err(error) = std::fs::write(cache, path) {
+        eprintln!(
+            "Unable to write shell PATH cache (Next time will be synchronous acquisition): {error}"
+        );
     }
 }
 

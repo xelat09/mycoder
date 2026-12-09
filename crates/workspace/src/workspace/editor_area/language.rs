@@ -1095,7 +1095,10 @@ impl Workspace {
                             },
                             Err(error) => {
                                 failed += 1;
-                                eprintln!("failed to read for rename {}: {error:#}", path.display());
+                                eprintln!(
+                                    "failed to read for rename {}: {error:#}",
+                                    path.display()
+                                );
                             }
                         }
                     }
@@ -1239,7 +1242,11 @@ mod tests {
                 "```\n```",
                 "`/co` becomes a code fence"
             );
-            assert_eq!(view.buffer().selections()[0].head, 3, "a place to type a language name");
+            assert_eq!(
+                view.buffer().selections()[0].head,
+                3,
+                "a place to type a language name"
+            );
         });
 
         // Don't show it for `/` in the middle of a line (paths, dates), or outside Markdown.
@@ -1305,7 +1312,10 @@ mod tests {
 
         let released = workspace.read_with(cx, |workspace, _cx| workspace.lsp.is_none());
         assert!(released, "shutdown didn't release the LspClient");
-        assert!(!alive(pid), "language server (pid {pid}) still running after shutdown");
+        assert!(
+            !alive(pid),
+            "language server (pid {pid}) still running after shutdown"
+        );
         let _ = std::fs::remove_dir_all(&root);
     }
 }

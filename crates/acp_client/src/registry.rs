@@ -462,7 +462,8 @@ pub fn fetch_and_cache() -> Result<Registry> {
     let registry = parse(&text)?;
     if let Some(path) = cache_path() {
         if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).context("Unable to create registry cache destination")?;
+            std::fs::create_dir_all(parent)
+                .context("Unable to create registry cache destination")?;
         }
         let staging = path.with_extension("json.tmp");
         std::fs::write(&staging, &text).context("Unable to write registry cache")?;
@@ -520,7 +521,9 @@ mod tests {
         assert_eq!(registry.version, "1.0.0");
         // Items without activation method and items without id will be dropped = only 3 items will remain.
         assert_eq!(registry.agents.len(), 3);
-        let fast = registry.agent("fast-agent").expect("Also read uvx only items");
+        let fast = registry
+            .agent("fast-agent")
+            .expect("Also read uvx only items");
         let uvx = fast.distribution.uvx.as_ref().expect("uvx");
         assert_eq!(uvx.package, "fast-agent-acp==0.10.1");
         assert_eq!(uvx.args, vec!["-x".to_string()]);
@@ -648,7 +651,10 @@ mod tests {
         );
         assert_eq!(names("uvx apache"), vec!["fast-agent"]);
         assert_eq!(names("npx claude"), vec!["claude-acp"]);
-        assert!(names("npx amp").is_empty(), "Only those that match all the words");
+        assert!(
+            names("npx amp").is_empty(),
+            "Only those that match all the words"
+        );
     }
 
     #[test]
@@ -732,7 +738,10 @@ mod fetch_tests {
         let cached = load_cached().expect("cache can be read back");
         assert_eq!(cached.agents.len(), registry.agents.len());
         // It's a collection, so it's not stale.
-        assert!(!is_stale(), "It is determined to be stale immediately after acquisition.");
+        assert!(
+            !is_stale(),
+            "It is determined to be stale immediately after acquisition."
+        );
         println!(" Cache: {}", cache_path().expect("path").display());
     }
 }

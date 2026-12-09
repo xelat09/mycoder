@@ -285,7 +285,8 @@ pub(crate) fn propose_tasks(root: &Path, arguments: &Value) -> Result<Value> {
                 repository_id: project::repository_id_on(LocalHost::shared().as_ref(), &root),
                 root,
                 note,
-                tasks: serde_json::to_string(&tasks).context("could not serialize the proposal as JSON")?,
+                tasks: serde_json::to_string(&tasks)
+                    .context("could not serialize the proposal as JSON")?,
                 status: storage::ProposalStatus::Pending,
                 outcome: None,
                 created_at: unix_ms(),
@@ -371,8 +372,8 @@ pub(crate) fn create_task(
 ) -> Result<TaskSpaceRecord> {
     let caller = paths::canonicalize(root).context("could not open the IntegrationSpace")?;
     let host = LocalHost::shared();
-    let base_oid = project::git_head_oid_on(host.as_ref(), &caller)
-        .context("not a Git repository")?;
+    let base_oid =
+        project::git_head_oid_on(host.as_ref(), &caller).context("not a Git repository")?;
     let origin = task_origin(host.as_ref(), &caller);
     let repository_id = project::repository_id_on(host.as_ref(), &origin.integration_root);
     let start = project::TaskStart {
@@ -640,9 +641,7 @@ pub(crate) fn select_task(
         [] => {
             let candidates: Vec<String> = in_repository().take(20).map(describe).collect();
             if candidates.is_empty() {
-                anyhow::bail!(
-                    "task not found: {selector} (no tasks in this repository)"
-                )
+                anyhow::bail!("task not found: {selector} (no tasks in this repository)")
             }
             anyhow::bail!(
                 "task not found: {selector}\ntasks in this repository (id | name | branch):\n{}",
@@ -651,10 +650,13 @@ pub(crate) fn select_task(
         }
         many => {
             anyhow::bail!(
-            "could not narrow to one task: {selector} ({} matches). Specify id or branch:\n{}",
-            many.len(),
-            many.iter().map(|record| describe(record)).collect::<Vec<_>>().join("\n")
-        )
+                "could not narrow to one task: {selector} ({} matches). Specify id or branch:\n{}",
+                many.len(),
+                many.iter()
+                    .map(|record| describe(record))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            )
         }
     }
 }
@@ -1190,12 +1192,12 @@ mod tests {
             "space-login"
         );
         assert_eq!(select("name:Fix login").expect("name"), "space-login");
-        assert_eq!(
-            select("Fix login").expect("unprefixed name"),
-            "space-login"
-        );
+        assert_eq!(select("Fix login").expect("unprefixed name"), "space-login");
         // Without a prefix, branch beats name (task/docs is also the name of space-tricky).
-        assert_eq!(select("task/docs").expect("branch takes precedence"), "space-docs");
+        assert_eq!(
+            select("task/docs").expect("branch takes precedence"),
+            "space-docs"
+        );
         assert_eq!(
             select("name:task/docs").expect("explicit name"),
             "space-tricky"
@@ -1211,7 +1213,9 @@ mod tests {
     fn selectors_refuse_ambiguity_missing_tasks_and_the_integration_space() {
         let ambiguous = select("Refactor").expect_err("matches two tasks");
         assert!(
-            ambiguous.to_string().contains("could not narrow to one task"),
+            ambiguous
+                .to_string()
+                .contains("could not narrow to one task"),
             "{ambiguous}"
         );
         assert!(ambiguous.to_string().contains("space-dup-2"), "{ambiguous}");

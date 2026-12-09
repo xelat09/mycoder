@@ -394,7 +394,10 @@ mod tests {
         assert_eq!(match_ranges("Hello hello", "hello"), vec![0..5, 6..11]);
         // Japanese (no case). Byte ranges can be used as-is.
         let text = "\u{30bf}\u{30a4}\u{30de}\u{30fc}\u{3068}\u{30bf}\u{30a4}\u{30de}\u{30fc}";
-        assert_eq!(match_ranges(text, "\u{30bf}\u{30a4}\u{30de}\u{30fc}"), vec![0..12, 15..27]);
+        assert_eq!(
+            match_ranges(text, "\u{30bf}\u{30a4}\u{30de}\u{30fc}"),
+            vec![0..12, 15..27]
+        );
         for range in match_ranges(text, "\u{30bf}\u{30a4}\u{30de}\u{30fc}") {
             assert_eq!(&text[range], "\u{30bf}\u{30a4}\u{30de}\u{30fc}");
         }

@@ -686,15 +686,18 @@ mod tests {
             "only read at the start"
         );
         let (front, body) = split_front_matter("---\n---\nbody");
-        assert_eq!(front, Some(FrontMatter::default()), "empty is still front matter");
+        assert_eq!(
+            front,
+            Some(FrontMatter::default()),
+            "empty is still front matter"
+        );
         assert_eq!(body, "body");
     }
 
     #[test]
     fn link_spans_carry_their_destination() {
         // The citation form Claude uses most in measurements (2026-09-16). Dropping dest makes it unclickable.
-        let blocks =
-            parse("[acp_client.rs](/tmp/crates/acp_client/src/acp_client.rs:361) fixed");
+        let blocks = parse("[acp_client.rs](/tmp/crates/acp_client/src/acp_client.rs:361) fixed");
         let Some(Block::Paragraph { text, spans }) = blocks.first() else {
             panic!("no paragraph: {blocks:?}");
         };
@@ -723,8 +726,8 @@ mod tests {
         assert!(spans.iter().any(|span| span.kind == SpanKind::Strong));
     }
 
-/// For every block, span byte ranges must land on character boundaries of `block.text` and stay in range.
-/// Otherwise StyledText → gpui layout_line aborts at `split_at` (reproducing a crash).
+    /// For every block, span byte ranges must land on character boundaries of `block.text` and stay in range.
+    /// Otherwise StyledText → gpui layout_line aborts at `split_at` (reproducing a crash).
     fn assert_spans_valid(source: &str) {
         fn assert_text_spans(text: &str, spans: &[Span], source: &str) {
             for span in spans {

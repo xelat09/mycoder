@@ -141,7 +141,11 @@ mod tests {
     fn the_default_looks_like_before() {
         let appearance = TerminalAppearance::default();
         assert_eq!(appearance.font_size, 12.5);
-        assert_eq!(appearance.line_height(), 17.0, "line height before settings exist");
+        assert_eq!(
+            appearance.line_height(),
+            17.0,
+            "line height before settings exist"
+        );
         assert_eq!(appearance.font_family.as_ref(), "Guguru Sans Code");
         assert_eq!(appearance.scrollback, 10_000);
         assert_eq!(appearance.cursor, TerminalCursor::Block);

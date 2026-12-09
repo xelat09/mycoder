@@ -155,9 +155,8 @@ impl Theme {
     /// A user theme is a single "token override JSON" file (missing keys fall back to the built-in matching `appearance`).
     pub fn load(source: &ThemeSource) -> Result<Theme> {
         match source {
-            ThemeSource::BuiltIn(name) => {
-                Theme::builtin(name).with_context(|| format!("built-in theme does not exist: {name}"))
-            }
+            ThemeSource::BuiltIn(name) => Theme::builtin(name)
+                .with_context(|| format!("built-in theme does not exist: {name}")),
             ThemeSource::User(path) => load_user_theme(path),
         }
     }
@@ -228,7 +227,8 @@ fn embedded_themes() -> &'static [(&'static str, Theme)] {
 fn load_user_theme(path: &Path) -> Result<Theme> {
     let text = std::fs::read_to_string(path)
         .with_context(|| format!("cannot read theme JSON: {}", path.display()))?;
-    parse_theme_json(&text).with_context(|| format!("failed to parse theme JSON: {}", path.display()))
+    parse_theme_json(&text)
+        .with_context(|| format!("failed to parse theme JSON: {}", path.display()))
 }
 
 /// Parse theme JSON content (shared by bundled and user themes).
@@ -1174,7 +1174,10 @@ mod tests {
                 "{token:?}"
             );
         }
-        assert_eq!(loaded.chat_agent_bg, None, "unpainted surfaces stay unpainted");
+        assert_eq!(
+            loaded.chat_agent_bg, None,
+            "unpainted surfaces stay unpainted"
+        );
         assert!(loaded.chat_step_bg.is_some());
 
         // If a file with the same name exists, add a number (do not overwrite the previous file).

@@ -3,6 +3,8 @@
 //! `mycoder [<path>...]` opens each path as a project (a rail item). Passing a file opens its parent as the
 //! project and the file in the editor. With no arguments, all previous windows (the `window_sessions` in mycoder.db)
 //! are restored. The only supported OS is Linux (Wayland / X11) (DECISIONS 2026-11-18).
+// Clippy baseline: type_complexity: GPUI callbacks and protocol payloads intentionally carry wide tuple types.
+#![allow(clippy::type_complexity)]
 
 use gpui::{
     actions, point, prelude::*, px, size, App, Bounds, Focusable, TitlebarOptions, WindowBounds,

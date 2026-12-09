@@ -572,13 +572,19 @@ mod tests {
         let blocked = workspace.update_in(cx, |workspace, window, cx| {
             workspace.guard_window_close(window, cx)
         });
-        assert!(!blocked, "a window with nothing running closes without confirmation");
+        assert!(
+            !blocked,
+            "a window with nothing running closes without confirmation"
+        );
 
         start_an_agent(&workspace, cx);
         let blocked = workspace.update_in(cx, |workspace, window, cx| {
             workspace.guard_window_close(window, cx)
         });
-        assert!(blocked, "a running window shows confirmation instead of closing");
+        assert!(
+            blocked,
+            "a running window shows confirmation instead of closing"
+        );
         assert_eq!(
             workspace.read_with(cx, |workspace, _| workspace
                 .overlays

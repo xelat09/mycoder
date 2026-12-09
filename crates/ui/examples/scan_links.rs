@@ -68,7 +68,7 @@ fn main() {
             }
         }
         println!("{hit} exist directly under the root / {miss} do not exist");
-        missed.sort_by(|left, right| right.0.cmp(&left.0));
+        missed.sort_by_key(|left| std::cmp::Reverse(left.0));
         println!("--- Top 30 that did not exist (eyeball for false positives) ---");
         for (count, path) in missed.into_iter().take(30) {
             println!("{count:5}  {path}");

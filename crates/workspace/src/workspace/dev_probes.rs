@@ -154,7 +154,7 @@ impl Workspace {
                         thread_id: format!("probe-{agent}"),
                         agent: agent.to_string(),
                         ended_at: now - day * 24 * HOUR - turn * HOUR,
-                        tokens: tokens_reported.then(|| storage::TurnTokenCounts {
+                        tokens: tokens_reported.then_some(storage::TurnTokenCounts {
                             input: tokens as u64 / 4,
                             output: tokens as u64 / 4,
                             cached_read: tokens as u64 / 2,

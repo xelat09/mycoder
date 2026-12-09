@@ -6,8 +6,8 @@
 //! - Size (`font-size`)
 //! - Cursor (`cursor-style` and `block_hollow` are `block`)
 //! - Color scheme (`theme = name` means the theme file, `light:A,dark:B` means the darker one. No theme
-//! If `palette` / `background` / `foreground` is written, the configuration file itself). The person who reads the color scheme of the terminal
-//! I can only read 6-digit hexadecimal, so I won't bring anything that doesn't have at least one of them (such as only the color name of X11)
+//!   If `palette` / `background` / `foreground` is written, the configuration file itself). The person who reads the color scheme of the terminal
+//!   I can only read 6-digit hexadecimal, so I won't bring anything that doesn't have at least one of them (such as only the color name of X11)
 //!
 //! Scrollback (number of bytes for Ghostty), key, and window settings have different meanings, so they are not included.
 //!
@@ -272,7 +272,10 @@ mod tests {
         );
         assert_eq!(imported.font_size, Some(14.5));
         assert_eq!(imported.cursor, Some("block"));
-        assert_eq!(imported.color_scheme, None, "I haven't written the color scheme.");
+        assert_eq!(
+            imported.color_scheme, None,
+            "I haven't written the color scheme."
+        );
         let reset = parse(
             "font-family = Menlo\nfont-family = \"\"\nfont-family = Iosevka\n",
             &config,
@@ -297,30 +300,37 @@ mod tests {
         let themes = directory.join("themes");
         std::fs::create_dir_all(&themes).unwrap();
         std::fs::write(themes.join("Dracula"), "background = #282a36\n").unwrap();
-        let named = parse("theme = Dracula\n", &config, &[themes.clone()]);
+        let named = parse("theme = Dracula\n", &config, std::slice::from_ref(&themes));
         assert_eq!(named.color_scheme, Some(themes.join("Dracula")));
         let paired = parse(
             "theme = light:Missing,dark:Dracula\n",
             &config,
-            &[themes.clone()],
+            std::slice::from_ref(&themes),
         );
-        assert_eq!(paired.color_scheme, Some(themes.join("Dracula")), "The dark one");
+        assert_eq!(
+            paired.color_scheme,
+            Some(themes.join("Dracula")),
+            "The dark one"
+        );
         let both = parse(
             "theme = Dracula\nbackground = #000000\n",
             &config,
-            &[themes.clone()],
+            std::slice::from_ref(&themes),
         );
         assert_eq!(
             both.color_scheme,
             Some(themes.join("Dracula")),
             "\u{30c6}\u{30fc}\u{30de}\u{304c}\u{5148}"
         );
-        let missing = parse("theme = Nowhere\n", &config, &[themes.clone()]);
-        assert_eq!(missing.color_scheme, None, "We won't bring in names we can't find.");
+        let missing = parse("theme = Nowhere\n", &config, std::slice::from_ref(&themes));
+        assert_eq!(
+            missing.color_scheme, None,
+            "We won't bring in names we can't find."
+        );
         let fallback = parse(
             "theme = Nowhere\nbackground = #000000\n",
             &config,
-            &[themes.clone()],
+            std::slice::from_ref(&themes),
         );
         assert_eq!(
             fallback.color_scheme.as_deref(),
@@ -387,7 +397,7 @@ mod tests {
         .unwrap();
         let text = "font-family = Menlo\nconfig-file = fonts.conf\nconfig-file = ?missing.conf\nconfig-file = sub/colors.conf\nfont-size = 12\ncursor-style = bar\ntheme = Dracula\n";
         std::fs::write(&config, text).unwrap();
-        let imported = parse(text, &config, &[themes.clone()]);
+        let imported = parse(text, &config, std::slice::from_ref(&themes));
         assert_eq!(
             imported.font_size,
             Some(16.0),

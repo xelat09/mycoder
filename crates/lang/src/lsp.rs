@@ -1212,10 +1212,10 @@ mod tests {
             &tx,
             &fake_stdin,
         );
-        let (method, params) = futures::executor::block_on(rx.next()).expect("notification arrives");
+        let (method, params) =
+            futures::executor::block_on(rx.next()).expect("notification arrives");
         assert_eq!(method, "textDocument/publishDiagnostics");
-        let parsed: PublishDiagnosticsParams =
-            serde_json::from_value(params).expect("parses");
+        let parsed: PublishDiagnosticsParams = serde_json::from_value(params).expect("parses");
         assert_eq!(parsed.uri, "file:///a.rs");
     }
 
@@ -1239,7 +1239,10 @@ mod tests {
             .to_path_buf();
         let (client, _notifications) = LspClient::new(&server, &[], &root).expect("starts");
         let result = futures::executor::block_on(client.initialize(&root)).expect("initialize");
-        assert!(result.get("capabilities").is_some(), "capabilities are returned");
+        assert!(
+            result.get("capabilities").is_some(),
+            "capabilities are returned"
+        );
         // Completion / hover / definition providers are advertised.
         let capabilities = &result["capabilities"];
         assert!(

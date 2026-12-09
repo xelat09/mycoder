@@ -1368,7 +1368,11 @@ mod tests {
             assert_eq!(stages, [CreationStage::Syncing, CreationStage::Waiting]);
             let waiting = workspace.chrome.task_creations[1].id;
             workspace.cancel_task_creation(waiting, cx);
-            assert_eq!(workspace.chrome.task_creations.len(), 1, "removed immediately");
+            assert_eq!(
+                workspace.chrome.task_creations.len(),
+                1,
+                "removed immediately"
+            );
         });
         cx.run_until_parked();
         workspace.update_in(cx, |workspace, _window, _cx| {

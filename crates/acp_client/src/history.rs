@@ -167,7 +167,7 @@ pub fn fresh_sessions(
         .filter(|session| seen.insert(session.session_id.clone()))
         .collect();
     // `Option` has None < Some, so descending order puts undated entries at the end.
-    sessions.sort_by(|left, right| right.updated_at_ms.cmp(&left.updated_at_ms));
+    sessions.sort_by_key(|left| std::cmp::Reverse(left.updated_at_ms));
     sessions.truncate(limit);
     sessions
 }
@@ -507,11 +507,7 @@ mod tests {
             "status": "completed",
             "content": [{"type": "content", "content": {"type": "text", "text": "fn split()"}}],
         })));
-        log.push(text_chunk(
-            "agent_message_chunk",
-            "Fixed it.",
-            Some("a2"),
-        ));
+        log.push(text_chunk("agent_message_chunk", "Fixed it.", Some("a2")));
         // An agent continuation with no id (same role) joins the same utterance.
         log.push(text_chunk(
             "agent_message_chunk",
@@ -548,7 +544,10 @@ mod tests {
         let (items, _) = log.finish();
         assert_eq!(
             describe(&items),
-            vec!["user:first time".to_string(), "user:second time".to_string()]
+            vec![
+                "user:first time".to_string(),
+                "user:second time".to_string()
+            ]
         );
     }
 
@@ -578,8 +577,8 @@ mod tests {
         );
     }
 
-/// A `session/list` response → history rows: conversations mycoder already has, conversations it asked the CLI for
-/// (recognized by a title prefix), deduplicated and newest first, up to the cap.
+    /// A `session/list` response → history rows: conversations mycoder already has, conversations it asked the CLI for
+    /// (recognized by a title prefix), deduplicated and newest first, up to the cap.
     #[test]
     fn listed_sessions_drop_known_ones_and_sort_newest_first() {
         let response: v1::ListSessionsResponse = serde_json::from_value(json!({
@@ -600,7 +599,10 @@ mod tests {
         .expect("readable as a response");
         let listed = summaries_from(response.sessions);
         let known: HashSet<String> = ["known".to_string()].into_iter().collect();
-        let hidden = vec!["The input is the instructions and results of the".to_string(), String::new()];
+        let hidden = vec![
+            "The input is the instructions and results of the".to_string(),
+            String::new(),
+        ];
         let rows = fresh_sessions(listed.clone(), &known, &hidden, 10);
         let ids: Vec<&str> = rows.iter().map(|row| row.session_id.as_str()).collect();
         assert_eq!(ids, vec!["new", "old", "untimed"]);

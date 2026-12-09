@@ -2541,6 +2541,7 @@ impl Render for Workspace {
             .children(self.render_worktree_delete_dialog(cx))
             .children(self.render_quit_confirm(cx))
             .children(self.render_branch_menu(cx))
+            .children(self.render_commit_menu(cx))
             .children(self.render_tab_menu(cx))
             .children(self.render_chat_menu(cx))
             .children(self.render_chat_delete_confirm(cx))

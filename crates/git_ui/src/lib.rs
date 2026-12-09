@@ -52,6 +52,8 @@ pub struct GitPanel {
     pub focus: FocusHandle,
     pub busy: bool,
     pub branch_menu: Option<BranchMenu>,
+    /// Commit button's ▾ menu position (window coordinates; `None` = closed).
+    pub commit_menu: Option<Point<Pixels>>,
     /// Unstaged row armed for discard (first click arms, second click runs `git restore`).
     /// Any other action (stage/unstage/commit/row click) disarms it.
     pub discard_pending: Option<PathBuf>,
@@ -68,6 +70,7 @@ impl GitPanel {
             focus: cx.focus_handle(),
             busy: false,
             branch_menu: None,
+            commit_menu: None,
             discard_pending: None,
             snapshot: RepositorySnapshot::default(),
         }

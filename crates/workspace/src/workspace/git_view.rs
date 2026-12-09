@@ -113,27 +113,33 @@ impl Workspace {
                             .bg(fg2),
                     );
                 }
-                // Ahead / behind chips: identification + the push/pull action they stand for.
-                if snapshot.ahead > 0 {
-                    pill = pill.child(self.git_remote_chip(
-                        "git-ahead",
+                // Push / pull as counted ghost icons (↑2 / ↓1) — the one place to sync from.
+                // Dimmed when there is nothing to do; running state grays them out.
+                pill = pill
+                    .child(self.git_remote_ghost(
+                        "git-push-ghost",
                         "icons/arrow-up-to-line.svg",
                         snapshot.ahead,
-                        i18n::t!("git.ahead_tip", "count" => snapshot.ahead),
+                        if snapshot.ahead > 0 {
+                            i18n::t!("git.ahead_tip", "count" => snapshot.ahead)
+                        } else {
+                            i18n::t!("git.push_tip")
+                        },
                         true,
                         cx,
-                    ));
-                }
-                if snapshot.behind > 0 {
-                    pill = pill.child(self.git_remote_chip(
-                        "git-behind",
+                    ))
+                    .child(self.git_remote_ghost(
+                        "git-pull-ghost",
                         "icons/arrow-down-to-line.svg",
                         snapshot.behind,
-                        i18n::t!("git.behind_tip", "count" => snapshot.behind),
+                        if snapshot.behind > 0 {
+                            i18n::t!("git.behind_tip", "count" => snapshot.behind)
+                        } else {
+                            i18n::t!("git.pull_tip")
+                        },
                         false,
                         cx,
                     ));
-                }
                 pill
             })
             // GitHub integration (github.com and GitHub Enterprise hosts: create PR / open PR or repository)
@@ -219,82 +225,49 @@ impl Workspace {
             .border_color(if naming { accent } else { border })
             .rounded(px(6.))
             .text_size(px(12.))
-            .child(input_field);
-
-        // ── action row (✨ / commit / commit + push / push / pull). Hidden in branch-name mode ──
-        let commit_ready = !message_editor.read(cx).plain_text().trim().is_empty() && !busy;
-        let actions = div()
             .flex()
-            .items_center()
-            .gap(px(6.))
-            .px(px(8.))
-            .pb(px(8.))
-            .flex_none()
-            // ✨ Generate a commit message with AI (pass the diff to the default agent's CLI)
-            .child(
-                div()
-                    .id("git-ai-message")
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(px(26.))
-                    .h(px(26.))
-                    .rounded(px(6.))
-                    .bg(bg2)
-                    .text_color(if busy { fg2 } else { fg1 })
-                    .when(!busy, |element| {
-                        element
-                            .cursor_pointer()
-                            .hover(|style| style.bg(theme.bg3).text_color(fg0))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, window, cx| {
-                                    this.generate_commit_message(window, cx)
-                                }),
-                            )
-                    })
-                    .child(
-                        svg()
-                            .path("icons/sparkles.svg")
-                            .size(px(13.))
-                            .flex_none()
-                            .text_color(if busy { fg2 } else { fg1 }),
-                    )
-                    .tooltip(Tooltip::text(i18n::t!("git.ai_message_tip"), theme.clone())),
-            )
-            .child(self.git_commit_button(
-                "git-commit",
-                "icons/check.svg",
-                SharedString::from(i18n::t!("git.commit")),
-                i18n::t!("git.message_placeholder", "key" => keymap_core::keystroke_label("cmd-enter")),
-                commit_ready,
-                false,
-                cx,
-            ))
-            .child(self.git_commit_button(
-                "git-commit-push",
-                "icons/arrow-up-to-line.svg",
-                SharedString::from(i18n::t!("git.commit_push")),
-                SharedString::from(i18n::t!("git.commit_push_tip")),
-                commit_ready,
-                true,
-                cx,
-            ))
-            .child(self.git_remote_button(
-                "git-push",
-                "icons/arrow-up-to-line.svg",
-                SharedString::from(i18n::t!("git.push_tip")),
-                true,
-                cx,
-            ))
-            .child(self.git_remote_button(
-                "git-pull",
-                "icons/arrow-down-to-line.svg",
-                SharedString::from(i18n::t!("git.pull_tip")),
-                false,
-                cx,
-            ));
+            .items_start()
+            .gap(px(4.))
+            .child(div().flex_1().min_w_0().child(input_field))
+            // ✨ Generate a commit message with AI — lives inside the field (ghost icon), not in
+            // the action row. Only for commit messages, not branch names. Hidden while busy.
+            .when(!naming, |row| {
+                row.child(
+                    div()
+                        .id("git-ai-message")
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(20.))
+                        .mt(px(1.))
+                        .rounded(px(5.))
+                        .text_color(if busy { fg2 } else { fg1 })
+                        .when(!busy, |element| {
+                            element
+                                .cursor_pointer()
+                                .hover(|style| style.bg(theme.bg3).text_color(fg0))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, window, cx| {
+                                        this.generate_commit_message(window, cx)
+                                    }),
+                                )
+                        })
+                        .child(
+                            svg()
+                                .path("icons/sparkles.svg")
+                                .size(px(12.))
+                                .flex_none()
+                                .text_color(if busy { fg2 } else { fg1 }),
+                        )
+                        .tooltip(Tooltip::text(i18n::t!("git.ai_message_tip"), theme.clone())),
+                )
+            });
+
+        // ── action row (single split button: Commit ▾). Hidden in branch-name mode. ✨ lives in
+        // the input row, push/pull live in the header as counted ghost icons ──
+        let actions = self.git_commit_split_button(cx);
 
         // ── Review changes (all files' diffs on one screen, same as the palette command "Git: Review Changes") ──
         let review_button = div()
@@ -432,32 +405,43 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// Round icon button for push/pull in the action row (shown disabled while a git op runs).
-    pub(crate) fn git_remote_button(
+    /// Push / pull as a ghost icon button with a count (`↑2`), next to the branch name. Dim when
+    /// there is nothing to do (count 0 — still shown, so sync lives in one place); grayed while a
+    /// git op runs; tinted with the project color when there is something to do.
+    pub(crate) fn git_remote_ghost(
         &self,
         id: &'static str,
         icon: &'static str,
-        tip: SharedString,
+        count: usize,
+        tip: String,
         is_push: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = self.theme.clone();
+        let accent = self.accent();
         let disabled = self.git_is_busy(cx);
+        let actionable = count > 0 && !disabled;
         div()
             .id(id)
             .flex_none()
             .flex()
             .items_center()
-            .justify_center()
-            .w(px(26.))
-            .h(px(26.))
-            .rounded(px(6.))
-            .bg(theme.bg2)
-            .text_color(if disabled { theme.fg2 } else { theme.fg1 })
-            .when(!disabled, |element| {
+            .gap(px(2.))
+            .px(px(3.))
+            .py(px(2.))
+            .rounded(px(4.))
+            .text_size(px(10.))
+            .text_color(if disabled {
+                theme.fg2
+            } else if actionable {
+                accent
+            } else {
+                theme.fg2
+            })
+            .when(actionable, |element| {
                 element
                     .cursor_pointer()
-                    .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                    .hover(|style| style.bg(theme.bg2))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {
@@ -472,57 +456,20 @@ impl Workspace {
             .child(
                 svg()
                     .path(icon)
-                    .size(px(13.))
+                    .size(px(11.))
                     .flex_none()
-                    .text_color(if disabled { theme.fg2 } else { theme.fg1 }),
-            )
-            .tooltip(Tooltip::text(tip, theme.clone()))
-    }
-
-    /// Compact ahead/behind chip in the header (icon + count). Clicking it runs push / pull —
-    /// the same action as the action-row button it mirrors.
-    pub(crate) fn git_remote_chip(
-        &self,
-        id: &'static str,
-        icon: &'static str,
-        count: usize,
-        tip: String,
-        is_push: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let theme = self.theme.clone();
-        div()
-            .id(id)
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(2.))
-            .px(px(4.))
-            .py(px(2.))
-            .rounded(px(4.))
-            .text_size(px(10.))
-            .text_color(theme.fg2)
-            .cursor_pointer()
-            .hover(|style| style.bg(theme.bg2).text_color(theme.fg0))
-            .child(
-                svg()
-                    .path(icon)
-                    .size(px(10.))
-                    .flex_none()
-                    .text_color(theme.fg2),
-            )
-            .child(SharedString::from(count.to_string()))
-            .tooltip(Tooltip::text(SharedString::from(tip), theme.clone()))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, _, window, cx| {
-                    if is_push {
-                        this.git_push(window, cx)
+                    .text_color(if disabled {
+                        theme.fg2
+                    } else if actionable {
+                        accent
                     } else {
-                        this.git_pull(window, cx)
-                    }
-                }),
+                        theme.fg2
+                    }),
             )
+            .when(count > 0, |element| {
+                element.child(SharedString::from(count.to_string()))
+            })
+            .tooltip(Tooltip::text(SharedString::from(tip), theme.clone()))
     }
 
     /// Small icon button for the panel header (PR / new branch / close).
@@ -553,30 +500,25 @@ impl Workspace {
             .on_mouse_down(MouseButton::Left, cx.listener(handler))
     }
 
-    /// Compact commit button ("Commit" / "Commit + Push"). Accent when a message is written and no
-    /// git op runs; `push` chains `git push` after the commit (the arrow icon signals that).
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn git_commit_button(
-        &self,
-        id: &'static str,
-        icon: &'static str,
-        label: SharedString,
-        tip: impl Into<SharedString>,
-        ready: bool,
-        push: bool,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    /// The single commit action: a full-width split button. Click = commit (⌘⏎); the `▾` segment
+    /// opens the ways-to-commit menu (Commit & Push / Amend / Sync). Accent while a message is
+    /// written and no git op runs; the ▾ segment stays clickable without a message (amend and sync
+    /// don't need one).
+    pub(crate) fn git_commit_split_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme.clone();
         let accent = self.accent();
-        div()
-            .id(id)
+        let busy = self.git_is_busy(cx);
+        let message = self.git_panel.read(cx).message.read(cx).plain_text();
+        let ready = !message.trim().is_empty() && !busy;
+        let main = div()
+            .id("git-commit-main")
             .flex_1()
+            .min_w_0()
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(4.))
+            .gap(px(5.))
             .h(px(24.))
-            .rounded(px(6.))
             .text_size(px(11.5))
             .when(ready, |element| {
                 element
@@ -586,13 +528,7 @@ impl Workspace {
                     .hover(|style| style.opacity(0.9))
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| {
-                            if push {
-                                this.git_commit_and_push(window, cx)
-                            } else {
-                                this.git_commit(window, cx)
-                            }
-                        }),
+                        cx.listener(|this, _, window, cx| this.git_commit(window, cx)),
                     )
             })
             .when(!ready, |element| {
@@ -600,13 +536,155 @@ impl Workspace {
             })
             .child(
                 svg()
-                    .path(icon)
+                    .path("icons/check.svg")
                     .size(px(11.))
                     .flex_none()
                     .text_color(if ready { theme.bg0 } else { theme.fg2 }),
             )
-            .child(label)
-            .tooltip(Tooltip::text(tip.into(), theme.clone()))
+            .child(SharedString::from(i18n::t!("git.commit")))
+            .tooltip(Tooltip::text(
+                i18n::t!("git.message_placeholder", "key" => keymap_core::keystroke_label("cmd-enter")),
+                theme.clone(),
+            ));
+        let menu = div()
+            .id("git-commit-menu")
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(20.))
+            .h(px(24.))
+            .border_l_1()
+            .border_color(if ready { theme.bg1 } else { theme.border })
+            .text_color(if busy { theme.fg2 } else { theme.fg1 })
+            .when(!busy, |element| {
+                element
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            this.toggle_commit_menu(event.position, cx);
+                        }),
+                    )
+            })
+            .child(
+                svg()
+                    .path("icons/chevron-down.svg")
+                    .size(px(10.))
+                    .flex_none()
+                    .text_color(if busy { theme.fg2 } else { theme.fg1 }),
+            )
+            .tooltip(Tooltip::text(
+                i18n::t!("git.commit_menu_tip"),
+                theme.clone(),
+            ));
+        div()
+            .id("git-commit-split")
+            .mx(px(8.))
+            .mb(px(8.))
+            .flex_none()
+            .flex()
+            .rounded(px(6.))
+            .overflow_hidden()
+            .border_1()
+            .border_color(if ready { accent } else { theme.border })
+            .when(ready, |element| element.cursor_pointer())
+            .child(main)
+            .child(menu)
+    }
+
+    /// The commit button's ▾ menu (Commit & Push / Amend / Sync). Window-coordinate overlay like
+    /// the branch menu; opens upward-agnostic at the ▾ position and closes on any outside click.
+    pub(crate) fn render_commit_menu(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let position = self.git_panel.read(cx).commit_menu?;
+        let theme = self.theme.clone();
+        let busy = self.git_is_busy(cx);
+        let message = self.git_panel.read(cx).message.read(cx).plain_text();
+        let commit_ready = !message.trim().is_empty() && !busy;
+        let (bg2, bg3, border, fg0, fg2) =
+            (theme.bg2, theme.bg3, theme.border, theme.fg0, theme.fg2);
+        let item = |id: &'static str,
+                    icon: &'static str,
+                    label: String,
+                    enabled: bool,
+                    run: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap(px(7.))
+                .px(px(8.))
+                .py(px(5.))
+                .rounded(px(5.))
+                .text_size(px(12.))
+                .text_color(if enabled { fg0 } else { fg2 })
+                .when(enabled, |element| {
+                    element
+                        .cursor_pointer()
+                        .hover(|style| style.bg(bg3))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, window, cx| {
+                                this.hide_commit_menu(cx);
+                                run(this, window, cx);
+                            }),
+                        )
+                })
+                .child(
+                    svg()
+                        .path(icon)
+                        .size(px(12.))
+                        .flex_none()
+                        .text_color(if enabled { fg0 } else { fg2 }),
+                )
+                .child(SharedString::from(label))
+        };
+        Some(
+            div()
+                .id("git-commit-menu-box")
+                .absolute()
+                .left(position.x)
+                .top(position.y)
+                .w(px(190.))
+                .bg(bg2)
+                .border_1()
+                .border_color(border)
+                .rounded(px(8.))
+                .p(px(4.))
+                .shadow(vec![gpui::BoxShadow::new(
+                    px(0.),
+                    px(6.),
+                    gpui::hsla(0., 0., 0., 0.4),
+                )
+                .blur_radius(px(16.))])
+                .child(item(
+                    "git-menu-commit-push",
+                    "icons/arrow-up-to-line.svg",
+                    i18n::t!("git.commit_push_menu"),
+                    commit_ready,
+                    Self::git_commit_and_push,
+                ))
+                .child(item(
+                    "git-menu-amend",
+                    "icons/undo-2.svg",
+                    i18n::t!("git.amend_menu"),
+                    !busy,
+                    Self::git_amend,
+                ))
+                .child(item(
+                    "git-menu-sync",
+                    "icons/refresh-cw.svg",
+                    i18n::t!("git.sync_menu"),
+                    !busy,
+                    Self::git_sync,
+                ))
+                .on_mouse_down_out(cx.listener(|this, _, _window, cx| {
+                    this.hide_commit_menu(cx);
+                }))
+                .into_any_element(),
+        )
     }
 
     /// Section heading of the change list ("Staged"/"Changes" + count. The "Changes" side has "Stage All").

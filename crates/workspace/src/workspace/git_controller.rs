@@ -343,6 +343,135 @@ impl Workspace {
         self.commit_then_maybe_push(true, cx);
     }
 
+    /// Commit ▾ → Amend: folds the staged changes (or just the reword, with an empty input) into
+    /// the last commit. A written message replaces the last commit's message (`--amend -m`); an
+    /// empty input keeps it (`--amend --no-edit`). Nothing is auto-staged, unlike commit — amend
+    /// with nothing staged is the reword case, and surprise-staging is not what "amend" promises.
+    pub(crate) fn git_amend(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.git_is_busy(cx) {
+            return;
+        }
+        let Some(worktree) = self.active_worktree() else {
+            return;
+        };
+        let message_editor = self.git_panel.read(cx).message.clone();
+        let written = {
+            let text = message_editor.read(cx).plain_text();
+            let trimmed = text.trim().to_string();
+            (!trimmed.is_empty()).then_some(trimmed)
+        };
+        let git_panel = self.git_panel.clone();
+        git_panel.update(cx, |panel, cx| {
+            panel.disarm_discard(cx);
+            panel.set_busy(true, cx);
+        });
+        let host = worktree.host().clone();
+        let root = worktree.root().to_path_buf();
+        let wrote_message = written.is_some();
+        cx.spawn(async move |workspace, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { project::amend_on(host.as_ref(), &root, written.as_deref()) })
+                .await;
+            let _ = workspace.update(cx, |workspace, cx| {
+                git_panel.update(cx, |panel, cx| panel.set_busy(false, cx));
+                match result {
+                    Ok(()) => {
+                        // A reword via the empty input keeps the input empty; a written message
+                        // was consumed by the amend.
+                        if wrote_message {
+                            message_editor.update(cx, |editor, cx| editor.clear(cx));
+                        }
+                    }
+                    Err(error) => workspace.toast_git_failure(
+                        i18n::t!("git.amend_failed"),
+                        "git commit --amend",
+                        &error,
+                        cx,
+                    ),
+                }
+                workspace.refresh_git_status(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Commit ▾ → Sync: pull (fast-forward only) then push in one go. A pull failure stops the
+    /// sync (pushing on top of a failed pull would diverge further); a push failure is toasted as
+    /// such (the pull landed and reloading picks it up).
+    pub(crate) fn git_sync(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.git_is_busy(cx) {
+            return;
+        }
+        let Some(worktree) = self.active_worktree() else {
+            return;
+        };
+        let root = worktree.root().to_path_buf();
+        let host = worktree.host().clone();
+        let Some(handle) = window.window_handle().downcast::<Workspace>() else {
+            return;
+        };
+        let git_panel = self.git_panel.clone();
+        git_panel.update(cx, |panel, cx| panel.set_busy(true, cx));
+        // `Err((true, _))` = the **push** failed (the pull landed); `(false, _)` = the pull failed.
+        cx.spawn(async move |_workspace, cx| {
+            let result: Result<(), (bool, anyhow::Error)> = cx
+                .background_executor()
+                .spawn(async move {
+                    project::pull_on(host.as_ref(), &root).map_err(|error| (false, error))?;
+                    project::push_on(host.as_ref(), &root).map_err(|error| (true, error))?;
+                    Ok(())
+                })
+                .await;
+            let _ = handle.update(cx, |workspace, window, cx| {
+                git_panel.update(cx, |panel, cx| panel.set_busy(false, cx));
+                match result {
+                    Ok(()) => {
+                        workspace.reload_active_project(window, cx);
+                        workspace.refresh_git_status(cx);
+                    }
+                    Err((push_failed, error)) => {
+                        let (headline, command) = if push_failed {
+                            (i18n::t!("git.push_failed"), "git push")
+                        } else {
+                            (i18n::t!("git.pull_failed"), "git pull")
+                        };
+                        workspace.toast_git_failure(headline, command, &error, cx);
+                        workspace.refresh_git_status(cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Commit button's ▾ menu (window coordinates; like the branch menu, rendered as a workspace overlay).
+    pub(crate) fn toggle_commit_menu(
+        &mut self,
+        position: Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.git_panel.update(cx, |panel, cx| {
+            panel.commit_menu = match panel.commit_menu {
+                Some(_) => None,
+                None => Some(position),
+            };
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    pub(crate) fn hide_commit_menu(&mut self, cx: &mut Context<Self>) {
+        self.git_panel.update(cx, |panel, cx| {
+            if panel.commit_menu.take().is_some() {
+                cx.notify();
+            }
+        });
+        cx.notify();
+    }
+
     /// Shared commit path. With `push`, chains `git push` after a successful commit; a push failure is
     /// toasted as such (the commit landed and the composer is cleared anyway). A pull is **not** chained
     /// (it can change files and reload the project — an explicit pull stays a deliberate act).
@@ -1103,5 +1232,122 @@ mod tests {
         let (gist, truncated) = failure_gist(&"x".repeat(500));
         assert_eq!(gist.chars().count(), 241, "240 characters + …");
         assert!(gist.ends_with('…') && truncated);
+    }
+
+    /// The commit ▾ menu's Amend: folds staged changes into the last commit (message replaced and
+    /// the input cleared), rewords with an empty input (message kept), and Sync without a remote
+    /// stops at the pull with a "Couldn't pull" toast.
+    #[cfg(unix)]
+    #[gpui::test]
+    fn amend_folds_staged_changes_and_sync_reports_a_missing_remote(cx: &mut gpui::TestAppContext) {
+        let root = std::env::temp_dir().join(format!(
+            "mycoder_git_amend_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or(0)
+        ));
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |args: &[&str]| {
+            child_process::command("git")
+                .current_dir(&repo)
+                .args(args)
+                .status()
+                .map(|status| status.success())
+                .unwrap_or(false)
+        };
+        let git_out = |args: &[&str]| {
+            child_process::command("git")
+                .current_dir(&repo)
+                .args(args)
+                .output()
+                .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+                .unwrap_or_default()
+        };
+        if !git(&["init", "-q"]) {
+            return; // skip in environments without git
+        }
+        for (key, value) in [
+            ("user.email", "t@example.com"),
+            ("user.name", "tester"),
+            ("commit.gpgsign", "false"),
+        ] {
+            assert!(git(&["config", key, value]), "git config {key}");
+        }
+        std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+        assert!(git(&["add", "-A"]));
+        assert!(git(&["commit", "-q", "-m", "init"]));
+
+        let settings_path = root.join("settings.json");
+        std::fs::write(
+            &settings_path,
+            r#"{"onboarded":true,"agent_prewarm":false}"#,
+        )
+        .unwrap();
+        cx.update(|cx| settings::init(Some(settings_path), None, cx));
+        let (workspace, cx) =
+            cx.add_window_view(|_, cx| Workspace::new(vec![repo.clone()], Theme::dark(), None, cx));
+        workspace.update_in(cx, |workspace, _window, _cx| {
+            for session in &mut workspace.project_sessions.sessions {
+                session._watch = None;
+                session._watch_pump = None;
+            }
+        });
+        cx.run_until_parked();
+
+        // Amend with a written message: the staged change folds into the last commit, the message
+        // is replaced, the input clears, and no new commit appears.
+        std::fs::write(repo.join("a.txt"), "two\n").unwrap();
+        assert!(git(&["add", "-A"]));
+        workspace.update_in(cx, |workspace, window, cx| {
+            let editor = workspace.git_panel.read(cx).message.clone();
+            editor.update(cx, |editor, cx| editor.set_plain_text("amended!", cx));
+            workspace.git_amend(window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            git_out(&["rev-list", "--count", "HEAD"]),
+            "1",
+            "amend does not add a commit"
+        );
+        assert_eq!(git_out(&["log", "-1", "--format=%s"]), "amended!");
+        assert_eq!(
+            std::fs::read_to_string(repo.join("a.txt")).unwrap(),
+            "two\n",
+            "the staged change is in the amended commit"
+        );
+        workspace.update_in(cx, |workspace, _window, cx| {
+            let editor = workspace.git_panel.read(cx).message.clone();
+            assert_eq!(
+                editor.read(cx).plain_text(),
+                "",
+                "a written message is consumed by the amend"
+            );
+        });
+
+        // Amend with an empty input = reword (`--no-edit` keeps the last message, no error).
+        workspace.update_in(cx, |workspace, window, cx| {
+            workspace.git_amend(window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(git_out(&["log", "-1", "--format=%s"]), "amended!");
+        assert_eq!(git_out(&["rev-list", "--count", "HEAD"]), "1");
+
+        // Sync without a remote: the pull half fails → "Couldn't pull" toast (and no push attempt).
+        workspace.update_in(cx, |workspace, window, cx| {
+            workspace.git_sync(window, cx);
+        });
+        cx.run_until_parked();
+        workspace.update_in(cx, |workspace, _window, _cx| {
+            let (text, _) = workspace
+                .toast_snapshot()
+                .last()
+                .cloned()
+                .expect("the failed pull is toasted");
+            assert!(text.contains("Couldn't pull"), "{text}");
+        });
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

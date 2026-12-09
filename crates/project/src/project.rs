@@ -1605,6 +1605,25 @@ pub fn commit_on(host: &dyn Host, dir: &Path, message: &str) -> Result<()> {
     ensure_command_success(&output, "commit failed")
 }
 
+/// Fold staged changes (or just a reword, with nothing staged) into the last commit
+/// (`git commit --amend`). With a message it replaces the last commit's message; `None` keeps it
+/// (`--no-edit`). An explicit user action, so **hooks run** (output in [`CommandFailed`]).
+pub fn amend(dir: &Path, message: Option<&str>) -> Result<()> {
+    amend_on(&LocalHost, dir, message)
+}
+
+pub fn amend_on(host: &dyn Host, dir: &Path, message: Option<&str>) -> Result<()> {
+    let output = match message {
+        Some(message) => {
+            anyhow::ensure!(!message.trim().is_empty(), "commit message is empty");
+            run_git_user_action(host, dir, ["commit", "--amend", "-m", message])
+        }
+        None => run_git_user_action(host, dir, ["commit", "--amend", "--no-edit"]),
+    }
+    .context("git commit --amend failed")?;
+    ensure_command_success(&output, "amend failed")
+}
+
 /// Create and switch to a new branch (`git switch -c <name>`). Fails if the name exists.
 pub fn create_branch(dir: &Path, name: &str) -> Result<()> {
     create_branch_on(&LocalHost, dir, name)

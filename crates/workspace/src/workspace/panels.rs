@@ -168,6 +168,11 @@ impl Workspace {
             TerminalDockEvent::ChooseShell => {
                 self.chrome.pending_terminal_shell_menu = Some(dock.clone())
             }
+            // Floating-terminal-only events: the project dock never renders that chrome (the
+            // buttons exist only behind `with_float_chrome`), so these cannot arrive here.
+            TerminalDockEvent::FloatMaximize
+            | TerminalDockEvent::FloatMoveToDock
+            | TerminalDockEvent::ChooseFolder => {}
         }
         cx.notify();
     }

@@ -342,6 +342,8 @@ impl gpui::AssetSource for Assets {
             "icons/list.svg" => icon!("list.svg"),
             "icons/columns-2.svg" => icon!("columns-2.svg"),
             "icons/columns-3.svg" => icon!("columns-3.svg"),
+            "icons/rows-2.svg" => icon!("rows-2.svg"),
+            "icons/panel-bottom.svg" => icon!("panel-bottom.svg"),
             "icons/layout-grid.svg" => icon!("layout-grid.svg"),
             "icons/message-square.svg" => icon!("message-square.svg"),
             "icons/inbox.svg" => icon!("inbox.svg"),

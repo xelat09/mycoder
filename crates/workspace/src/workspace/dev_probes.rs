@@ -1452,6 +1452,9 @@ impl Workspace {
         if name == "open" {
             self.chrome.show_bottom = true;
             self.focus_active_terminal(window, cx);
+        } else if name == "float-open" {
+            // The callable-from-anywhere terminal (⌃`): exactly what the action does.
+            self.show_floating_terminal(window, cx);
         } else if name == "shells" {
             // The shell picker (same as Settings › Terminal's "Select…", captures the Windows listing).
             self.open_shell_picker(window, cx);

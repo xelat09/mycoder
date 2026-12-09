@@ -496,6 +496,11 @@ pub const DEFAULT_KEYMAP_JSON: &str = r#"[
       "cmd-v": "terminal::Paste",
       "cmd-w": "terminal::CloseTab",
       "cmd-\\": "terminal::Split",
+      "cmd-shift-\\": "terminal::SplitDown",
+      "cmd-=": "terminal::ZoomIn",
+      "cmd-+": "terminal::ZoomIn",
+      "cmd--": "terminal::ZoomOut",
+      "cmd-0": "terminal::ZoomReset",
       "shift-pageup": "terminal::ScrollPageUp",
       "shift-pagedown": "terminal::ScrollPageDown"
     }
@@ -587,6 +592,12 @@ const NON_MAC_REPLACEMENTS: &[(&str, &str)] = &[
     // binding.
     ("ctrl-cmd-down", "ctrl-alt-shift-down"),
     ("ctrl-cmd-up", "ctrl-alt-shift-up"),
+    // Terminal font zoom (⌘+/⌘−/⌘0). The terminal-context cmd→ctrl-shift rule (which protects
+    // ⌃C etc.) would give ctrl-shift-=, but zoom follows Windows Terminal / VSCode: ctrl-= / ctrl+−
+    // / ctrl-0.
+    ("cmd-=", "ctrl-="),
+    ("cmd-+", "ctrl-+"),
+    ("cmd--", "ctrl--"),
     // Collapse/expand the lineage band (⌘⇧G, FLEET §7). A plain conversion maps it to the same
     // ctrl-shift-g as the Git panel (mac's ⌃⇧G), and one silently disappears. VSCode has no
     // equivalent, so this is a mycoder-specific binding.

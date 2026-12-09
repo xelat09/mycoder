@@ -58,6 +58,8 @@ pub(crate) struct TerminalPrepaint {
     /// Font size (appearance settings, O25). Used for shaping each cell.
     font_size: Pixels,
     hitbox: Hitbox,
+    /// Surface opacity (the floating terminal's transparency setting; 1.0 = opaque).
+    background_alpha: f32,
 }
 
 /// Underline kind (SGR 4 subparameters and 21).
@@ -201,8 +203,9 @@ impl Element for TerminalElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        // Font size and line height come from appearance settings (O25). Measure monospace cell width by shaping 'M'.
-        let appearance = self.terminal.read(cx).appearance.clone();
+        // Font size and line height come from appearance settings (O25) plus this terminal's zoom
+        // (⌘+ / ⌘−). Measure monospace cell width by shaping 'M'.
+        let appearance = self.terminal.read(cx).effective_appearance();
         let font_size = px(appearance.font_size);
         let font = window.text_style().font();
         let sample = window.text_system().shape_line(
@@ -252,6 +255,7 @@ impl Element for TerminalElement {
             ),
         );
         let focused = self.terminal.read(cx).focus_handle.is_focused(window);
+        let background_alpha = self.terminal.read(cx).background_alpha;
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         self.terminal.update(cx, |terminal, _cx| {
             terminal.resize(columns, lines, cell_width, line_height);
@@ -281,6 +285,7 @@ impl Element for TerminalElement {
                 columns,
                 font_size,
                 hitbox,
+                background_alpha,
             }
         })
     }
@@ -318,9 +323,9 @@ impl Element for TerminalElement {
         };
         let font = window.text_style().font();
 
-        // Background for the whole surface.
+        // Background for the whole surface (semi-transparent in the floating terminal, O25).
         let colors = &prepaint.colors;
-        let surface = background_hsla(theme, colors);
+        let surface = background_hsla(theme, colors).opacity(prepaint.background_alpha);
         window.paint_quad(fill(bounds, surface));
 
         // (1) Rectangles for cells with non-default backgrounds.

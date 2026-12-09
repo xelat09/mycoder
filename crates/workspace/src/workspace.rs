@@ -1481,6 +1481,9 @@ struct ChromeState {
     pending_first_thread: bool,
     /// "Choose a shell and open new" picker requested by a terminal's "▾" (the requesting dock; opened in post-processing because a Window is needed).
     pending_terminal_shell_menu: Option<Entity<terminal_view::TerminalDock>>,
+    /// Floating terminal's "move to bottom dock" button (runs in post-processing: it needs a Window
+    /// to focus the receiving dock's terminal).
+    pending_float_to_dock: bool,
     /// Menu for adding/removing statusbar items (at the right-click location, O27).
     statusbar_menu: Option<Point<gpui::Pixels>>,
     /// Project whose details are shown (O21, right-click "Details…").
@@ -2022,6 +2025,7 @@ impl Workspace {
             || self.chrome.pending_shell_picker
             || self.chrome.pending_first_thread
             || self.chrome.pending_terminal_shell_menu.is_some()
+            || self.chrome.pending_float_to_dock
     }
 
     fn process_pending_shell_effects(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2046,6 +2050,10 @@ impl Workspace {
         }
         if let Some(dock) = self.chrome.pending_terminal_shell_menu.take() {
             self.open_new_terminal_shell_picker(dock, window, cx);
+        }
+        if self.chrome.pending_float_to_dock {
+            self.chrome.pending_float_to_dock = false;
+            self.move_float_terminal_to_dock(window, cx);
         }
         if self.chrome.pending_agent_full_screen_toggle {
             self.chrome.pending_agent_full_screen_toggle = false;
@@ -2476,7 +2484,31 @@ impl Render for Workspace {
             .child(self.render_statusbar(cx))
             // Overlays (frontmost)
             // Callable-from-anywhere terminal (O24, C13). Palettes and dialogs are drawn above it.
-            .children(self.render_floating_terminal(cx))
+            .children(self.render_floating_terminal(window, cx))
+            // Floating-terminal window chrome: while its header grip or a resize grip is dragged,
+            // follow the pointer wherever it goes in the window (the drag Move handler lives on the
+            // root so the panel keeps moving outside its own bounds). Release persists the
+            // placement in settings.
+            .on_drag_move::<terminal_view::FloatTerminalDrag>(cx.listener(
+                |this, event: &gpui::DragMoveEvent<terminal_view::FloatTerminalDrag>, _, cx| {
+                    this.float_drag_move(event.event.position, cx);
+                },
+            ))
+            .on_drag_move::<terminal_float::FloatResizeDrag>(cx.listener(
+                |this, event: &gpui::DragMoveEvent<terminal_float::FloatResizeDrag>, _, cx| {
+                    this.float_resize_move(*event.drag(cx), event.event.position, cx);
+                },
+            ))
+            .on_drop(
+                cx.listener(|this, _: &terminal_view::FloatTerminalDrag, _, cx| {
+                    this.end_float_drag(cx)
+                }),
+            )
+            .on_drop(
+                cx.listener(|this, _: &terminal_float::FloatResizeDrag, _, cx| {
+                    this.end_float_drag(cx)
+                }),
+            )
             .when_some(self.overlays.picker.clone(), |this, picker| {
                 this.child(self.render_picker(picker, cx))
             })

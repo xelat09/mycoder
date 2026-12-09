@@ -16,10 +16,12 @@ mod keys;
 mod mouse;
 mod pty_guard;
 mod search;
-pub use appearance::{TerminalAppearance, TerminalColors, TerminalCursor};
+pub use appearance::{
+    TerminalAppearance, TerminalColors, TerminalCursor, MAX_FONT_SIZE, MIN_FONT_SIZE,
+};
 pub use dock::{
-    QuickCommand, QuickCommands, TerminalDock, TerminalDockEvent, TerminalLaunch, TerminalShell,
-    MAX_PANES,
+    FloatTerminalDrag, PaneDividerDrag, QuickCommand, QuickCommands, TerminalDock,
+    TerminalDockEvent, TerminalLaunch, TerminalShell, MAX_PANES,
 };
 
 /// Terminal actions, looked up from the keymap's `Terminal` context (at the end of `keymap_core`'s defaults).
@@ -44,10 +46,18 @@ pub mod actions {
             CloseTab,
             /// Split the current tab horizontally and open a new terminal (O24, C02).
             Split,
+            /// Split the current tab vertically (a new terminal below; ⌘⇧\).
+            SplitDown,
             /// Scroll one page up in scrollback (⇧PageUp; plain PageUp goes to the shell / TUI).
             ScrollPageUp,
             /// Scroll one page down in scrollback (⇧PageDown).
             ScrollPageDown,
+            /// Increase this terminal's font size (⌘+; per terminal, session-only — ⌘0 resets).
+            ZoomIn,
+            /// Decrease this terminal's font size (⌘−).
+            ZoomOut,
+            /// Reset this terminal's font size to the setting (⌘0).
+            ZoomReset,
         ]
     );
 }
@@ -460,6 +470,11 @@ pub struct TerminalView {
     focus_subscriptions: Vec<gpui::Subscription>,
     /// Appearance settings (O25: font size, font, scrollback, cursor). Reloaded when the global changes.
     appearance: TerminalAppearance,
+    /// Per-terminal font zoom (⌘+ / ⌘− / ⌘0). Multiplies the appearance's font size; session-only.
+    font_scale: f32,
+    /// Background opacity (1.0 = opaque). The floating terminal lowers it on its terminals
+    /// (transparency setting, O25).
+    background_alpha: f32,
     _appearance_observer: gpui::Subscription,
     /// The latest pointer position and frame geometry during drag selection, used by the auto-scroll tick to redraw the selection when
     /// dragged outside the view (cleared on pointer up).
@@ -475,6 +490,8 @@ pub struct TerminalView {
     custom_title: Option<String>,
     /// A bell rang (on the next render, notify if the window is in the background).
     bell_pending: bool,
+    /// The working directory the shell started in (for cwd inheritance when opening new tabs).
+    cwd: Option<PathBuf>,
     /// A way to check whether a process other than the shell is running in the foreground (confirm before closing, O4).
     #[cfg(unix)]
     foreground: Option<ForegroundProbe>,
@@ -581,6 +598,7 @@ impl TerminalView {
             &size,
             listener.clone(),
         )));
+        let font_scale = 1.0;
 
         let window_size = WindowSize {
             num_lines: size.lines as u16,
@@ -611,7 +629,7 @@ impl TerminalView {
             #[allow(unused_mut)]
             let mut options = tty::Options {
                 shell: shell.map(|(program, args)| tty::Shell::new(program, args)),
-                working_directory: cwd,
+                working_directory: cwd.clone(),
                 drain_on_exit: true,
                 env,
             };
@@ -677,6 +695,9 @@ impl TerminalView {
             title: None,
             custom_title: None,
             bell_pending: false,
+            cwd,
+            font_scale,
+            background_alpha: 1.0,
             #[cfg(unix)]
             foreground,
             shell_activity,
@@ -789,6 +810,9 @@ impl TerminalView {
             title: None,
             custom_title: None,
             bell_pending: false,
+            cwd: None,
+            font_scale: 1.0,
+            background_alpha: 1.0,
             #[cfg(unix)]
             foreground: None,
             shell_activity: Arc::default(),
@@ -843,6 +867,40 @@ impl TerminalView {
         cx.notify();
     }
 
+    /// The working directory the shell started in (cwd inheritance for new tabs / splits).
+    pub fn cwd(&self) -> Option<PathBuf> {
+        self.cwd.clone()
+    }
+
+    /// The appearance in effect for this terminal: the global settings with this terminal's zoom
+    /// applied to the font size (clamped to the same range as the setting, rounded to 0.5pt so
+    /// line heights stay crisp).
+    pub fn effective_appearance(&self) -> TerminalAppearance {
+        let mut appearance = self.appearance.clone();
+        let scaled = appearance.font_size * self.font_scale;
+        appearance.font_size = ((scaled.clamp(MIN_FONT_SIZE, MAX_FONT_SIZE) * 2.0).round()) / 2.0;
+        appearance
+    }
+
+    /// ⌘+ / ⌘−: multiply the zoom by `factor`, clamped so the effective size stays in range.
+    fn zoom(&mut self, factor: f32, cx: &mut Context<Self>) {
+        let next = (self.font_scale * factor).clamp(0.5, 3.0);
+        if next == self.font_scale {
+            return;
+        }
+        self.font_scale = next;
+        cx.notify();
+    }
+
+    /// ⌘0: back to the size from the settings.
+    fn zoom_reset(&mut self, cx: &mut Context<Self>) {
+        if self.font_scale == 1.0 {
+            return;
+        }
+        self.font_scale = 1.0;
+        cx.notify();
+    }
+
     /// The project color (search field border and caret).
     pub fn set_accent(&mut self, accent: Hsla, cx: &mut Context<Self>) {
         if let Some(search) = &self.search {
@@ -874,6 +932,29 @@ impl TerminalView {
     #[doc(hidden)]
     pub fn debug_appearance(&self) -> &TerminalAppearance {
         &self.appearance
+    }
+
+    /// For tests: the grid geometry from the last layout (origin x/y, cell width/height in px).
+    /// `None` before the first draw — lets a test assert the grid element actually got laid out.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn debug_grid_frame(&self) -> Option<(f32, f32, f32, f32)> {
+        self.grid_frame.map(|frame| {
+            (
+                f32::from(frame.origin.x),
+                f32::from(frame.origin.y),
+                f32::from(frame.cell_width),
+                f32::from(frame.line_height),
+            )
+        })
+    }
+
+    /// For tests: the grid size from the last layout (columns, rows). A collapsed container shows
+    /// up as 1 row even though cells exist, so tests assert on this, not just on a frame being set.
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn debug_grid_size(&self) -> (usize, usize) {
+        (self.size.columns, self.size.lines)
     }
 
     /// Whether the in-terminal search bar is open.
@@ -1323,7 +1404,7 @@ impl TerminalView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let line_height = self.appearance.line_height();
+        let line_height = self.effective_appearance().line_height();
         let delta_y = f32::from(event.delta.pixel_delta(px(line_height)).y);
         let (lines, remainder) = wheel_lines(self.scroll_remainder, delta_y, line_height);
         self.scroll_remainder = remainder;
@@ -1916,6 +1997,23 @@ impl TerminalView {
         }
     }
 
+    /// Open the link under the pointer (`hovered_link`, tracked by mouse move). Used by the
+    /// context menu's "Open Link" entry.
+    fn open_hovered_link(&mut self, cx: &mut Context<Self>) {
+        let Some(index) = self.hovered_link else {
+            return;
+        };
+        let Some(link) = self.content.links.get(index) else {
+            return;
+        };
+        match link.target.clone() {
+            TerminalLinkTarget::Path { path, line } => {
+                cx.emit(TerminalEvent::OpenPath { path, line })
+            }
+            TerminalLinkTarget::Url(url) => cx.emit(TerminalEvent::OpenUrl(url)),
+        }
+    }
+
     /// Open the link in that cell (just notify the host; how to open is up to the host).
     fn open_link_at(&mut self, point: AlacPoint, cx: &mut Context<Self>) {
         let Some(link) = self.content.links.iter().find(|link| link.contains(point)) else {
@@ -2184,7 +2282,8 @@ impl TerminalView {
                     keymap_core::keystroke_label_in(keymap_core::TERMINAL_CONTEXT, key),
                 ))
         };
-        let separator = div().h(px(1.)).bg(theme.border).my(px(3.));
+        let separator = || div().h(px(1.)).bg(theme.border).my(px(3.));
+        let has_link = self.hovered_link.is_some();
         let menu = div()
             .w(px(220.))
             .bg(theme.bg2)
@@ -2203,6 +2302,25 @@ impl TerminalView {
                 this.context_menu = None;
                 cx.notify();
             }))
+            .child(
+                item(
+                    "terminal-menu-open-link",
+                    i18n::t!("terminal.menu_open_link"),
+                    "",
+                    has_link,
+                )
+                .when(has_link, |element| {
+                    element.on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _window, cx| {
+                            cx.stop_propagation();
+                            this.context_menu = None;
+                            this.open_hovered_link(cx);
+                            cx.notify();
+                        }),
+                    )
+                }),
+            )
             .child(
                 item(
                     "terminal-menu-copy",
@@ -2257,7 +2375,7 @@ impl TerminalView {
                     }),
                 ),
             )
-            .child(separator)
+            .child(separator())
             .child(
                 item(
                     "terminal-menu-clear",
@@ -2288,6 +2406,58 @@ impl TerminalView {
                         cx.stop_propagation();
                         this.context_menu = None;
                         this.find(&actions::Find, window, cx);
+                    }),
+                ),
+            )
+            .child(separator())
+            .child(
+                item(
+                    "terminal-menu-zoom-in",
+                    i18n::t!("terminal.menu_zoom_in"),
+                    "cmd-=",
+                    true,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _window, cx| {
+                        cx.stop_propagation();
+                        this.context_menu = None;
+                        this.zoom(1.1, cx);
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(
+                item(
+                    "terminal-menu-zoom-out",
+                    i18n::t!("terminal.menu_zoom_out"),
+                    "cmd--",
+                    true,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _window, cx| {
+                        cx.stop_propagation();
+                        this.context_menu = None;
+                        this.zoom(1.0 / 1.1, cx);
+                        cx.notify();
+                    }),
+                ),
+            )
+            .child(
+                item(
+                    "terminal-menu-zoom-reset",
+                    i18n::t!("terminal.menu_zoom_reset"),
+                    "cmd-0",
+                    true,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, _window, cx| {
+                        cx.stop_propagation();
+                        this.context_menu = None;
+                        this.zoom_reset(cx);
+                        cx.notify();
                     }),
                 ),
             );
@@ -2345,6 +2515,11 @@ impl Render for TerminalView {
             .on_action(cx.listener(Self::find))
             .on_action(cx.listener(Self::scroll_page_up))
             .on_action(cx.listener(Self::scroll_page_down))
+            .on_action(cx.listener(|this, _: &actions::ZoomIn, _window, cx| this.zoom(1.1, cx)))
+            .on_action(
+                cx.listener(|this, _: &actions::ZoomOut, _window, cx| this.zoom(1.0 / 1.1, cx)),
+            )
+            .on_action(cx.listener(|this, _: &actions::ZoomReset, _window, cx| this.zoom_reset(cx)))
             // A file dropped from Finder etc. / an Explorer row: paste the quoted path.
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.drop_paths(paths.paths(), window, cx)
@@ -2365,7 +2540,12 @@ impl Render for TerminalView {
             )
             .relative()
             .size_full()
-            .bg(background_hsla(&self.theme, &self.appearance.colors))
+            // The floating terminal's transparency (alpha < 1) is carried by the element's surface
+            // alone (it paints the same color at the same alpha): a bg here would stack two
+            // translucent layers (0.7 + 0.7 ≈ 0.91) and hide the editor behind the panel.
+            .when(self.background_alpha >= 1.0, |view| {
+                view.bg(background_hsla(&self.theme, &self.appearance.colors))
+            })
             // A terminal needs a monospace font. Inheriting the UI font (IBM Plex Sans JP) would stretch each character and
             // break the layout, so explicitly use the code font (same as the editor by default, configurable, O25).
             // Elements read `text_style().font()`, so specifying it on the container propagates.

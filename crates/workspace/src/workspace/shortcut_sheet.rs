@@ -103,6 +103,10 @@ const ACTION_LABELS: &[(&str, &str)] = &[
     ("terminal::NewTab", "key.terminal_new_tab"),
     ("terminal::CloseTab", "key.terminal_close_tab"),
     ("terminal::Split", "key.terminal_split"),
+    ("terminal::SplitDown", "key.terminal_split_down"),
+    ("terminal::ZoomIn", "key.terminal_zoom_in"),
+    ("terminal::ZoomOut", "key.terminal_zoom_out"),
+    ("terminal::ZoomReset", "key.terminal_zoom_reset"),
     ("terminal::ScrollPageUp", "key.terminal_scroll_page_up"),
     ("terminal::ScrollPageDown", "key.terminal_scroll_page_down"),
     // ── Fleet (uses the same terms as the key table in FLEET §7) ──

@@ -3799,6 +3799,25 @@ impl SettingsView {
             ))
             .child(self.terminal_color_scheme_row(settings, cx))
             .child(self.terminal_shell_row(settings, cx))
+            // Floating terminal (⌃`) appearance and behavior (O25).
+            .child(self.stepper_row(
+                "terminal_float_opacity",
+                i18n::t!("settings.pref_terminal_float_opacity"),
+                settings.terminal_float_opacity.clamp(0.3, 1.0),
+                0.3,
+                1.0,
+                0.1,
+                false,
+                cx,
+            ))
+            .child(self.toggle_row(
+                "terminal_float_auto_hide",
+                8,
+                i18n::t!("settings.pref_terminal_float_auto_hide"),
+                Some(i18n::t!("settings.pref_terminal_float_auto_hide_sub")),
+                settings.terminal_float_auto_hide,
+                cx,
+            ))
             .child(self.ghostty_import_row(cx))
             .child(self.segmented_row_with(
                 "sound_done",

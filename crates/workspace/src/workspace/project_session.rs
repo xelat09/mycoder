@@ -901,6 +901,7 @@ impl Workspace {
                 pending_shell_picker: false,
                 pending_first_thread: false,
                 pending_terminal_shell_menu: None,
+                pending_float_to_dock: false,
                 statusbar_menu: None,
                 task_details: None,
                 auto_branches: HashMap::new(),
@@ -1122,6 +1123,18 @@ impl Workspace {
                 workspace.apply_theme(theme, cx);
             }
             workspace.apply_editor_settings(cx);
+            // Floating terminal transparency (O25): apply a changed opacity to its terminals live.
+            let opacity = settings::get(cx).terminal_float_opacity as f32;
+            if let Some(dock) = workspace
+                .chrome
+                .floating_terminal
+                .as_ref()
+                .map(|f| f.dock.clone())
+            {
+                if (dock.read(cx).background_alpha() - opacity).abs() > 0.001 {
+                    dock.update(cx, |dock, cx| dock.set_background_alpha(opacity, cx));
+                }
+            }
             cx.notify();
         })
         .detach();

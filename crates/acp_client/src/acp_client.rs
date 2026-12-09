@@ -4121,23 +4121,30 @@ async fn handle_permission_request(
     responder.respond(v1::RequestPermissionResponse::new(outcome))
 }
 
-/// The `_meta` mark that the AskUserQuestion bridge puts in the "Free input Other field". has no vendor prefix
-/// With a shared key, multiple bridges such as Claude / Codex agree to use the same signature.
-/// There is no option with this mark string is an accessory to the selection field, so it is skipped rather than judged as non-compatible.
+/// The `_meta` mark that the AskUserQuestion bridge can put in the "Free input Other field". No vendor prefix:
+/// bridges agreed on this shared signature. Since claude-agent-acp 0.84 the mark is attached **only for AIR
+/// clients** (nested under `_meta.jetbrains.air`), so every other client receives the field unmarked and it is
+/// recognized by the `<selection field>_custom` naming convention instead ([`simplify_elicitation_form`]).
+/// A string with options is an accessory to the selection field even without the mark (a defense that does not
+/// discard the mark alone works the other way around: the mark never turns an option string into free input).
 const CUSTOM_ANSWER_META_KEY: &str = "_askUserQuestionCustomAnswer";
 
 /// Reduce Elicitation form of ACP to UI independent [`ElicitationField`] group.
-/// **All properties are selection formula (single selection = string with `enum` / `oneOf`, multiple selection = string with `anyOf` / `enum`
-/// Returns `Some` only when array). Forms containing text, numbers, and true/false information cannot be entered correctly using this UI.
+/// **All properties are selection formula (single selection = string with `enum` / `oneOf`, multiple selection = array with `anyOf` / `enum`
+/// Returns `Some` only when items). Forms containing text, numbers, and true/false information cannot be entered correctly using this UI.
 /// Since it cannot be returned, make `None`=unsupported (caller Decline). By focusing on “letting them choose”,
 /// If you press it, only the cards that will give you the answer will come out.
 ///
-/// The only exception is the Other column marked [`CUSTOM_ANSWER_META_KEY`]. Claude Code's AskUserQuestion is
-/// Since 2 properties of "option Other field" are sent for each question, if the Other field is treated as unsupported,
-/// **The question itself is Declined and does not appear on the UI** (= cannot answer the agent's question).
-/// Do not make the marked Other field an independent field; attach it to the selection field it belongs to via
-/// [`ElicitationField::custom_answer`] (O17; the UI shows an input field below the choices). An Other field whose
-/// target cannot be found is optional, so it is skipped.
+/// The exception is the Other column (free input) attached to each selection field. Claude Code's AskUserQuestion
+/// sends 2 properties of "option Other field" per question, so treating the Other field as unsupported
+/// **Declines the whole question before the card is shown** (= cannot answer the agent's question; the agent
+/// reports "The user dismissed this question"). The Other field is recognized by the [`CUSTOM_ANSWER_META_KEY`]
+/// mark or — what current adapters (claude-agent-acp ≥ 0.84) send to non-AIR clients — by the stable
+/// `<selection field>_custom` naming convention. Do not make it an independent field; attach it to the selection
+/// field it belongs to via [`ElicitationField::custom_answer`] (O17; the UI shows an input field below the choices).
+/// A marked Other field whose target cannot be found is optional, so it is skipped. An **unmarked** free input is
+/// accepted only through the naming convention — anything else stays unsupported (Decline) so that input this UI
+/// cannot return is never silently dropped.
 fn simplify_elicitation_form(schema: &v1::ElicitationSchema) -> Option<Vec<ElicitationField>> {
     if schema.properties.is_empty() {
         return None;
@@ -4146,6 +4153,9 @@ fn simplify_elicitation_form(schema: &v1::ElicitationSchema) -> Option<Vec<Elici
     // Attachment question (name of selection field) → Name of Other field. Properties come in order of name, so from the selection column
     // Tie them together at the end so that you can tie them even if the Other column comes first.
     let mut custom_answers = std::collections::BTreeMap::new();
+    // Free input without options: possibly an unmarked Other column (adapter ≥ 0.84 attaches the mark to AIR
+    // clients only), so hold it here and pair it by name with a selection field afterwards.
+    let mut unmarked_strings = Vec::new();
     for (name, property) in &schema.properties {
         let (options, multi, title) = match property {
             v1::ElicitationPropertySchema::String(string_schema) => {
@@ -4156,8 +4166,13 @@ fn simplify_elicitation_form(schema: &v1::ElicitationSchema) -> Option<Vec<Elici
                     }
                     continue;
                 }
-                let options = single_select_options(string_schema)?;
-                (options, false, string_schema.title.clone())
+                match single_select_options(string_schema) {
+                    Some(options) => (options, false, string_schema.title.clone()),
+                    None => {
+                        unmarked_strings.push((name.clone(), string_schema));
+                        continue;
+                    }
+                }
             }
             v1::ElicitationPropertySchema::Array(array_schema) => {
                 let options = multi_select_options(&array_schema.items)?;
@@ -4176,6 +4191,15 @@ fn simplify_elicitation_form(schema: &v1::ElicitationSchema) -> Option<Vec<Elici
             custom_answer: None,
         });
     }
+    // An unmarked free input is an Other column only when its name points at a selection field of this form
+    // (`question_<n>_custom` → `question_<n>`; the key shape is the bridge's documented stable contract).
+    // Anything else — a text question proper, or an Other column whose selection field is missing — cannot be
+    // returned correctly, so Decline as before instead of silently dropping the input.
+    for (name, string_schema) in unmarked_strings {
+        let question = custom_answer_question(&name, string_schema)
+            .filter(|question| fields.iter().any(|field| &field.name == question))?;
+        custom_answers.insert(question, name);
+    }
     // Result of skipping only the Other column: 0 results = form with no selection. Decline as non-compliant.
     if fields.is_empty() {
         return None;
@@ -4186,8 +4210,9 @@ fn simplify_elicitation_form(schema: &v1::ElicitationSchema) -> Option<Vec<Elici
     Some(fields)
 }
 
-/// Which question does the Other field belong to? Define `questionId` of `_meta` as correct, if not, use the name
-/// derived from the `<question>_custom` name (Claude's bridge attaches both; some bridges attach only the marker).
+/// Which question does the Other field belong to? `questionId` of the `_meta` mark is correct if present, otherwise
+/// use the name derived from the `<question>_custom` name (AIR clients get the mark; adapters ≥ 0.84 send non-AIR
+/// clients no mark at all, so the name convention is the remaining signal).
 fn custom_answer_question(name: &str, schema: &v1::StringPropertySchema) -> Option<String> {
     let from_meta = schema
         .meta
@@ -5246,6 +5271,95 @@ for line in sys.stdin:
         assert_eq!(fields.len(), 1);
         assert_eq!(fields[0].name, "z_pick");
         assert_eq!(fields[0].custom_answer.as_deref(), Some("a_note"));
+    }
+
+    /// Current claude-agent-acp (≥ 0.84) attaches the Other column mark **only for AIR clients**, so a non-AIR
+    /// client (mycoder) receives `question_<n>_custom` as a plain free input with no `_meta`. Treat it as the
+    /// Other column via the stable name convention; treating it as unsupported would Decline every question
+    /// before the card is shown (the agent then reports "The user dismissed this question" without the user
+    /// ever seeing the choices).
+    #[test]
+    fn unmarked_custom_answer_field_is_attached_by_name() {
+        use serde_json::json;
+        // The exact shape adapter 0.116.0 sends to non-AIR clients: select field + unmarked Other column.
+        let schema: v1::ElicitationSchema = serde_json::from_value(json!({
+            "type": "object",
+            "properties": {
+                "question_0": {
+                    "type": "string",
+                    "title": "How to show PDF",
+                    "oneOf": [
+                        {"const": "A: In-app tabs", "title": "A: In-app tabs", "description": "Put it on the OS's WebView"},
+                        {"const": "B: External app", "title": "B: External app"}
+                    ]
+                },
+                "question_0_custom": {
+                    "type": "string",
+                    "title": "Other",
+                    "description": "Type your own answer, or add a note to the option you chose above (optional)."
+                }
+            }
+        }))
+        .expect("Can parse schema");
+        let fields = simplify_elicitation_form(&schema)
+            .expect("The unmarked Other column must not reject the whole question");
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields[0].name, "question_0");
+        assert_eq!(fields[0].options.len(), 2);
+        assert_eq!(
+            fields[0].custom_answer.as_deref(),
+            Some("question_0_custom"),
+            "The Other column attaches to the selection field by the name convention"
+        );
+
+        // Two questions (single selection + multiple selection), each with its unmarked Other column
+        // (AskUserQuestion can ask several questions at once; the adapter keys them `question_<n>`).
+        let multi: v1::ElicitationSchema = serde_json::from_value(json!({
+            "type": "object",
+            "properties": {
+                "question_0": {
+                    "type": "string",
+                    "title": "Approach",
+                    "oneOf": [{"const": "a", "title": "Plan A"}, {"const": "b", "title": "Plan B"}]
+                },
+                "question_0_custom": {"type": "string", "title": "Other"},
+                "question_1": {
+                    "type": "array",
+                    "title": "Features",
+                    "items": {"anyOf": [
+                        {"const": "search", "title": "search"},
+                        {"const": "git", "title": "Git"}
+                    ]}
+                },
+                "question_1_custom": {"type": "string", "title": "Other"}
+            }
+        }))
+        .expect("Can parse schema");
+        let fields =
+            simplify_elicitation_form(&multi).expect("Both questions survive their Other columns");
+        assert_eq!(fields.len(), 2, "The Other columns do not count as fields");
+        assert_eq!(fields[0].name, "question_0");
+        assert_eq!(
+            fields[0].custom_answer.as_deref(),
+            Some("question_0_custom")
+        );
+        assert_eq!(fields[1].name, "question_1");
+        assert!(fields[1].multi, "Multiple selection is marked as such");
+        assert_eq!(
+            fields[1].custom_answer.as_deref(),
+            Some("question_1_custom")
+        );
+
+        // A free input that pairs with nothing stays unsupported: do not answer what the UI cannot return.
+        let orphan: v1::ElicitationSchema = serde_json::from_value(json!({
+            "type": "object",
+            "properties": {
+                "question_0": {"type": "string", "enum": ["a", "b"]},
+                "question_9_custom": {"type": "string", "title": "Other"}
+            }
+        }))
+        .expect("Can parse schema");
+        assert!(simplify_elicitation_form(&orphan).is_none());
     }
 
     /// Regression test: `session/prompt` returns an error response (e.g. API's streaming disconnection “Connection

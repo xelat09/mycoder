@@ -57,6 +57,9 @@ pub struct GitPanel {
     /// Unstaged row armed for discard (first click arms, second click runs `git restore`).
     /// Any other action (stage/unstage/commit/row click) disarms it.
     pub discard_pending: Option<PathBuf>,
+    /// Last ✨ commit-message generation failure (one line). Shown under the input until the next
+    /// attempt or success — the toast alone disappears after 12 s, which reads as "nothing happened".
+    pub generation_error: Option<String>,
     snapshot: RepositorySnapshot,
 }
 
@@ -72,6 +75,7 @@ impl GitPanel {
             branch_menu: None,
             commit_menu: None,
             discard_pending: None,
+            generation_error: None,
             snapshot: RepositorySnapshot::default(),
         }
     }
@@ -91,6 +95,14 @@ impl GitPanel {
 
     pub fn disarm_discard(&mut self, cx: &mut Context<Self>) {
         if self.discard_pending.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Sets (or clears) the ✨ generation error line under the input. `None` = hide.
+    pub fn set_generation_error(&mut self, error: Option<String>, cx: &mut Context<Self>) {
+        if self.generation_error != error {
+            self.generation_error = error;
             cx.notify();
         }
     }

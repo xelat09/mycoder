@@ -805,14 +805,18 @@ impl Workspace {
     }
 
     /// Generates a commit message with AI (passes the diff to the default agent's CLI, in the background).
-    /// On success, pours it into the composer input. An AI-agent-native git experience.
+    /// On success, pours it into the composer input. An AI-agent-native git experience. Failures also
+    /// stay as an inline line under the input ([`GitPanel::set_generation_error`]) — the toast alone
+    /// disappears after 12 s, which reads as "the button did nothing".
     pub(crate) fn generate_commit_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.git_is_busy(cx) {
+            eprintln!("[git-ai] ignored: a git operation is already running");
             return;
         }
         let template = match agent_panel::default_oneshot_or_reason(cx) {
             Ok(template) => template,
             Err(reason) => {
+                eprintln!("[git-ai] no usable default agent: {reason}");
                 let accent = self.accent();
                 self.push_toast(SharedString::from(reason), accent, cx);
                 return;
@@ -822,6 +826,7 @@ impl Workspace {
         let prompt =
             project::commit_message_prompt(&settings::get(cx).commit_message_prompt).to_string();
         let Some(worktree) = self.active_worktree() else {
+            eprintln!("[git-ai] ignored: no active project");
             return;
         };
         let root = worktree.root().to_path_buf();
@@ -830,7 +835,12 @@ impl Workspace {
             return;
         };
         let git_panel = self.git_panel.clone();
-        git_panel.update(cx, |panel, cx| panel.set_busy(true, cx));
+        git_panel.update(cx, |panel, cx| {
+            panel.set_generation_error(None, cx);
+            panel.set_busy(true, cx);
+        });
+        eprintln!("[git-ai] generating (root {})", root.display());
+        let started = std::time::Instant::now();
         cx.spawn(async move |_workspace, cx| {
             let result = cx
                 .background_executor()
@@ -842,15 +852,27 @@ impl Workspace {
                 git_panel.update(cx, |panel, cx| panel.set_busy(false, cx));
                 match result {
                     Ok(message) => {
+                        eprintln!(
+                            "[git-ai] done in {:.1?} ({} chars)",
+                            started.elapsed(),
+                            message.len()
+                        );
                         let editor = git_panel.read(cx).message.clone();
                         editor.update(cx, |editor, cx| editor.set_plain_text(&message, cx));
                     }
-                    Err(error) => workspace.toast_git_failure(
-                        i18n::t!("git.ai_message_failed"),
-                        "AI",
-                        &error,
-                        cx,
-                    ),
+                    Err(error) => {
+                        eprintln!("[git-ai] failed after {:.1?}: {error:#}", started.elapsed());
+                        let one_line = one_line_error(&error);
+                        git_panel.update(cx, |panel, cx| {
+                            panel.set_generation_error(Some(one_line), cx)
+                        });
+                        workspace.toast_git_failure(
+                            i18n::t!("git.ai_message_failed"),
+                            "AI",
+                            &error,
+                            cx,
+                        );
+                    }
                 }
                 cx.notify();
             });
@@ -995,6 +1017,19 @@ impl Workspace {
     // Starts a language server matching the active file's language (if needed).
     // Rebinds when moving to another project or language. Does nothing for extensions with no registered server
     // (existing connections are preserved = diagnostics remain when you return to the other tab).
+}
+
+/// Flattens an error chain into one short line for the inline ✨ error under the input
+/// (causes join with `·`; anything past 160 characters is cut).
+fn one_line_error(error: &anyhow::Error) -> String {
+    let mut line = format!("{error:#}").replace(['\n', '\r'], " · ");
+    line = line.trim().to_string();
+    if line.chars().count() > 160 {
+        let mut cut: String = line.chars().take(160).collect();
+        cut.push('…');
+        line = cut;
+    }
+    line
 }
 
 /// Gist of a failure's output (enough for one toast). Drops git's `hint:` lines and blank lines, keeping the first 3 lines and up to 240 characters.

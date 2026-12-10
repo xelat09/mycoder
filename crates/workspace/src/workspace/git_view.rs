@@ -23,7 +23,7 @@ impl Workspace {
                 .bg(bg1)
                 .into_any_element();
         }
-        let (focus, message_editor, branch_editor, busy, snapshot) = {
+        let (focus, message_editor, branch_editor, busy, snapshot, generation_error) = {
             let panel = self.git_panel.read(cx);
             (
                 panel.focus.clone(),
@@ -31,6 +31,7 @@ impl Workspace {
                 panel.branch_name.clone(),
                 panel.busy,
                 panel.snapshot(),
+                panel.generation_error.clone(),
             )
         };
         let accent = self
@@ -228,7 +229,11 @@ impl Workspace {
             .flex()
             .items_start()
             .gap(px(4.))
-            .child(div().flex_1().min_w_0().child(input_field))
+            // `.h_full()`: the editor element requests `height: 100%`, so every wrapper between the
+            // row's definite height and the editor must be definite too — without it the chain
+            // collapses to 0px and the editor paints no glyphs at all (field grows, text invisible,
+            // 2026-12-10; broken since the ✨ move into the field, 42b5ad5).
+            .child(div().flex_1().min_w_0().h_full().child(input_field))
             // ✨ Generate a commit message with AI — lives inside the field (ghost icon), not in
             // the action row. Only for commit messages, not branch names. Hidden while busy.
             .when(!naming, |row| {
@@ -396,7 +401,20 @@ impl Workspace {
             .child(header)
             .child(input_row)
             .when(!naming, |element| {
-                element.child(actions).child(review_button)
+                element
+                    // ✨ failure stays visible under the input (the toast vanishes after 12 s).
+                    .when_some(generation_error, |element, error| {
+                        element.child(
+                            div()
+                                .mx(px(8.))
+                                .mb(px(4.))
+                                .text_size(px(11.))
+                                .text_color(fg1)
+                                .child(SharedString::from(error)),
+                        )
+                    })
+                    .child(actions)
+                    .child(review_button)
             })
             .child(body)
             .child(div().h(px(1.)).flex_none().bg(border))

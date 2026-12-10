@@ -1792,14 +1792,59 @@ pub fn ai_commit_message_on(
     let output = run_git(host, dir, ["diff", "HEAD"]).context("can't run git diff")?;
     ensure_command_success(&output, "can't get the diff")?;
     let diff = String::from_utf8_lossy(&output.stdout).to_string();
-    anyhow::ensure!(
-        !diff.trim().is_empty(),
-        "no diff (stage or edit something first)"
-    );
-    let diff = bound_diff_for_commit_message(&diff);
-    let message = oneshot_text_on(host, dir, &diff, template, prompt)?;
+    // `git diff HEAD` cannot see untracked (new) files, yet the commit stages them — list them so
+    // "new files only" work is summarizable instead of failing with "no diff" while the panel
+    // clearly shows changes.
+    let untracked = untracked_files_on(host, dir)?;
+    let input = commit_message_input(&diff, &untracked);
+    anyhow::ensure!(input.is_some(), "no diff (stage or edit something first)");
+    let input = bound_diff_for_commit_message(&input.unwrap_or_default());
+    let message = oneshot_text_on(host, dir, &input, template, prompt)?;
     anyhow::ensure!(!message.trim().is_empty(), "generated result is empty");
     Ok(message.trim().to_string())
+}
+
+/// Untracked (new) files (`git ls-files --others --exclude-standard`), one path per line.
+fn untracked_files_on(host: &dyn Host, dir: &Path) -> Result<Vec<String>> {
+    let output = run_git(host, dir, ["ls-files", "--others", "--exclude-standard"])
+        .context("can't list untracked files")?;
+    ensure_command_success(&output, "can't list untracked files")?;
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect())
+}
+
+/// Input text for the commit-message helper: the tracked diff plus a listing of new (untracked)
+/// files — plain `git diff HEAD` cannot see those, yet the commit stages them. `None` when there
+/// is nothing at all to describe.
+fn commit_message_input(diff: &str, untracked: &[String]) -> Option<String> {
+    let has_diff = !diff.trim().is_empty();
+    if !has_diff && untracked.is_empty() {
+        return None;
+    }
+    let mut input = String::new();
+    if has_diff {
+        input.push_str(diff);
+        if !input.ends_with('\n') {
+            input.push('\n');
+        }
+    }
+    if !untracked.is_empty() {
+        input.push_str(if has_diff {
+            "\nAlso new (untracked; they are part of this commit):\n"
+        } else {
+            "No tracked changes; these files are new (untracked):\n"
+        });
+        for path in untracked {
+            input.push_str("- ");
+            input.push_str(path);
+            input.push('\n');
+        }
+    }
+    Some(input)
 }
 
 /// At-a-glance worktree info (⌘O dashboard, M12-12).
@@ -2089,6 +2134,15 @@ pub fn oneshot_text_on(
     let output = host
         .run_command(&host.shell_script(script.as_str(), dir))
         .context("generation failed (is the default agent's CLI installed?)")?;
+    if !output.success() {
+        // The CLIs keep their diagnostics on stderr; print the tail so a terminal launch of mycoder
+        // shows the raw reason (the toast alone carries only the gist).
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let all: Vec<char> = stderr.trim().chars().collect();
+        let start = all.len().saturating_sub(400);
+        let tail: String = all[start..].iter().collect();
+        eprintln!("[git-ai] helper CLI exit {:?}: {tail}", output.status_code);
+    }
     anyhow::ensure!(
         output.status_code != Some(124),
         "generation timed out after {} seconds",
@@ -3219,6 +3273,38 @@ mod tests {
 
         let huge_line = format!("+{}\n", "x".repeat(600));
         assert!(bound_diff_for_commit_message(&huge_line).contains("... diff truncated ..."));
+    }
+
+    /// The ✨ input combines the tracked diff with untracked files (the commit stages them too);
+    /// "nothing at all" stays `None` so the panel can say "no diff".
+    #[test]
+    fn commit_message_input_combines_diff_and_untracked_files() {
+        let diff = "diff --git a/a b/a\n+one\n";
+        let untracked = vec!["new.rs".to_string(), "sub/y.rs".to_string()];
+
+        let both = commit_message_input(diff, &untracked).expect("diff + untracked");
+        assert!(both.starts_with(diff), "the tracked diff comes first");
+        assert!(both.contains("Also new (untracked"));
+        assert!(both.contains("- new.rs"));
+        assert!(both.contains("- sub/y.rs"));
+
+        let only_new = commit_message_input("", &untracked).expect("untracked only");
+        assert!(only_new.contains("No tracked changes"));
+        assert!(!only_new.contains("diff --git"));
+
+        let diff_only = commit_message_input(diff, &[]);
+        assert_eq!(
+            diff_only.as_deref(),
+            Some(diff),
+            "no untracked = plain diff"
+        );
+
+        assert_eq!(commit_message_input("", &[]), None, "nothing at all");
+        assert_eq!(
+            commit_message_input("   \n", &[]),
+            None,
+            "blank diff counts as none"
+        );
     }
 
     /// The built-in commit-message instruction must survive the shell embedding (double-quoted

@@ -121,6 +121,23 @@ pub struct EditorArea {
     /// File being loaded for a preview tab (turned into a preview tab once loaded, O26).
     /// If it is opened normally while loading (e.g. double-click), cancel it and open as a regular tab.
     pub(crate) pending_preview_tab: Option<PathBuf>,
+    /// Shell-visible state of the editor that last triggered a shell re-render (see
+    /// `ShellPaintKey`). `on_editor_changed` fires on every editor notify including caret
+    /// blinks (530 ms), scroll and hover; the shell only repaints when this key changes.
+    pub(crate) shell_paint_key: Option<ShellPaintKey>,
+}
+
+/// Everything the shell reads from an editor during its render (status bar cursor row:col,
+/// tab dirty dot, breadcrumb preview toggles). If none of it changed, an editor notify
+/// (blink/scroll/hover) must not re-render the whole window.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct ShellPaintKey {
+    editor: gpui::EntityId,
+    version: u64,
+    caret: usize,
+    dirty: bool,
+    markdown: bool,
+    side_preview: bool,
 }
 
 impl EditorArea {
@@ -178,6 +195,7 @@ impl EditorArea {
             hot_exit_versions: HashMap::new(),
             hot_exit_pending: None,
             pending_preview_tab: None,
+            shell_paint_key: None,
         }
     }
 }

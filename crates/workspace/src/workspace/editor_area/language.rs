@@ -1,3 +1,4 @@
+use super::ShellPaintKey;
 use crate::workspace::*;
 
 /// One item in the Markdown slash menu (O29).
@@ -346,9 +347,30 @@ impl Workspace {
         editor.update(cx, |view, cx| view.set_diagnostics(diagnostics, cx));
     }
 
-    /// On editor changes (observe): redraw + LSP didChange (Rust only, and only when the version changes).
+    /// On editor changes (observe): shell re-render (only when what the shell displays
+    /// changed) + LSP didChange (Rust only, and only when the version changes).
     pub(crate) fn on_editor_changed(&mut self, editor: Entity<EditorView>, cx: &mut Context<Self>) {
-        cx.notify();
+        // observe fires on every editor notify: caret blinks (every 530 ms), scroll, hover,
+        // IME. The editor element repaints itself; the shell (status bar cursor row:col, tab
+        // dirty dot, breadcrumb preview toggles) only changes with the key below, so skip the
+        // full-window re-render when it is unchanged. (Perf: previously the whole window
+        // re-rendered every blink even when idle.)
+        let key = {
+            let view = editor.read(cx);
+            let buffer = view.buffer();
+            ShellPaintKey {
+                editor: editor.entity_id(),
+                version: buffer.version(),
+                caret: buffer.selections().first().map(|s| s.head).unwrap_or(0),
+                dirty: buffer.is_dirty(),
+                markdown: view.rendered_markdown(),
+                side_preview: view.side_preview(),
+            }
+        };
+        if self.shell_paint_key.as_ref() != Some(&key) {
+            self.shell_paint_key = Some(key);
+            cx.notify();
+        }
         // Hot exit: schedule a snapshot **only when the buffer version changes**.
         // observe also fires on blinks (every 530ms), so without a guard the 2s debounce would never settle.
         {

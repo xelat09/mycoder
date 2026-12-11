@@ -1537,6 +1537,9 @@ impl TerminalDock {
                     .unwrap_or_else(|| {
                         SharedString::from(i18n::t!("terminal.pane_title", "n" => number))
                     });
+                // A single pane needs no name strip: the dock header's tab already shows the same
+                // title and closes it. The strip is what tells split panes apart.
+                let show_name_strip = self.tabs[tab].leaf_count() > 1;
                 div()
                     .id(("term-pane", leaf.as_u64()))
                     .flex_1()
@@ -1550,50 +1553,52 @@ impl TerminalDock {
                             this.set_focused_leaf(tab, leaf, cx)
                         }),
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_none()
-                            .items_center()
-                            .gap(px(6.))
-                            .h(px(20.))
-                            .px(px(8.))
-                            .bg((if focused { theme.bg1 } else { theme.bg0 })
-                                .opacity(self.background_alpha))
-                            .border_b_1()
-                            .border_color(theme.border)
-                            .text_size(px(10.5))
-                            .text_color(if focused { theme.fg0 } else { theme.fg2 })
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .child(name),
-                            )
-                            .child(
-                                div()
-                                    .id(("term-pane-close", leaf.as_u64()))
-                                    .flex_none()
-                                    .text_color(theme.fg2)
-                                    .cursor_pointer()
-                                    .hover(|style| style.text_color(theme.fg0))
-                                    .child("×")
-                                    .tooltip(Tooltip::text(
-                                        i18n::t!("terminal.pane_close_tip"),
-                                        theme.clone(),
-                                    ))
-                                    .on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |this, _, window, cx| {
-                                            cx.stop_propagation();
-                                            this.close_leaf(tab, leaf, window, cx);
-                                        }),
-                                    ),
-                            ),
-                    )
+                    .when(show_name_strip, |pane| {
+                        pane.child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(6.))
+                                .h(px(20.))
+                                .px(px(8.))
+                                .bg((if focused { theme.bg1 } else { theme.bg0 })
+                                    .opacity(self.background_alpha))
+                                .border_b_1()
+                                .border_color(theme.border)
+                                .text_size(px(10.5))
+                                .text_color(if focused { theme.fg0 } else { theme.fg2 })
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .child(name),
+                                )
+                                .child(
+                                    div()
+                                        .id(("term-pane-close", leaf.as_u64()))
+                                        .flex_none()
+                                        .text_color(theme.fg2)
+                                        .cursor_pointer()
+                                        .hover(|style| style.text_color(theme.fg0))
+                                        .child("×")
+                                        .tooltip(Tooltip::text(
+                                            i18n::t!("terminal.pane_close_tip"),
+                                            theme.clone(),
+                                        ))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |this, _, window, cx| {
+                                                cx.stop_propagation();
+                                                this.close_leaf(tab, leaf, window, cx);
+                                            }),
+                                        ),
+                                ),
+                        )
+                    })
                     .child(
                         div().flex_1().min_h_0().overflow_hidden().child(
                             terminal

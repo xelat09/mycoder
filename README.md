@@ -28,7 +28,7 @@ mycoder targets **Linux (Wayland or X11)**. There are no packaged release builds
 
 To open mycoder from Terminal, install the `mycodercli` command from **Settings → Command line**, then run `mycodercli .`. It opens paths in the running mycoder window; without one it launches the app.
 
-For AI features, install and log in to the CLI of **any one** agent you like: Claude Code, Codex, GitHub Copilot, Qwen Code, OpenCode, Kimi CLI or Grok Build. Other ACP agents can be added in Settings. No agent is required: **Settings → AI Agents** shows which ones were found, and each one can be turned on or off. The first one that is ready becomes the default, and you can pick another. With every agent off, mycoder works as a plain editor. The small helpers (AI commit message, `⌘I` inline edit, today's plan) use the default agent and work with Claude Code or Codex.
+For AI features, install and log in to the CLI of **any one** agent you like: Claude Code, Codex, GitHub Copilot, Qwen Code, OpenCode, Kimi CLI or Grok Build. Other ACP agents can be added in Settings. No agent is required: **Settings → AI Agents** shows which ones were found, and each one can be turned on or off. OpenCode is the preset — it leads the Agents page and becomes the default when it is ready; otherwise the first ready agent becomes the default, and you can pick another. With every agent off, mycoder works as a plain editor. The small helpers (AI commit message, `⌘I` inline edit, today's plan) use the default agent and work with Claude Code, Codex and OpenCode.
 
 Something broke? Help yourself. Logs live in `~/.local/share/mycoder/logs/`, crash reports in `…/mycoder/crashes/`.
 

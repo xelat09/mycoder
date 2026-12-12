@@ -108,9 +108,11 @@ pub(crate) fn command_tab_title(kind: Option<&acp_client::AgentKind>, command: &
     }
 }
 
-/// Built-ins shown from the start (never collapsed even if not ready). AI helper features (commit messages,
-/// inline editing, today's plan) also work with these two (README).
-const FEATURED_AGENTS: [&str; 2] = ["claude", "codex"];
+/// Built-ins shown from the start (never collapsed even if not ready). Only the preset
+/// ([`crate::PRESET_AGENT_ID`]); Claude Code and Codex hide behind "Show other AI agents".
+/// AI helper features (commit messages, inline editing, today's plan) also work with
+/// Claude Code / Codex (README).
+const FEATURED_AGENTS: [&str; 1] = ["opencode"];
 
 /// A group in the list ([`SettingsView::agents_list`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -126,9 +128,16 @@ fn is_usable(readiness: &Readiness) -> bool {
     matches!(readiness, Readiness::Ready | Readiness::Unverified)
 }
 
-/// Whether to show an agent even while it is being prepared (Claude Code / Codex and user-added agents).
+/// Whether to show an agent even while it is being prepared (the preset and user-added agents).
 fn is_featured(agent: &acp_client::Agent) -> bool {
     agent.custom().is_some() || FEATURED_AGENTS.contains(&agent.id())
+}
+
+/// Whether the agent is the preset ([`crate::PRESET_AGENT_ID`]); it leads its group in the list.
+fn is_preset(agent: &acp_client::Agent) -> bool {
+    agent
+        .builtin()
+        .is_some_and(|kind| kind.id == crate::PRESET_AGENT_ID)
 }
 
 /// The description of a built-in row (which AI it is and which account it uses).
@@ -514,7 +523,7 @@ impl SettingsView {
     /// Previously all seven were shown with equal weight on one card, every switch was on, and missing prerequisites were written in internal
     /// jargon like "Required actions: …" — newcomers could not tell which ones worked or what to click first.
     /// Now only usable agents get a switch and a default marker; agents being prepared show numbered steps (✓ for completed ones; a button on just the
-    /// next one). Preparing agents other than Claude Code / Codex are collapsed under "Other AI agents".
+    /// next one). Preparing agents other than OpenCode are collapsed under "Other AI agents".
     ///
     /// `page` = the Settings page (role, launch method, host switching) / `false` = first-run guide (this machine only;
     /// preparing rows can be expanded to see steps, but detailed settings are hidden, UI-SPEC §12).
@@ -552,6 +561,9 @@ impl SettingsView {
                 _ => setup.push((index, agent, known)),
             }
         }
+        // The preset (OpenCode) leads its group; the rest keep catalog order.
+        usable.sort_by_key(|(_, agent, _)| !is_preset(agent));
+        setup.sort_by_key(|(_, agent, _)| !is_preset(agent));
         let checking = usable.is_empty() && setup.iter().any(|(_, _, known)| known.is_none());
         let hidden = setup
             .iter()
@@ -626,6 +638,9 @@ impl SettingsView {
         } else {
             i18n::t!("settings.agents_usable_empty")
         };
+        // Everything in "Set up" can be hidden behind "Show other AI agents"; render no heading or
+        // empty card in that case.
+        let show_setup = !setup_rows.is_empty();
         div()
             .flex()
             .flex_col()
@@ -644,7 +659,7 @@ impl SettingsView {
             } else {
                 card(usable_rows)
             })
-            .when(!setup.is_empty(), |list| {
+            .when(show_setup, |list| {
                 list.child(
                     div()
                         .pt(px(10.))
@@ -2031,8 +2046,11 @@ mod tests {
         assert!(is_usable(&Readiness::Ready));
         assert!(is_usable(&Readiness::Unverified));
         assert!(!is_usable(&Readiness::Missing(vec![Missing::Login])));
-        assert!(is_featured(&builtin("claude")));
-        assert!(!is_featured(&builtin("qwen")));
+        assert!(is_preset(&builtin("opencode")));
+        assert!(!is_preset(&builtin("claude")));
+        assert!(is_featured(&builtin("opencode")), "the preset is featured");
+        assert!(!is_featured(&builtin("claude")));
+        assert!(!is_featured(&builtin("codex")));
     }
 }
 

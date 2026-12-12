@@ -75,8 +75,8 @@ pub struct ChatSettings {
     /// use the agent's default of asking (`default`). Kept separate from the editor's memory — even if the editor is set
     /// to "proceed without asking", do not silently carry that into a Chat that handles email.
     pub permission_mode: String,
-    /// Last AI selected in Chat (display name). If empty or unknown, fall back **in order of availability** (Claude Code → Codex →
-    /// OpenCode; `chat_agent_label` in `agent_panel::chat`). Independent of the editor's default.
+    /// Last AI selected in Chat (display name). If empty or unknown, fall back **in order of availability** (OpenCode →
+    /// Claude Code → Codex; `chat_agent_label` in `agent_panel::chat`). Independent of the editor's default.
     pub agent: String,
     /// Chat permission mode per AI. The old `permission_mode` is read for Claude migration.
     pub permission_modes: BTreeMap<String, String>,

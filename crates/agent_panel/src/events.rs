@@ -271,7 +271,7 @@ pub struct AgentStatus {
     pub name: SharedString,
     pub color: Hsla,
     pub activity: ThreadActivity,
-    /// Label of the ACP agent it speaks with (icon looked up via `agent_badge`; default "Claude Code").
+    /// Label of the ACP agent it speaks with (icon looked up via `agent_badge`; default "OpenCode").
     pub agent: SharedString,
     pub tokens_used: u32,
     pub tokens_max: u32,

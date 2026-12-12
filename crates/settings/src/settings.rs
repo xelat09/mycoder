@@ -367,6 +367,15 @@ fn label_enabled_in(settings: &Settings, catalog: &acp_client::AgentCatalog, lab
         .is_none_or(|agent| settings.agent_enabled(agent.id()))
 }
 
+/// The preset agent (`opencode`): featured on Settings › AI Agents, preferred by the automatic
+/// default ([`resolve_default_agent`]), first in the composer pill ([`selectable_agent_labels`]),
+/// the placeholder for new threads, and the Chat fallback (`agent_panel::chat`). A human-chosen
+/// default still wins (DECISIONS §8), and Claude Code / Codex stay selectable behind
+/// "Show other AI agents".
+pub const PRESET_AGENT_ID: &str = "opencode";
+/// Display name of [`PRESET_AGENT_ID`] (matches `AgentKind::label` for `opencode`).
+pub const PRESET_AGENT_LABEL: &str = "OpenCode";
+
 /// Default agent (used by helper roles such as new threads, Captain suggestions, and auto-titling).
 /// `None` means no agents are enabled (all AI features are off).
 ///
@@ -386,15 +395,22 @@ pub fn default_agent(cx: &App) -> Option<acp_client::Agent> {
 ///
 /// 1. If `default_agent` (written by "Make default" in settings) is an **enabled** agent, use it. A
 ///    human-chosen default never drifts (DECISIONS §8).
-/// 2. If empty, not in the list, or disabled, choose **automatically**: the first in list order
-///    among verified-login built-ins → added agents → enabled agents. Since the human decided
-///    nothing, whatever was installed is selected.
+/// 2. If empty, not in the list, or disabled, choose **automatically** among enabled agents:
+///    OpenCode (the preset, [`PRESET_AGENT_LABEL`]) when its login is verified → the first
+///    verified-login built-in → the first added agent → OpenCode → the first enabled agent.
+///    Since the human decided nothing, whatever is actually usable wins; an unverified OpenCode
+///    never blocks a ready agent (same spirit as the 2026-10-09 "no agent is mandatory" decision).
 pub fn resolve_default_agent(
     settings: &Settings,
     catalog: &acp_client::AgentCatalog,
     signed_in: &[&str],
 ) -> Option<acp_client::Agent> {
     let enabled = |agent: &acp_client::Agent| settings.agent_enabled(agent.id());
+    let is_preset = |agent: &acp_client::Agent| {
+        agent
+            .builtin()
+            .is_some_and(|kind| kind.id == PRESET_AGENT_ID)
+    };
     if let Some(chosen) = catalog.by_label(&settings.default_agent) {
         if enabled(&chosen) {
             return Some(chosen);
@@ -403,8 +419,14 @@ pub fn resolve_default_agent(
     let agents: Vec<acp_client::Agent> = catalog.agents().into_iter().filter(enabled).collect();
     agents
         .iter()
-        .find(|agent| agent.builtin().is_some() && signed_in.contains(&agent.label()))
+        .find(|agent| is_preset(agent) && signed_in.contains(&agent.label()))
+        .or_else(|| {
+            agents
+                .iter()
+                .find(|agent| agent.builtin().is_some() && signed_in.contains(&agent.label()))
+        })
         .or_else(|| agents.iter().find(|agent| agent.custom().is_some()))
+        .or_else(|| agents.iter().find(|agent| is_preset(agent)))
         .or_else(|| agents.first())
         .cloned()
 }
@@ -419,11 +441,14 @@ pub fn default_agent_is_automatic(settings: &Settings, catalog: &acp_client::Age
 
 /// Agents (display names) shown in the composer pill and the ＋ Task side-by-side comparison:
 /// verified-login built-ins plus everything added in settings (login can't be verified for those,
-/// so all are included). Disabled agents (O16) are excluded.
+/// so all are included). Disabled agents (O16) are excluded. The preset (OpenCode) leads; the rest
+/// keep catalog order.
 pub fn selectable_agent_labels(cx: &App) -> Vec<SharedString> {
     let settings = get(cx);
     let catalog = agent_catalog(cx);
-    acp_client::authenticated_agent_labels()
+    let mut builtins = acp_client::authenticated_agent_labels();
+    builtins.sort_by_key(|label| *label != PRESET_AGENT_LABEL);
+    builtins
         .into_iter()
         .map(str::to_string)
         .chain(catalog.customs().iter().map(|custom| custom.label.clone()))
@@ -930,7 +955,7 @@ pub struct SettingsView {
     /// Whether "Advanced" (role, launch method, command) is expanded on a preparing row (view
     /// memory).
     agent_advanced_open: bool,
-    /// Whether "Other AI Agents" (things other than Claude Code / Codex that aren't prepared yet)
+    /// Whether "Other AI Agents" (things other than OpenCode that aren't prepared yet)
     /// is shown.
     show_more_agents: bool,
     /// In-progress state of a background "Install" or "Log in" (per agent id, view memory).
@@ -5169,8 +5194,9 @@ mod tests {
     }
 
     /// Default-agent resolution: use a human-chosen default if it is still enabled; if empty or
-    /// disabled, pick the first in list order among verified-login built-ins → added agents →
-    /// enabled agents. None if everything is off. Disabling the Captain dismisses it.
+    /// disabled, pick among enabled agents in the order OpenCode (the preset, when its login is
+    /// verified) → verified-login built-ins → added agents → OpenCode → first enabled. None if
+    /// everything is off. Disabling the Captain dismisses it.
     #[test]
     fn the_default_agent_follows_the_switches() {
         let id = |agent: Option<acp_client::Agent>| agent.map(|agent| agent.id().to_string());
@@ -5192,13 +5218,22 @@ mod tests {
         assert!(default_agent_is_automatic(&settings, &catalog));
         assert_eq!(
             id(resolve_default_agent(&settings, &catalog, &[])),
-            Some("claude".to_string()),
-            "with nothing installed, use the first in the list"
+            Some("opencode".to_string()),
+            "with nothing verified, the preset (OpenCode) is chosen"
         );
         assert_eq!(
             id(resolve_default_agent(&settings, &catalog, &["Codex"])),
             Some("codex".to_string()),
             "with only Codex installed, use Codex"
+        );
+        assert_eq!(
+            id(resolve_default_agent(
+                &settings,
+                &catalog,
+                &["Claude Code", "OpenCode"]
+            )),
+            Some("opencode".to_string()),
+            "the preset wins among verified-login built-ins"
         );
 
         settings.default_agent = "Codex".to_string();

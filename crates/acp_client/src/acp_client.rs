@@ -1043,7 +1043,8 @@ pub struct AgentCommand {
 }
 
 impl AgentCommand {
-    /// Startup command for the default agent (Claude). `cwd` is the project root. For compatibility.
+    /// Startup command for Claude Code (the first built-in). `cwd` is the project root. For
+    /// compatibility; the default agent is resolved in settings (preset: OpenCode).
     pub fn claude(cwd: impl Into<PathBuf>) -> Option<AgentCommand> {
         AGENTS.first()?.command(cwd)
     }
@@ -1148,7 +1149,9 @@ pub enum Availability {
     Missing,
 }
 
-/// List of compatible agents. The first (Claude) is the default. For first-time npx/installation, each service authentication is required except for Claude.
+/// List of compatible agents, in the **fixed palette order** (palette actions index into it; do not
+/// reorder). The preset/default is OpenCode, resolved in settings. For first-time npx/installation,
+/// each service authentication is required except for Claude.
 /// `package` is for npx fallback (outside npm = Kimi uses the bin of None = PATH). `install_cmd`/
 /// `login_cmd` is a human command that the setup screen sends to the terminal (delegated to the vendor's own line).
 pub const AGENTS: &[AgentKind] = &[

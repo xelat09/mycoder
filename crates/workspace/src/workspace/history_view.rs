@@ -1286,7 +1286,9 @@ mod tests {
         let settings_path = root.join("settings.json");
         std::fs::write(
             &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false,
+            // The unlaunchable agent is Claude (see the seeded `agent_servers.claude`); make it the
+            // default — a fresh thread presets OpenCode now, which is launchable here.
+            r#"{"onboarded":true,"agent_prewarm":false,"default_agent":"Claude Code","enabled_agents":["claude"],
                 "agent_servers":{"claude":{"type":"custom","command":"/nonexistent/mycoder-test-agent"}}}"#,
         )
         .expect("can write settings");

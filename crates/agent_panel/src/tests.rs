@@ -1979,6 +1979,9 @@ fn a_seated_thread_answers_permissions_by_its_seat(cx: &mut gpui::TestAppContext
     let (respond_tx, mut respond_rx) = mpsc::unbounded::<usize>();
     panel.update(cx, |panel, cx| {
             let active = panel.active;
+            // The seat's asking mode is defined per agent (Claude Code = `default`); a fresh thread
+            // presets OpenCode now, which has no seat mode.
+            panel.threads[active].agent = "Claude Code".into();
             panel.threads[active].permission_mode = "bypassPermissions".into();
             panel.assign_seat(active, test_seat(Vec::new()), cx);
             assert_eq!(panel.threads[active].permission_mode.as_ref(), "default");
@@ -2106,6 +2109,9 @@ fn seat_sessions_use_the_asking_mode_and_only_the_seat_tools(cx: &mut gpui::Test
     };
     panel.update(cx, |panel, cx| {
         let active = panel.active;
+        // The seat's asking mode is defined per agent (Claude Code = `default`); pin it (a fresh
+        // thread presets OpenCode now, which has no seat mode).
+        panel.threads[active].agent = "Claude Code".into();
         let user_choice = acp_client::SessionPreferences {
             mode: Some("bypassPermissions".into()),
             mcp_servers: vec![server("higgsfield")],
@@ -2873,6 +2879,8 @@ fn claude_code_value_ids_survive_advertisement(cx: &mut gpui::TestAppContext) {
     let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new(Theme::dark(), cx));
     panel.update(cx, |panel, cx| {
         let active = panel.active;
+        // Claude Code's vocabulary is the fixture; pin the agent (a fresh thread presets OpenCode).
+        panel.threads[active].agent = "Claude Code".into();
         let (command_tx, mut command_rx) = futures::channel::mpsc::unbounded();
         panel.threads[active].command_tx = Some(command_tx);
         // The agent advertises its own default (Fable / high) as current.
@@ -2954,7 +2962,8 @@ fn the_model_stock_is_split_by_connection(cx: &mut gpui::TestAppContext) {
     ));
     std::fs::write(
         &path,
-        r#"{"onboarded":true,"connections":{"glm":{"name":"GLM","preset":"zai-coding-plan",
+        r#"{"onboarded":true,"default_agent":"Claude Code","enabled_agents":["claude"],
+                "connections":{"glm":{"name":"GLM","preset":"zai-coding-plan",
                 "protocol":"anthropic","base_url":"https://api.z.ai/api/anthropic"}}}"#,
     )
     .unwrap();
@@ -3053,7 +3062,8 @@ fn the_model_menu_follows_the_connection(cx: &mut gpui::TestAppContext) {
     ));
     std::fs::write(
         &path,
-        r#"{"onboarded":true,"agent_prewarm":false,"connections":{"glm":{"name":"GLM",
+        r#"{"onboarded":true,"agent_prewarm":false,"default_agent":"Claude Code","enabled_agents":["claude"],
+                "connections":{"glm":{"name":"GLM",
                 "preset":"zai-coding-plan","protocol":"anthropic",
                 "base_url":"https://api.z.ai/api/anthropic"}}}"#,
     )
@@ -3180,7 +3190,7 @@ fn restored_thread_shows_last_used_model_before_advertisement(cx: &mut gpui::Tes
             0,
             "",
             None,
-            Some("Claude Code"),
+            Some("OpenCode"),
             Some("opus[1m]"),
             0,
             0,
@@ -3190,7 +3200,7 @@ fn restored_thread_shows_last_used_model_before_advertisement(cx: &mut gpui::Tes
     panel.update(cx, |panel, cx| {
         panel.set_storage(storage, cx);
         let thread = &panel.threads[panel.active];
-        assert_eq!(thread.agent.as_ref(), "Claude Code");
+        assert_eq!(thread.agent.as_ref(), "OpenCode");
         assert_eq!(
             thread.model.as_ref(),
             "opus[1m]",
@@ -3977,7 +3987,7 @@ fn remembered_options_ride_on_the_next_thread(cx: &mut gpui::TestAppContext) {
     std::fs::write(
         &path,
         r#"{"onboarded":true,"agent_prewarm":false,
-                "agent_config_defaults":{"claude":{"model":"opus","fast":"true"}}}"#,
+                "agent_config_defaults":{"opencode":{"model":"opus","fast":"true"}}}"#,
     )
     .expect("can write settings");
     cx.update(|cx| settings::init(Some(path.clone()), None, cx));
@@ -4374,18 +4384,18 @@ fn sticky_defaults_are_per_agent(cx: &mut gpui::TestAppContext) {
     let path = init_test_settings(cx, "per-agent-sticky");
     let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new(Theme::dark(), cx));
     panel.update(cx, |panel, cx| {
-        // Select with the default agent (Claude Code) → persisted only under that agent's id.
+        // Select with the default agent (OpenCode, the preset) → persisted only under that agent's id.
         panel.select_option(Selector::Model, "opus".into(), cx);
         panel.select_option(Selector::Effort, "xhigh".into(), cx);
         let defaults = settings::get(cx).agent_config_defaults;
-        assert_eq!(defaults["claude"]["model"], "opus");
-        assert_eq!(defaults["claude"]["effort"], "xhigh");
+        assert_eq!(defaults["opencode"]["model"], "opus");
+        assert_eq!(defaults["opencode"]["effort"], "xhigh");
         assert!(
             !defaults.contains_key("codex"),
             "do not write to other agents"
         );
 
-        // Switch to Codex → open blank without carrying Claude's value_id (another vendor's vocabulary is invalid).
+        // Switch to Codex → open blank without carrying OpenCode's value_id (another vendor's vocabulary is invalid).
         panel.select_option(Selector::Agent, "Codex".into(), cx);
         assert_eq!(panel.threads[panel.active].agent.as_ref(), "Codex");
         assert!(
@@ -4393,17 +4403,17 @@ fn sticky_defaults_are_per_agent(cx: &mut gpui::TestAppContext) {
             "no Codex selection yet = follow advertised current"
         );
 
-        // Select with Codex → bound only to Codex, Claude's side unchanged.
+        // Select with Codex → bound only to Codex, OpenCode's side unchanged.
         panel.select_option(Selector::Model, "gpt-5.6-sol".into(), cx);
         let defaults = settings::get(cx).agent_config_defaults;
         assert_eq!(defaults["codex"]["model"], "gpt-5.6-sol");
         assert_eq!(
-            defaults["claude"]["model"], "opus",
-            "Codex selection does not pollute Claude's sticky"
+            defaults["opencode"]["model"], "opus",
+            "Codex selection does not pollute OpenCode's sticky"
         );
 
-        // Back to Claude → reopen with Claude's sticky (opus / xhigh).
-        panel.select_option(Selector::Agent, "Claude Code".into(), cx);
+        // Back to OpenCode → reopen with OpenCode's sticky (opus / xhigh).
+        panel.select_option(Selector::Agent, "OpenCode".into(), cx);
         assert_eq!(panel.threads[panel.active].model.as_ref(), "opus");
         assert_eq!(panel.threads[panel.active].effort.as_ref(), "xhigh");
 
@@ -5774,18 +5784,16 @@ fn turn_usage_is_recorded_and_rate_limits_are_shared(cx: &mut gpui::TestAppConte
         let limits = cx
             .try_global::<usage::UsageLimits>()
             .expect("rate-limit store exists");
-        let claude = limits
-            .agent("Claude Code")
-            .expect("the thread's agent value");
-        assert!(claude.near_limit(now_secs), "85% should be highlighted");
-        assert_eq!(panel.active_agent().as_deref(), Some("Claude Code"));
+        let preset = limits.agent("OpenCode").expect("the thread's agent value");
+        assert!(preset.near_limit(now_secs), "85% should be highlighted");
+        assert_eq!(panel.active_agent().as_deref(), Some("OpenCode"));
         panel.threads[active].id.clone()
     });
     // Ledger append runs in the background (R11, do not block the UI thread on DB).
     cx.run_until_parked();
     let rows = storage.daily_usage(0, 0).expect("can read totals");
     assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0].agent, "Claude Code");
+    assert_eq!(rows[0].agent, "OpenCode");
     assert_eq!(rows[0].turns, 2);
     assert_eq!(rows[0].total_tokens, Some(150));
     assert!(
@@ -5895,6 +5903,9 @@ fn rate_limits_of_two_auth_environments_do_not_mix(cx: &mut gpui::TestAppContext
                   index: usize,
                   cx: &mut Context<AgentPanel>|
      -> (usage::UsageKey, mpsc::UnboundedReceiver<SessionCommand>) {
+        // This test fingerprints Claude's `agent_servers.claude.env`, so pin the agent (with
+        // nothing enabled, the placeholder is the preset OpenCode, which ignores that config).
+        panel.threads[index].agent = "Claude Code".into();
         let key = panel.prospective_usage_key(index, cx);
         let (command_tx, commands) = mpsc::unbounded::<SessionCommand>();
         panel.threads[index].command_tx = Some(command_tx);

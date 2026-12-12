@@ -38,7 +38,7 @@ The first build compiles GPUI and takes a while. Wayland and X11 backends are bo
 
 ### First launch
 
-Onboarding has three steps: enable AI agents, install `mycodercli`, and choose a folder. Finishing writes `onboarded: true`, closes Settings and focuses the composer. Agents are off by default; **Settings → AI Agents** shows which are ready. New threads use the default agent — the first ready one if you have not chosen one. The small helpers (AI commit messages, inline edit, daily plan, thread titles) use the default agent and currently work with Claude Code, Codex and OpenCode.
+Onboarding has three steps: enable AI agents, install `mycodercli`, and choose a folder. Finishing writes `onboarded: true`, closes Settings and focuses the composer. Agents are off by default; **Settings → AI Agents** shows which are ready. New threads use the default agent — OpenCode (the preset) if it is ready, otherwise the first ready one. The small helpers (AI commit messages, inline edit, daily plan, thread titles) use the default agent and currently work with Claude Code, Codex and OpenCode.
 
 ### Where files live
 

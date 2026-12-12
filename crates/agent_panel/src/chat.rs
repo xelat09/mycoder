@@ -1058,14 +1058,13 @@ fn new_chat_thread(color_index: usize, cx: &App) -> Thread {
 
 /// Agents available in Chat (display names). Truth for the pill filter (`selector_choices_for`),
 /// `chat.agent`, and fallback. In a thread started after a conversation, the current agent is also kept as a choice
-/// (`agent_choices`), but the **newly selectable** ones are these three.
-pub(super) const CHAT_AGENT_LABELS: &[&str] = &["Claude Code", "Codex", "OpenCode"];
+/// (`agent_choices`), but the **newly selectable** ones are these three. OpenCode (the preset) leads and is the fallback.
+pub(super) const CHAT_AGENT_LABELS: &[&str] = &["OpenCode", "Claude Code", "Codex"];
 
 /// Normalize `chat.agent` (a display name) to something usable in Chat. If empty or unknown (including values chosen
-/// outside Chat), fall back **in order of availability** (Claude Code → Codex → OpenCode; same spirit as
-/// `resolve_default_agent`: if a human has not decided, whatever is installed is chosen. Do not tell someone without
-/// Claude Code installed that "Claude Code is required" — settings decision 2026-10-09). If none are usable, use Claude Code
-/// (the old default; still kept in the pill as the current value).
+/// outside Chat), fall back **in order of availability** (OpenCode → Claude Code → Codex; same spirit as
+/// `resolve_default_agent`: if a human has not decided, whatever is installed is chosen — settings decision
+/// 2026-10-09). If none are usable, use OpenCode (the preset; still kept in the pill as the current value).
 fn chat_agent_label(chosen: &str, cx: &App) -> &'static str {
     if let Some(label) = CHAT_AGENT_LABELS.iter().find(|label| **label == chosen) {
         return label;
@@ -1075,7 +1074,7 @@ fn chat_agent_label(chosen: &str, cx: &App) -> &'static str {
         .iter()
         .find(|label| usable.iter().any(|usable| usable.as_ref() == **label))
         .copied()
-        .unwrap_or("Claude Code")
+        .unwrap_or(settings::PRESET_AGENT_LABEL)
 }
 
 /// Permission mode for starting a chat (chosen in Chat's input; the editor's memory is not inherited).
@@ -1283,6 +1282,9 @@ mod tests {
         let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new_chat(Theme::dark(), cx));
         panel.update(cx, |panel, cx| {
             let active = panel.active;
+            // This test exercises the Claude preset (a fresh chat presets OpenCode now, covered by
+            // `opencode_chat_starts_without_a_mode...`), so select it explicitly.
+            panel.select_option(Selector::Agent, "Claude Code".into(), cx);
             // Even if the default handed over from the editor is bypass, Chat starts in the chat's mode.
             assert_eq!(panel.threads[active].permission_mode.as_ref(), "default");
             let dir = panel.ensure_chat_dir(active, "chat", cx).expect("folder");
@@ -1337,6 +1339,9 @@ mod tests {
         let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new_chat(Theme::dark(), cx));
         panel.update(cx, |panel, cx| {
             panel.set_storage_for_chat(fixture.storage(), cx);
+            // The fresh chat presets OpenCode; this test exercises Claude's mode memory, so start there
+            // (this also records `chat.agent` so the next thread stays Claude).
+            panel.select_option(Selector::Agent, "Claude Code".into(), cx);
             panel.select_option(Selector::Mode, "bypassPermissions".into(), cx);
             panel.select_option(Selector::Agent, "Codex".into(), cx);
             assert_eq!(
@@ -1434,6 +1439,9 @@ mod tests {
         let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new_chat(Theme::dark(), cx));
         panel.update(cx, |panel, cx| {
             panel.set_storage_for_chat(fixture.storage(), cx);
+            // A fresh chat presets OpenCode (no `chat.agent` saved yet); selecting it below is a no-op
+            // that only records the choice.
+            assert_eq!(panel.threads[panel.active].agent.as_ref(), "OpenCode");
             // OpenCode can be selected in the pill (passes both filter and select guard).
             panel.select_option(Selector::Agent, "OpenCode".into(), cx);
             assert_eq!(panel.threads[panel.active].agent.as_ref(), "OpenCode");
@@ -1561,6 +1569,9 @@ mod tests {
         let fixture = Fixture::new(cx, "chat_mode_memory");
         let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new_chat(Theme::dark(), cx));
         panel.update(cx, |panel, cx| {
+            // This test exercises Claude's chat-mode memory; a fresh chat presets OpenCode now.
+            // Selecting the agent also records `chat.agent`, so the next thread stays Claude.
+            panel.select_option(Selector::Agent, "Claude Code".into(), cx);
             panel.select_option(Selector::Mode, "bypassPermissions".into(), cx);
             let settings = settings::get(cx);
             assert_eq!(settings.chat.permission_mode, "bypassPermissions");

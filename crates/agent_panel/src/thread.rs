@@ -28,7 +28,7 @@ pub(crate) struct Thread {
     pub(crate) model: SharedString,
     pub(crate) permission_mode: SharedString,
     pub(crate) effort: SharedString,
-    /// The ACP agent this thread talks to (label; default "Claude Code", matching `AgentKind`'s label).
+    /// The ACP agent this thread talks to (label; default "OpenCode", the preset, matching `AgentKind`'s label).
     pub(crate) agent: SharedString,
     /// Attached context (project-relative paths). Prepended to the prompt as `@path` on send.
     pub(crate) context: Vec<SharedString>,
@@ -221,7 +221,7 @@ impl Thread {
             model: SharedString::default(),
             permission_mode: SharedString::default(),
             effort: SharedString::default(),
-            agent: "Claude Code".into(),
+            agent: settings::PRESET_AGENT_LABEL.into(),
             context: Vec::new(),
             draft: String::new(),
             entries: Vec::new(),
@@ -447,19 +447,14 @@ pub(crate) fn looks_absolute(path: &str) -> bool {
             && (bytes[2] == b'/' || bytes[2] == b'\\'))
 }
 
-/// Agent (display name) for a new thread = the default agent ([`settings::default_agent`]).
-/// When no agent is enabled, put the first agent's name in as a placeholder — when launch is attempted,
-/// [`AgentPanel::start_session`] refuses with "no agent available" (it does not launch silently).
+/// Agent (display name) for a new thread = the default agent ([`settings::default_agent`]; the
+/// preset OpenCode unless a human chose otherwise). When no agent is enabled, put the preset's
+/// name in as a placeholder — when launch is attempted, [`AgentPanel::start_session`] refuses
+/// with "no agent available" (it does not launch silently).
 pub(crate) fn default_agent_name(cx: &App) -> SharedString {
     match settings::default_agent(cx) {
         Some(agent) => SharedString::from(agent.label().to_string()),
-        None => SharedString::from(
-            settings::agent_catalog(cx)
-                .labels()
-                .into_iter()
-                .next()
-                .unwrap_or_default(),
-        ),
+        None => SharedString::from(settings::PRESET_AGENT_LABEL),
     }
 }
 

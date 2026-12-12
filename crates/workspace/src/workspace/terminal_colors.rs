@@ -160,7 +160,9 @@ fn parse_windows_terminal(text: &str) -> anyhow::Result<TerminalColors> {
 }
 
 fn parse_warp(text: &str) -> anyhow::Result<TerminalColors> {
-    let theme: serde_yaml_ng::Value = serde_yaml_ng::from_str(text)?;
+    // YAML into serde_json::Value: serde-saphyr has no dynamic Value type of its own, and JSON's
+    // map/string shape covers everything Warp themes use.
+    let theme: serde_json::Value = serde_saphyr::from_str(text)?;
     let terminal = theme.get("terminal_colors");
     let mut colors = TerminalColors::default();
     for (offset, group) in [(0, "normal"), (8, "bright")] {
@@ -177,10 +179,10 @@ fn parse_warp(text: &str) -> anyhow::Result<TerminalColors> {
 }
 
 /// A Warp color (`'#rrggbb'`). Gradients use the first color (`top` or `left`).
-fn warp_color(value: &serde_yaml_ng::Value) -> Option<Rgb> {
+fn warp_color(value: &serde_json::Value) -> Option<Rgb> {
     match value {
-        serde_yaml_ng::Value::String(text) => hex_color(text),
-        serde_yaml_ng::Value::Mapping(_) => ["top", "left"]
+        serde_json::Value::String(text) => hex_color(text),
+        serde_json::Value::Object(_) => ["top", "left"]
             .into_iter()
             .find_map(|key| value.get(key))
             .and_then(warp_color),

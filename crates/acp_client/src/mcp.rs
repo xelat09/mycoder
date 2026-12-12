@@ -392,7 +392,8 @@ pub fn codex_configured_server_names_for(codex_home: Option<&Path>) -> Vec<Strin
 
 /// Body of [`codex_configured_server_names`] (extracted for tests).
 pub fn codex_server_names_in(text: &str) -> Vec<String> {
-    text.parse::<toml::Value>()
+    // toml 1.x's `FromStr for Value` parses a single TOML value, not a document.
+    toml::from_str::<toml::Value>(text)
         .ok()
         .and_then(|value| {
             value
@@ -411,7 +412,7 @@ pub fn codex_server_names_in(text: &str) -> Vec<String> {
 /// `cwd` is **not read**, because ACP's `McpServerStdio` has no equivalent field (do not silently
 /// give it a different meaning).
 pub fn parse_codex_config(text: &str) -> Vec<McpServerConfig> {
-    let Ok(value) = text.parse::<toml::Value>() else {
+    let Ok(value) = toml::from_str::<toml::Value>(text) else {
         return Vec::new();
     };
     let Some(table) = value.get("mcp_servers").and_then(toml::Value::as_table) else {

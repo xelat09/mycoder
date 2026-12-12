@@ -429,10 +429,11 @@ impl Highlighter {
     /// Highlight the text and return a span column that is unique and in start ascending order.
     pub fn highlight(&self, text: &str) -> Vec<HighlightSpan> {
         let mut highlighter = TsHighlighter::new();
-        let events = match highlighter.highlight(&self.config, text.as_bytes(), None, |_| None) {
-            Ok(events) => events,
-            Err(_) => return Vec::new(),
-        };
+        let events =
+            match highlighter.highlight(&self.config, text.as_bytes(), None, None, |_| None) {
+                Ok(events) => events,
+                Err(_) => return Vec::new(),
+            };
 
         let mut spans = Vec::new();
         let mut stack: Vec<usize> = Vec::new();
@@ -921,7 +922,7 @@ impl StandardIncrementalHighlighter {
         let mut collected: Vec<HighlightSpan> = Vec::new();
         let mut matches = cursor.matches(&self.query, tree.root_node(), text.as_bytes());
         while let Some(found) = matches.next() {
-            for capture in found.captures {
+            for capture in found.captures() {
                 let Some(kind) = self.capture_kinds[capture.index as usize] else {
                     continue;
                 };
@@ -1160,7 +1161,7 @@ fn collect_query_spans(
     cursor.set_byte_range(range.clone());
     let mut matches = cursor.matches(query, tree.root_node(), text.as_bytes());
     while let Some(found) = matches.next() {
-        for capture in found.captures {
+        for capture in found.captures() {
             let Some(kind) = capture_kinds[capture.index as usize] else {
                 continue;
             };
@@ -1440,7 +1441,7 @@ fn outline_rust(text: &str) -> Vec<OutlineItem> {
     let mut items = Vec::new();
     let mut matches = cursor.matches(&query, tree.root_node(), text.as_bytes());
     while let Some(found) = matches.next() {
-        for capture in found.captures {
+        for capture in found.captures() {
             let node = capture.node;
             let Ok(name) = node.utf8_text(text.as_bytes()) else {
                 continue;
@@ -1489,7 +1490,7 @@ fn outline_java(text: &str) -> Vec<OutlineItem> {
     while let Some(found) = matches.next() {
         let mut name = None;
         let mut declaration = None;
-        for capture in found.captures {
+        for capture in found.captures() {
             match capture_names[capture.index as usize] {
                 "name" => name = capture.node.utf8_text(text.as_bytes()).ok(),
                 "item" => declaration = Some(capture.node),
@@ -1640,7 +1641,20 @@ mod multilang_tests {
 
     #[test]
     fn highlighters_compile_and_produce_spans_for_all_languages() {
-        let samples: Vec<(&str, &str)> = vec![
+        // Non-core samples are appended below only when their feature is on, so `mut` is
+        // conditional (same pattern as `updater.rs`).
+        #[cfg_attr(
+            not(any(
+                feature = "lang-cpp",
+                feature = "lang-ruby",
+                feature = "lang-php",
+                feature = "lang-sql",
+                feature = "lang-elixir",
+                feature = "lang-zig"
+            )),
+            allow(unused_mut)
+        )]
+        let mut samples: Vec<(&str, &str)> = vec![
             ("rs", "fn main() { let x = 1; }"),
             ("js", "function f(a) { return a + 1; }"),
             ("ts", "function f(a: number): number { return a; }"),
@@ -1749,7 +1763,18 @@ mod multilang_tests {
     #[test]
     fn added_languages_highlight_keywords_strings_comments_and_numbers() {
         use HighlightKind::{Comment, Function, Keyword, Number, String, Type};
-        let cases: Vec<(LanguageId, &str, &[Expectation])> = vec![
+        // Non-core cases are appended below only when their feature is on (see `samples` above).
+        #[cfg_attr(
+            not(any(
+                feature = "lang-ruby",
+                feature = "lang-php",
+                feature = "lang-sql",
+                feature = "lang-elixir",
+                feature = "lang-zig"
+            )),
+            allow(unused_mut)
+        )]
+        let mut cases: Vec<(LanguageId, &str, &[Expectation])> = vec![
             (
                 LanguageId::Java,
                 "// greet the user\npublic class Greeter {\n    private static final int COUNT = 42;\n    public String greet(String name) {\n        return \"Hello, \" + name;\n    }\n}\n",

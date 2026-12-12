@@ -9,7 +9,7 @@ publish = false
 path = "src/editor_view.rs"
 
 [dependencies]
-unicode-width = "0.1"
+unicode-width.workspace = true
 gpui.workspace = true
 host.workspace = true
 editor_core.workspace = true

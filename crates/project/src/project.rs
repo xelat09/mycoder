@@ -2582,17 +2582,29 @@ pub fn buffer_diff_on(host: &dyn Host, file: &Path, current: &str) -> Vec<DiffHu
 
 /// Line diff of HEAD text vs current text (imara-diff, Histogram). Pure function for tests.
 pub fn diff_hunks(head_text: &str, current: &str) -> Vec<DiffHunk> {
-    use imara_diff::intern::InternedInput;
-    use imara_diff::sources::lines_with_terminator;
-    use imara_diff::Algorithm;
+    use imara_diff::{Algorithm, Diff, InternedInput};
     // Normalize CRLF to LF (otherwise every line looks Modified just from newline differences).
     let head = normalize_newlines(head_text);
     let current = normalize_newlines(current);
-    let input = InternedInput::new(
-        lines_with_terminator(head.as_str()),
-        lines_with_terminator(current.as_str()),
-    );
-    imara_diff::diff(Algorithm::Histogram, &input, HunkCollector::default())
+    // `&str` tokenizes into lines that keep their terminator.
+    let input = InternedInput::new(head.as_str(), current.as_str());
+    let mut diff = Diff::compute(Algorithm::Histogram, &input);
+    // Move sliders and merge adjacent changes (Git-style placement); this is what imara-diff
+    // recommends whenever a human sees the result.
+    diff.postprocess_lines(&input);
+    diff.hunks()
+        .map(|hunk| DiffHunk {
+            kind: if hunk.after.is_empty() {
+                HunkKind::Removed
+            } else if hunk.before.is_empty() {
+                HunkKind::Added
+            } else {
+                HunkKind::Modified
+            },
+            old_range: hunk.before,
+            new_range: hunk.after,
+        })
+        .collect()
 }
 
 fn normalize_newlines(text: &str) -> String {
@@ -2756,27 +2768,22 @@ pub fn diff_file_on(
 /// Body of a unified diff between two texts (`@@` hunks, no header lines). None if there's no diff.
 /// Newline-style differences (CRLF / LF) alone don't count as a diff.
 pub fn unified_diff_body(old_text: &str, new_text: &str) -> Option<String> {
-    use imara_diff::intern::InternedInput;
-    use imara_diff::sources::lines_with_terminator;
-    use imara_diff::{Algorithm, UnifiedDiffBuilder};
+    use imara_diff::{Algorithm, BasicLineDiffPrinter, Diff, InternedInput, UnifiedDiffConfig};
     if old_text == new_text {
         return None;
     }
     let old_normalized = normalize_newlines(old_text);
     let new_normalized = normalize_newlines(new_text);
-    let input = InternedInput::new(
-        lines_with_terminator(old_normalized.as_str()),
-        lines_with_terminator(new_normalized.as_str()),
-    );
-    let body = imara_diff::diff(
-        Algorithm::Histogram,
-        &input,
-        UnifiedDiffBuilder::new(&input),
-    );
-    // imara-diff 0.1.8's `UnifiedDiffBuilder` appends `\n` after each line, but `lines_with_terminator`
-    // already includes newlines, so the diff tab had blank lines between every line. We also want to capture newline-only
-    // changes, so keep newlines in the input and collapse only doubled newlines in the output (lines don't contain interior newlines).
-    let body = body.replace("\n\n", "\n");
+    let input = InternedInput::new(old_normalized.as_str(), new_normalized.as_str());
+    let mut diff = Diff::compute(Algorithm::Histogram, &input);
+    diff.postprocess_lines(&input);
+    let body = diff
+        .unified_diff(
+            &BasicLineDiffPrinter(&input.interner),
+            UnifiedDiffConfig::default(),
+            &input,
+        )
+        .to_string();
     (!body.is_empty()).then_some(body)
 }
 
@@ -3195,32 +3202,6 @@ pub fn watch_root(
     Ok(Watch { _watcher: watcher })
 }
 
-#[derive(Default)]
-struct HunkCollector {
-    hunks: Vec<DiffHunk>,
-}
-
-impl imara_diff::Sink for HunkCollector {
-    type Out = Vec<DiffHunk>;
-    fn process_change(&mut self, before: std::ops::Range<u32>, after: std::ops::Range<u32>) {
-        let kind = if after.is_empty() {
-            HunkKind::Removed
-        } else if before.is_empty() {
-            HunkKind::Added
-        } else {
-            HunkKind::Modified
-        };
-        self.hunks.push(DiffHunk {
-            old_range: before,
-            new_range: after,
-            kind,
-        });
-    }
-    fn finish(self) -> Self::Out {
-        self.hunks
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3342,8 +3323,9 @@ mod tests {
         assert!(!worktree.is_ignored(&std::env::temp_dir().join("elsewhere").join("x.rs")));
     }
 
-    /// Diff-tab body has one line per line (UnifiedDiffBuilder adds a newline per line, so passing lines with newlines
-    /// inserted a blank line after every line). The approval-card diff and `mycodercli --diff` use the same function.
+    /// Diff-tab body has exactly one output line per source line: the printer appends a newline only
+    /// when the token lacks one, so line terminators are not doubled. The approval-card diff and
+    /// `mycodercli --diff` use the same function.
     #[test]
     fn unified_diff_has_one_line_per_diff_line() {
         let diff = unified_diff_labeled("same\nold\n", "same\nnew\n", "a/left", "b/right")

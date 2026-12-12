@@ -35,7 +35,7 @@ ignore = "0.4"
 regex = "1"
 url = "2"
 # Git gutter diff (line differences between HEAD and the buffer). Zed does the same (pure Rust, no libgit2).
-imara-diff = "0.1.8"
+imara-diff = "0.2"
 # Markdown parsing for chat bodies (M4). Pure Rust, MIT, CommonMark+GFM. A custom renderer turns the event
 # stream into GPUI elements. No code from Zed's markdown crate is taken; this is implemented independently from
 # the CommonMark spec and pulldown-cmark's public API (DECISIONS §5).

@@ -17,7 +17,7 @@
 //! prompt wording and tool list; this crate knows neither UI nor settings schema (same approach as
 //! `mcp`).
 
-use acp::schema::v1;
+use acp::v1::schema as v1;
 use agent_client_protocol as acp;
 use std::collections::BTreeMap;
 

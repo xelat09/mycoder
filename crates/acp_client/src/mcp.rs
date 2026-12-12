@@ -18,7 +18,7 @@
 //! into [`McpServerOverride`] and passes them in (same approach as `AgentOverride`; no new
 //! dependency direction).
 
-use acp::schema::v1;
+use acp::v1::schema as v1;
 use agent_client_protocol as acp;
 use std::collections::BTreeMap;
 use std::path::Path;

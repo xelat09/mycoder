@@ -21,7 +21,7 @@ use crate::{
     initialize_request, map_tool_kind, subagent_parent, tool_completed, tool_diffs, tool_locations,
     tool_output, with_handshake_timeout, with_timeout, AgentCommand, ToolCallInfo,
 };
-use acp::schema::v1;
+use acp::v1::schema as v1;
 use agent_client_protocol as acp;
 use anyhow::{Context as _, Result};
 use host::{CommandSpec, Host};
@@ -86,7 +86,7 @@ pub async fn list_sessions_on(
         blocking::Unblock::new(stdout),
     );
     let outcome = acp::Client
-        .builder()
+        .v1()
         .connect_with(transport, async move |connection| {
             let initialized = with_handshake_timeout(
                 "ACP initialize",

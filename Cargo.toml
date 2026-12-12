@@ -80,16 +80,11 @@ arborium-graphql = "2.18"
 # Do not enable the `parser` feature: it pulls in a second tree-sitter version directly.
 # Keep a thin integration layer in lang.
 tree-sitter-md = "0.5"
-# M4 ACP: wrapping Claude Code in ACP. In 1.3, dropping ChildGuard kills the agent's whole process
-# group, adds a memory cap on stderr capture, and fixes EOF handling (rooting out orphaned processes and runaway memory).
-# In 2.0 the wire schema (v1) is unchanged but the Rust API breaks (e.g. AcpAgentConfig) — follow-up is a separate decision.
-# unstable_elicitation: enables Elicitation, the mechanism for agents to ask "questions with choices (e.g. four options)".
-# **Still an unstable API** (can change within 1.x on `cargo update`) — track changes as a set.
-agent-client-protocol = { version = "1.3", features = ["unstable_elicitation"] }
-# Connections (issue #38 H3): types for ACP's `providers/list|set|disable` and `agentCapabilities.providers`. The Rust
-# ACP crate 1.3 lacks this feature (no way to send the request type), so we take only the types from the schema crate and
-# send `UntypedMessage`. Enable the same version that agent-client-protocol 1.3 pulls in (do not fork the version).
-agent-client-protocol-schema = { version = "1.4", features = ["unstable_llm_providers"] }
+# M4 ACP: wrapping Claude Code in ACP. The crate is now versioned with the wire protocol's major (5.9 = schema 1.25),
+# so the Rust API and the schema move together; `acp::v1::schema` is the schema surface.
+# unstable_llm_providers: `providers/list|set|disable` for the Connections panel (issue #38 H3).
+# **Still an unstable API** (can change within a major on `cargo update`) — track changes as a set.
+agent-client-protocol = { version = "5.9", features = ["unstable_llm_providers"] }
 # Connection API keys live in secrets.rs (acp_client). On Linux we do not connect to a persistent keychain
 # (Secret Service would require a D-Bus build dependency), so the UI tells the user that keys cannot be saved.
 blocking = "1"

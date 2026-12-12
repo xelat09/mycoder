@@ -22,8 +22,9 @@ pub mod registry;
 pub mod setup;
 pub mod usage;
 
-use acp::schema::v1;
 use acp::schema::ProtocolVersion;
+use acp::v1::schema as v1;
+use acp::v1::SessionMessage;
 use agent_client_protocol as acp;
 use anyhow::{Context as _, Result};
 use futures::channel::mpsc;
@@ -756,7 +757,7 @@ pub enum SessionCommand {
 /// The turn loop waits for 4 systems (update from agent / response from plug-in / prompt response / response from UI)
 /// command). Make the return value of `select!` an owned type and close the borrowing of `session` and `command_rx` within the block.
 enum TurnEvent {
-    Update(Result<acp::SessionMessage, acp::Error>),
+    Update(Box<Result<SessionMessage, acp::Error>>),
     Command(Option<SessionCommand>),
     /// `_session/steering` response ([`Steering`]).
     Steered(Result<serde_json::Value, acp::Error>),
@@ -769,7 +770,7 @@ enum TurnEvent {
 /// (List of commands immediately after `session/new`, conversation name added asynchronously after the turn, self-propelled target turn).
 /// If you leave it unread, it will accumulate in the SDK channel, and will flow all together at the beginning of the next prompt, causing a delay.
 enum IdleEvent {
-    Update(Result<acp::SessionMessage, acp::Error>),
+    Update(Box<Result<SessionMessage, acp::Error>>),
     Command(Option<SessionCommand>),
     /// A plug-in response sent at the end of a turn (may arrive after the turn).
     Steered(Result<serde_json::Value, acp::Error>),
@@ -1828,7 +1829,7 @@ async fn probe_session(command: &AgentCommand, timeout: Duration) -> bool {
         blocking::Unblock::new(stdout),
     );
     let cwd = command.cwd.clone();
-    let probe = FutureExt::fuse(acp::Client.builder().connect_with(
+    let probe = FutureExt::fuse(acp::Client.v1().connect_with(
         transport,
         async move |connection| {
             connection
@@ -2127,7 +2128,7 @@ const LOGIN_URL_POLL: Duration = Duration::from_millis(300);
 
 /// Is it `auth_required` (`-32000`) of ACP?
 fn is_auth_required(error: &acp::Error) -> bool {
-    error.code == acp::ErrorCode::AuthRequired
+    error.code == acp::ErrorCode::AUTH_REQUIRED
 }
 
 /// `initialize` advertising into UI words. Pick up only the `agent` type of ACP (method that advances with `authenticate`).
@@ -2199,7 +2200,7 @@ fn hold_command_during_login(
 /// If you throw it away, it will come out. URL is output by the agent to standard error (Antigravity says “Open the following link…”).
 /// Does not output URL, which was on the standard error before starting. Standard error extracts only URL and does not output anything else to the screen.
 async fn run_login(
-    connection: &acp::ConnectionTo<acp::Agent>,
+    connection: &acp::v1::ConnectionTo<acp::Agent>,
     method_id: String,
     stderr: &host::StderrTail,
     choices: &[AuthChoice],
@@ -2253,7 +2254,7 @@ async fn run_login(
 /// When receiving `auth_required` before opening session: Show method to UI and wait until login passes.
 /// `true` = Passed, so reopen. `false` = UI abandoned send path.
 async fn wait_for_login(
-    connection: &acp::ConnectionTo<acp::Agent>,
+    connection: &acp::v1::ConnectionTo<acp::Agent>,
     detail: Option<String>,
     stderr: &host::StderrTail,
     choices: &[AuthChoice],
@@ -2316,7 +2317,7 @@ async fn with_timeout<T>(
     match select(future, timer).await {
         Either::Left((result, _timer)) => result,
         Either::Right(((), _future)) => Err(acp::Error::new(
-            i32::from(acp::ErrorCode::InternalError),
+            acp::ErrorCode::INTERNAL_ERROR,
             format!(
                 "{label} does not respond for {} seconds (agent hangs silently)",
                 timeout.as_secs()
@@ -2354,7 +2355,7 @@ pub async fn probe_providers(
     );
     let route = route.clone();
     let probe = acp::Client
-        .builder()
+        .v1()
         .connect_with(transport, async move |connection| {
             let initialized = with_handshake_timeout(
                 "ACP initialize",
@@ -2421,7 +2422,7 @@ pub async fn connect_and_initialize(command: &AgentCommand) -> Result<v1::Initia
     );
 
     let response = acp::Client
-        .builder()
+        .v1()
         .connect_with(transport, async |connection| {
             with_handshake_timeout(
                 "ACP initialize",
@@ -2464,14 +2465,14 @@ pub async fn prompt_once(command: &AgentCommand, prompt: &str) -> Result<String>
     let prompt = prompt.to_string();
     let cwd = command.cwd.clone();
     let result = acp::Client
-        .builder()
+        .v1()
         .connect_with(transport, async move |connection| {
             with_handshake_timeout(
                 "ACP initialize",
                 connection.send_request(initialize_request()).block_task(),
             )
             .await?;
-            let mut session = connection
+            let acp::v1::SessionSetup { mut session, .. } = connection
                 .build_session(&cwd)
                 .block_task()
                 .start_session()
@@ -2669,7 +2670,7 @@ enum Attempt {
 /// Return with [`connections::ProviderRejected`] without opening a session (silently with the agent's own login)
 /// Do not run).
 async fn set_provider(
-    connection: &acp::ConnectionTo<acp::Agent>,
+    connection: &acp::v1::ConnectionTo<acp::Agent>,
     route: &connections::ProviderRoute,
 ) -> std::result::Result<(), acp::Error> {
     let message = acp::UntypedMessage::new("providers/set", route.set_request())?;
@@ -2887,7 +2888,7 @@ async fn run_session_attempt(
     // `providers/set` was refused (session not open/UI says it).
     let mut provider_rejected: Option<connections::ProviderRejected> = None;
     let outcome = acp::Client
-        .builder()
+        .v1()
         .connect_with(transport, async |connection| {
             let initialized = with_handshake_timeout(
                 "ACP initialize",
@@ -2971,54 +2972,44 @@ async fn run_session_attempt(
                     let mut replay_log = preferences
                         .replay_history
                         .then(|| history::ReplayLog::new(history::REPLAY_KEEP));
-                    let mut session = connection.attach_session(
-                        v1::NewSessionResponse::new(previous.clone()),
-                        Vec::new(),
-                    )?;
-                    let load = connection
-                        .send_request(
+                    // The SDK installs the session route before publishing `session/load`, so replay
+                    // notifications sent before the response stay buffered in the session instead of
+                    // being dropped (no temporary handler is needed).
+                    let setup = connection
+                        .load_session_from(
                             v1::LoadSessionRequest::new(previous.clone(), &cwd)
                                 .mcp_servers(mcp_servers.clone())
                                 .meta(session_meta.clone()),
                         )
                         .block_task()
-                        .fuse();
-                    futures::pin_mut!(load);
-                    let loaded = loop {
-                        let update = session.read_update().fuse();
-                        futures::pin_mut!(update);
-                        futures::select_biased! {
-                            update = update => match update {
-                                // Play history. The state is flushed, and the text is folded (when using replay_history) or thrown away.
-                                Ok(replayed) => {
-                                    forward_replayed_state(replayed, event_tx, replay_log.as_mut())
-                                        .await;
-                                    continue;
-                                }
-                                Err(error) => break Err(error),
-                            },
-                            result = load => break result,
-                        }
-                    };
-                    while let Some(Ok(replayed)) = session.read_update().now_or_never() {
-                        forward_replayed_state(replayed, event_tx, replay_log.as_mut()).await;
-                    }
-                    match loaded {
-                        Ok(loaded) => {
+                        .start_session()
+                        .await;
+                    match setup {
+                        Ok(acp::v1::SessionSetup {
+                            mut session,
+                            response,
+                            ..
+                        }) => {
+                            // Drain the history replayed while `session/load` was in flight.
+                            while let Some(Ok(replayed)) = session.read_update().now_or_never() {
+                                forward_replayed_state(replayed, event_tx, replay_log.as_mut())
+                                    .await;
+                            }
                             if let Some(replay_log) = replay_log.take() {
                                 let (items, omitted) = replay_log.finish();
                                 event_tx
                                     .unbounded_send(AgentEvent::HistoryReplayed { items, omitted })
                                     .ok();
                             }
-                            resumed_session = Some((session, loaded.modes, loaded.config_options));
+                            resumed_session =
+                                Some((session, response.modes, response.config_options));
+                            break;
                         }
                         Err(error) if acp::is_incoming_transport_closed(&error) => {
                             return Err(error)
                         }
                         Err(error) if may_retry_load && is_auth_required(&error) => {
                             may_retry_load = false;
-                            drop(session); // Remove the temporary handler and then log in
                             if !wait_for_login(
                                 &connection,
                                 None,
@@ -3037,7 +3028,6 @@ async fn run_session_attempt(
                         }
                         Err(error) => {
                             eprintln!("ACP session/load failed (continue with new session): {error}");
-                            drop(session); // Remove the temporary handler and go to session/new
                         }
                     }
                     break;
@@ -3047,19 +3037,19 @@ async fn run_session_attempt(
             let (mut session, modes_state, config_options) = match resumed_session {
                 Some(resumed_session) => resumed_session,
                 None => {
-                    // Manually generate the session (because `start_session` discards `config_options` in the response).
-                    // Get config_options from NewSessionResponse and attach.
-                    let response = loop {
+                    // `start_session` keeps the full response, including `config_options` and `modes`.
+                    let setup = loop {
                         let attempt = connection
-                            .send_request(
+                            .build_session_from(
                                 v1::NewSessionRequest::new(&cwd)
                                     .mcp_servers(mcp_servers.clone())
                                     .meta(session_meta.clone()),
                             )
                             .block_task()
+                            .start_session()
                             .await;
                         match attempt {
-                            Ok(response) => break response,
+                            Ok(setup) => break setup,
                             Err(error) if !login_choices.is_empty() && is_auth_required(&error) => {
                                 // If the login was successful but declined, write the reason on the card
                                 // (Example: I could choose the method, but GEMINI_API_KEY is missing).
@@ -3082,10 +3072,9 @@ async fn run_session_attempt(
                             Err(error) => return Err(error),
                         }
                     };
-                    let modes_state = response.modes.clone();
-                    let config_options = response.config_options.clone();
-                    let session = connection.attach_session(response, Vec::new())?;
-                    (session, modes_state, config_options)
+                    let modes_state = setup.response.modes.clone();
+                    let config_options = setup.response.config_options.clone();
+                    (setup.session, modes_state, config_options)
                 }
             };
             opened.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -3256,17 +3245,28 @@ async fn run_session_attempt(
                             let closed = connection.incoming_closed().fuse();
                             futures::pin_mut!(update, next_command, closed);
                             futures::select_biased! {
-                                update = update => IdleEvent::Update(update),
+                                update = update => IdleEvent::Update(Box::new(update)),
                                 response = &mut steering.response => IdleEvent::Steered(response),
                                 command = next_command => IdleEvent::Command(command),
                                 _ = closed => IdleEvent::Closed,
                             }
                         };
                         match idle_event {
-                            IdleEvent::Update(Ok(message)) => {
-                                handle_session_message(message, event_tx).await?;
-                                continue;
-                            }
+                            IdleEvent::Update(result) => match *result {
+                                Ok(message) => {
+                                    handle_session_message(message, event_tx).await?;
+                                    continue;
+                                }
+                                Err(error) => {
+                                    if acp::is_incoming_transport_closed(&error) {
+                                        event_tx.unbounded_send(AgentEvent::SessionLost).ok();
+                                        break;
+                                    }
+                                    // The update channel is broken (this will not happen as long as the session lasts). Even if I reread it
+                                    // Since the same failure returns immediately, close the session without letting it run idly.
+                                    return Err(error);
+                                }
+                            },
                             // Insertion response sent at turn close. Even if there is a waiting period, it is already
                             // Since there is no turn, return without sending.
                             IdleEvent::Steered(response) => {
@@ -3280,15 +3280,6 @@ async fn run_session_attempt(
                                 steering.settle(response, event_tx);
                                 steering.release_waiting(event_tx);
                                 continue;
-                            }
-                            IdleEvent::Update(Err(error)) => {
-                                if acp::is_incoming_transport_closed(&error) {
-                                    event_tx.unbounded_send(AgentEvent::SessionLost).ok();
-                                    break;
-                                }
-                                // The update channel is broken (this will not happen as long as the session lasts). Even if I reread it
-                                // Since the same failure returns immediately, close the session without letting it run idly.
-                                return Err(error);
                             }
                             IdleEvent::Command(Some(command)) => command,
                             // UI drops the send handle = this session is over.
@@ -3445,7 +3436,7 @@ async fn run_session_attempt(
                         let command = command_rx.next().fuse();
                         futures::pin_mut!(update, command);
                         futures::select_biased! {
-                            update = update => TurnEvent::Update(update),
+                            update = update => TurnEvent::Update(Box::new(update)),
                             response = &mut steering.response => TurnEvent::Steered(response),
                             result = prompt_response => TurnEvent::PromptFinished(result),
                             command = command => TurnEvent::Command(command),
@@ -3511,18 +3502,20 @@ async fn run_session_attempt(
                         }
                         // UI dropped. Fold the turn and go through the outside.
                         TurnEvent::Command(None) => break,
-                        TurnEvent::Update(Ok(update)) => update,
-                        TurnEvent::Update(Err(error)) => {
-                            if acp::is_incoming_transport_closed(&error) {
-                                event_tx.unbounded_send(AgentEvent::SessionLost).ok();
-                                return Ok(Attempt::Finished);
+                        TurnEvent::Update(result) => match *result {
+                            Ok(update) => update,
+                            Err(error) => {
+                                if acp::is_incoming_transport_closed(&error) {
+                                    event_tx.unbounded_send(AgentEvent::SessionLost).ok();
+                                    return Ok(Attempt::Finished);
+                                }
+                                steering.release_waiting(event_tx);
+                                event_tx
+                                    .unbounded_send(AgentEvent::Failed(error.to_string()))
+                                    .ok();
+                                break;
                             }
-                            steering.release_waiting(event_tx);
-                            event_tx
-                                .unbounded_send(AgentEvent::Failed(error.to_string()))
-                                .ok();
-                            break;
-                        }
+                        },
                         // End of turn. Interruption (rejection/cancellation) is considered a "ending that requires caution"
                         // Distinguish. Reaching the upper limit and unknown variants are treated as completed (conversation can continue).
                         TurnEvent::PromptFinished(Ok(_)) | TurnEvent::PromptFinished(Err(_))
@@ -3657,16 +3650,16 @@ async fn run_session_attempt(
 ///
 /// The return value is a list of connectors (only if one of them was `system/init` at the beginning of the turn).
 async fn handle_session_message(
-    message: acp::SessionMessage,
+    message: SessionMessage,
     event_tx: &mpsc::UnboundedSender<AgentEvent>,
 ) -> Result<Option<ConnectorReport>, acp::Error> {
-    let acp::SessionMessage::SessionMessage(dispatch) = message else {
+    let SessionMessage::Message(dispatch) = message else {
         // StopReason only flows through `send_prompt`, where it is sent by itself (terminated with PromptFinished)
         // Receive) so it doesn't arrive. Future variants (enums are
         return Ok(None);
     };
     let mut connectors = None;
-    acp::util::MatchDispatch::new(dispatch)
+    acp::util::MatchDispatch::new(dispatch.into_raw())
         .if_notification(async |notification: v1::SessionNotification| {
             session_update_events(notification.update, |event| {
                 event_tx.unbounded_send(event).ok();
@@ -3707,17 +3700,17 @@ async fn handle_session_message(
 
 /// Out of the history played by `session/load`, only the **state** ([`is_session_state_event`]) is sent to the UI.
 /// The main text/tool ​​calls will be listed twice in the transcript, so don't stream it — if `replay` exists, fold it there
-/// (When opening a past conversation on the agent side/O15). It is assumed that the request will not come during playback, but even if it does come,
-/// Does not respond as before (same treatment as when playback was abandoned).
+/// (When opening a past conversation on the agent side/O15). Requests are not expected during playback; if one
+/// arrives, it is answered with `-32601` (`otherwise_ignore`), which agents treat as unsupported.
 async fn forward_replayed_state(
-    message: acp::SessionMessage,
+    message: SessionMessage,
     event_tx: &mpsc::UnboundedSender<AgentEvent>,
     replay: Option<&mut history::ReplayLog>,
 ) {
-    let acp::SessionMessage::SessionMessage(dispatch) = message else {
+    let SessionMessage::Message(dispatch) = message else {
         return;
     };
-    let result = acp::util::MatchDispatch::new(dispatch)
+    let result = acp::util::MatchDispatch::new(dispatch.into_raw())
         .if_notification(async |notification: v1::SessionNotification| {
             if let Some(replay) = replay {
                 replay.push(notification.update.clone());
@@ -7799,7 +7792,7 @@ for line in sys.stdin:
         ));
         assert!(matches!(
             steer_outcome(Err(acp::Error::new(
-                i32::from(acp::ErrorCode::InvalidParams),
+                acp::ErrorCode::INVALID_PARAMS,
                 "steer params require a non-empty prompt array"
             ))),
             SteerOutcome::Refused(reason) if reason.contains("non-empty prompt")

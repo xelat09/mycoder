@@ -76,6 +76,7 @@ pub fn install_secret_store(
 /// (so isolated offscreen capture doesn't touch the real keychain). With `memory:<id>,<id>`, place
 /// fake keys for those connections so capture can show "present in keychain".
 pub fn install_os_keychain(cx: &mut App) {
+    #[cfg(debug_assertions)]
     use acp_client::connections::secrets::SecretStore as _;
     #[cfg(debug_assertions)]
     if let Some(seed) = std::env::var("MYCODER_SECRET_STORE")

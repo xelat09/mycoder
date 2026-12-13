@@ -748,6 +748,7 @@ impl Workspace {
 
     /// Enter a word into the Picker programmatically (for development probes). Put the same word in the input field to match the appearance,
     /// and apply filtering immediately (so an immediate confirmation picks the filtered row).
+    #[cfg(debug_assertions)]
     pub(crate) fn set_picker_query(&mut self, query: &str, cx: &mut Context<Self>) {
         if let Some(input) = self.overlays.picker_input.clone() {
             input.update(cx, |input, cx| input.set_plain_text(query, cx));

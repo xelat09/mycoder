@@ -1262,6 +1262,56 @@ impl Workspace {
         }
     }
 
+    /// Reveal `path` in the active project's Explorer without taking keyboard focus: select it,
+    /// expand its ancestor folders (tree) or enter its folder (columns / icons), and scroll the tree
+    /// to the row. Called when a file is opened or its tab is selected, so the sidebar follows the editor.
+    /// No-op in Chat, outside the project root, or when no project is open.
+    pub(crate) fn reveal_in_explorer(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let Some(slot) = self.active_slot() else {
+            return;
+        };
+        let root = slot.worktree.root().to_path_buf();
+        if path == root.as_path() || !path.starts_with(&root) {
+            return; // not a row in this project's Explorer
+        }
+        let view = self.explorer_mode(cx);
+        let naming = self.explorer_naming(cx);
+        let active = self.project_sessions.active;
+        let Some(slot) = self.project_sessions.slot_mut(active) else {
+            return;
+        };
+        let changed = match view {
+            ExplorerView::Tree => slot.explorer.reveal_in_tree(&root, path),
+            ExplorerView::Columns | ExplorerView::Icons => {
+                slot.explorer.reveal_in_folder(&root, path)
+            }
+        };
+        if changed {
+            self.refresh_active_explorer(cx);
+        }
+        if view != ExplorerView::Tree {
+            cx.notify();
+            return;
+        }
+        let naming = naming.as_ref().map(ExplorerNaming::placement);
+        let mut index = self
+            .active_slot()
+            .and_then(|slot| slot.explorer.display_index_of(path, naming, &root));
+        if index.is_none() {
+            // The cache may be stale (a tool created the file while watching missed it): refresh once.
+            self.refresh_active_explorer(cx);
+            index = self
+                .active_slot()
+                .and_then(|slot| slot.explorer.display_index_of(path, naming, &root));
+        }
+        if let Some(index) = index {
+            self.chrome
+                .explorer_scroll
+                .scroll_to_item(index, gpui::ScrollStrategy::Nearest);
+        }
+        cx.notify();
+    }
+
     /// A file was clicked in the Explorer (common to tree / column / icon views). First click = preview tab,
     /// double-click = the OS's default app (same habit as Finder, user request 2026-09-30;
     /// the first click also opens it in mycoder).
@@ -1354,7 +1404,10 @@ impl Workspace {
                 .spawn(async move { host.read_file(&read_path) })
                 .await;
             let _ = handle.update(cx, |workspace, window, cx| match content {
-                Ok(content) => workspace.open_loaded_file(path, content, window, cx),
+                Ok(content) => {
+                    workspace.open_loaded_file(path.clone(), content, window, cx);
+                    workspace.reveal_in_explorer(&path, cx);
+                }
                 Err(error) => eprintln!("cannot open the file: {error:#}"),
             });
         })
@@ -1417,7 +1470,8 @@ impl Workspace {
                 .await;
             let _ = handle.update(cx, |workspace, window, cx| match content {
                 Ok(content) => {
-                    workspace.open_loaded_file(path, content, window, cx);
+                    workspace.open_loaded_file(path.clone(), content, window, cx);
+                    workspace.reveal_in_explorer(&path, cx);
                     if let Some(editor) = workspace.active_editor() {
                         editor.update(cx, |view, cx| apply(view, cx));
                     }
@@ -1934,6 +1988,217 @@ mod tests {
             window.draw(cx).clear(cx);
         });
         cx.run_until_parked();
+    }
+
+    /// A window with one project containing `files` (relative paths), watching stopped, drawn once.
+    fn open_project_with_files<'a>(
+        name: &str,
+        files: &[&str],
+        cx: &'a mut gpui::TestAppContext,
+    ) -> (
+        PathBuf,
+        PathBuf,
+        Entity<Workspace>,
+        &'a mut gpui::VisualTestContext,
+    ) {
+        let root = std::env::temp_dir().join(format!("{name}_{}", std::process::id()));
+        if root.exists() {
+            std::fs::remove_dir_all(&root).expect("remove the previous temp directory");
+        }
+        let project = root.join("project");
+        std::fs::create_dir_all(&project).expect("temp project");
+        for file in files {
+            let path = project.join(file);
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).expect("parent folder");
+            }
+            std::fs::write(&path, format!("{file}\n")).expect("file");
+        }
+        let settings_path = root.join("settings.json");
+        std::fs::write(&settings_path, r#"{"onboarded":true}"#).expect("settings");
+        cx.update(|cx| {
+            settings::init(Some(settings_path), None, cx);
+            let bindings = keymap_core::load_bindings(keymap_core::DEFAULT_KEYMAP_JSON, cx)
+                .expect("can load the default keymap");
+            cx.bind_keys(bindings);
+        });
+        let (workspace, cx) = cx.add_window_view(|_window, cx| {
+            Workspace::new(vec![project.clone()], Theme::dark(), None, cx)
+        });
+        workspace.update_in(cx, |workspace, _window, _cx| {
+            for session in workspace.project_sessions.sessions.iter_mut() {
+                session._watch = None;
+                session._watch_pump = None;
+            }
+        });
+        draw_explorer(cx);
+        // Worktree normalizes the root (/var → /private/var), so build paths from what is open.
+        let canonical_root = workspace.read_with(cx, |workspace, _cx| {
+            workspace
+                .active_worktree()
+                .map(|worktree| worktree.root().to_path_buf())
+                .expect("a project is open")
+        });
+        (root, canonical_root, workspace, cx)
+    }
+
+    /// Opening a file from elsewhere (picker, search, agent link) reveals it: ancestor folders
+    /// expand, the row is selected, and the editor keeps focus (the Explorer does not take it).
+    #[gpui::test]
+    fn opening_a_file_reveals_it_in_the_tree(cx: &mut gpui::TestAppContext) {
+        let (root, canonical_root, workspace, cx) = open_project_with_files(
+            "mycoder_explorer_reveal",
+            &["src/nested/main.rs", "docs/readme.md"],
+            cx,
+        );
+        let file = canonical_root.join("src/nested/main.rs");
+        let start = workspace.read_with(cx, |workspace, _cx| {
+            let slot = workspace.active_slot().expect("a project is open");
+            (
+                slot.explorer.selected.clone(),
+                slot.explorer.expanded.clone(),
+            )
+        });
+        assert_eq!(start.0, None);
+        assert!(start.1.is_empty(), "folders start collapsed");
+
+        workspace.update_in(cx, |workspace, window, cx| {
+            workspace.open_file(file.clone(), window, cx);
+        });
+        draw_explorer(cx);
+
+        let (selected, expanded, index) = workspace.read_with(cx, |workspace, _cx| {
+            let slot = workspace.active_slot().expect("a project is open");
+            let index = slot
+                .explorer
+                .display_index_of(&file, None, slot.worktree.root());
+            (
+                slot.explorer.selected.clone(),
+                slot.explorer.expanded.clone(),
+                index,
+            )
+        });
+        assert_eq!(selected.as_deref(), Some(file.as_path()));
+        assert!(expanded.contains(&canonical_root.join("src")));
+        assert!(expanded.contains(&canonical_root.join("src/nested")));
+        assert!(
+            !expanded.contains(&canonical_root.join("docs")),
+            "only the opened file's ancestors expand"
+        );
+        let index = index.expect("the opened file is a tree row");
+        workspace.read_with(cx, |workspace, _cx| {
+            let slot = workspace.active_slot().expect("a project is open");
+            assert_eq!(slot.explorer.rows[index].path, file);
+        });
+        let (explorer_focused, editor_focused) =
+            workspace.update_in(cx, |workspace, window, cx| {
+                (
+                    workspace.chrome.explorer_focus.is_focused(window),
+                    workspace
+                        .active_editor()
+                        .is_some_and(|editor| editor.read(cx).focus_handle(cx).is_focused(window)),
+                )
+            });
+        assert!(
+            !explorer_focused,
+            "the Explorer must not steal keyboard focus"
+        );
+        assert!(editor_focused, "typing continues in the opened file");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Selecting an already-open tab re-expands its folders (if the user collapsed them) and selects it.
+    #[gpui::test]
+    fn switching_tabs_reveals_the_selected_file(cx: &mut gpui::TestAppContext) {
+        let (root, canonical_root, workspace, cx) = open_project_with_files(
+            "mycoder_explorer_tab_reveal",
+            &["src/main.rs", "docs/readme.md"],
+            cx,
+        );
+        let main = canonical_root.join("src/main.rs");
+        let readme = canonical_root.join("docs/readme.md");
+        workspace.update_in(cx, |workspace, window, cx| {
+            workspace.open_file(main.clone(), window, cx);
+        });
+        draw_explorer(cx);
+        workspace.update_in(cx, |workspace, window, cx| {
+            workspace.open_file(readme.clone(), window, cx);
+        });
+        draw_explorer(cx);
+        // Collapse src behind the editor's back, then switch back to the first tab.
+        workspace.update_in(cx, |workspace, window, cx| {
+            let src = canonical_root.join("src");
+            let active = workspace.project_sessions.active;
+            if let Some(slot) = workspace.project_sessions.slot_mut(active) {
+                slot.explorer.expanded.remove(&src);
+            }
+            workspace.refresh_active_explorer(cx);
+            workspace.select_tab(0, window, cx);
+        });
+        draw_explorer(cx);
+
+        let (selected, expanded) = workspace.read_with(cx, |workspace, _cx| {
+            let slot = workspace.active_slot().expect("a project is open");
+            (
+                slot.explorer.selected.clone(),
+                slot.explorer.expanded.clone(),
+            )
+        });
+        assert_eq!(selected.as_deref(), Some(main.as_path()));
+        assert!(
+            expanded.contains(&canonical_root.join("src")),
+            "switching to the tab re-expands its folder"
+        );
+        assert!(expanded.contains(&canonical_root.join("docs")));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Restoring several tabs reveals only the active file's folders, not every restored tab's.
+    #[gpui::test]
+    fn restoring_tabs_expands_only_the_active_file(cx: &mut gpui::TestAppContext) {
+        let (root, canonical_root, workspace, cx) = open_project_with_files(
+            "mycoder_explorer_restore_reveal",
+            &["src/main.rs", "docs/readme.md", "tests/it.rs"],
+            cx,
+        );
+        workspace.update_in(cx, |workspace, window, cx| {
+            workspace.restore_open_file(
+                &[RestoredTabs {
+                    files: vec![
+                        canonical_root.join("src/main.rs"),
+                        canonical_root.join("docs/readme.md"),
+                        canonical_root.join("tests/it.rs"),
+                    ],
+                    active: 1,
+                    pinned: Vec::new(),
+                }],
+                window,
+                cx,
+            );
+        });
+        draw_explorer(cx);
+
+        let (selected, expanded) = workspace.read_with(cx, |workspace, _cx| {
+            let slot = workspace.active_slot().expect("a project is open");
+            (
+                slot.explorer.selected.clone(),
+                slot.explorer.expanded.clone(),
+            )
+        });
+        assert_eq!(
+            selected.as_deref(),
+            Some(canonical_root.join("docs/readme.md").as_path())
+        );
+        assert!(expanded.contains(&canonical_root.join("docs")));
+        assert!(
+            !expanded.contains(&canonical_root.join("src")),
+            "a restored background tab does not expand the tree"
+        );
+        assert!(!expanded.contains(&canonical_root.join("tests")));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn right_click(position: Point<gpui::Pixels>, cx: &mut gpui::VisualTestContext) {

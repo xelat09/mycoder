@@ -283,6 +283,65 @@ impl ExplorerProject {
             .cloned()
             .unwrap_or_default()
     }
+
+    /// Reveal `path` in the tree: select it and expand every ancestor folder inside `root`.
+    /// Returns whether `expanded` changed (the caller rebuilds rows only then). Paths outside the
+    /// project (or the root itself) cannot be rows, so they are left alone.
+    pub fn reveal_in_tree(&mut self, root: &Path, path: &Path) -> bool {
+        if path == root || !path.starts_with(root) {
+            return false;
+        }
+        self.selected = Some(path.to_path_buf());
+        let mut changed = false;
+        let mut ancestor = path.parent();
+        while let Some(directory) = ancestor {
+            if directory == root || !directory.starts_with(root) {
+                break;
+            }
+            changed |= self.expanded.insert(directory.to_path_buf());
+            ancestor = directory.parent();
+        }
+        changed
+    }
+
+    /// Reveal `path` in column / icon view: select it and make its containing folder the current
+    /// one (`None` = project root). Returns whether `current_dir` changed (the caller rebuilds rows
+    /// only then). Paths outside the project (or the root itself) are left alone.
+    pub fn reveal_in_folder(&mut self, root: &Path, path: &Path) -> bool {
+        if path == root || !path.starts_with(root) {
+            return false;
+        }
+        self.selected = Some(path.to_path_buf());
+        let parent = path.parent().unwrap_or(root);
+        let desired = if parent == root {
+            None
+        } else {
+            Some(parent.to_path_buf())
+        };
+        if self.current_dir == desired {
+            return false;
+        }
+        self.current_dir = desired;
+        true
+    }
+
+    /// Layout index of `path` in the tree (after splicing the inline naming row), for scrolling.
+    /// `None` when the path is not currently a row (collapsed ancestor, stale cache, outside the tree).
+    pub fn display_index_of(
+        &self,
+        path: &Path,
+        naming: Option<NamingPlacement<'_>>,
+        root: &Path,
+    ) -> Option<usize> {
+        tree_display_rows(&self.rows, naming, root)
+            .into_iter()
+            .position(|display| match display {
+                TreeDisplayRow::Entry(index) => {
+                    self.rows.get(index).is_some_and(|row| row.path == path)
+                }
+                TreeDisplayRow::Naming { .. } => false,
+            })
+    }
 }
 
 fn build_rows(
@@ -408,6 +467,49 @@ mod tests {
         assert!(project.listed_dir(Path::new("/missing")).is_empty());
     }
 
+    #[test]
+    fn reveal_in_tree_expands_only_ancestors_inside_the_root() {
+        let root = Path::new("/p");
+        let file = Path::new("/p/src/nested/main.rs");
+        let mut project = ExplorerProject::default();
+        assert!(project.reveal_in_tree(root, file));
+        assert_eq!(project.selected.as_deref(), Some(file));
+        assert!(project.expanded.contains(Path::new("/p/src")));
+        assert!(project.expanded.contains(Path::new("/p/src/nested")));
+        assert!(!project.expanded.contains(root), "the root is not a row");
+        assert!(
+            !project.reveal_in_tree(root, file),
+            "already expanded = no rebuild"
+        );
+
+        // Root and outside paths cannot be rows (and must not move the selection).
+        assert!(!project.reveal_in_tree(root, root));
+        assert!(!project.reveal_in_tree(root, Path::new("/other/file.rs")));
+        assert_eq!(project.selected.as_deref(), Some(file));
+    }
+
+    #[test]
+    fn reveal_in_folder_follows_the_file() {
+        let root = Path::new("/p");
+        let mut project = ExplorerProject::default();
+        let file = Path::new("/p/a/b.txt");
+        assert!(project.reveal_in_folder(root, file));
+        assert_eq!(project.selected.as_deref(), Some(file));
+        assert_eq!(project.current_dir.as_deref(), Some(Path::new("/p/a")));
+        assert!(!project.reveal_in_folder(root, file), "no rebuild");
+
+        // A file directly under the root means "root" (None).
+        assert!(project.reveal_in_folder(root, Path::new("/p/c.txt")));
+        assert_eq!(project.current_dir, None);
+        assert_eq!(
+            project.selected.as_deref(),
+            Some(Path::new("/p/c.txt")),
+            "selection moves even without a folder change"
+        );
+        assert!(!project.reveal_in_folder(root, Path::new("/elsewhere/c.txt")));
+        assert_eq!(project.selected.as_deref(), Some(Path::new("/p/c.txt")));
+    }
+
     fn row(path: &str, depth: usize, is_dir: bool) -> TreeRow {
         TreeRow {
             path: PathBuf::from(path),
@@ -504,6 +606,45 @@ mod tests {
                 TreeDisplayRow::Naming { depth: 1 },
                 TreeDisplayRow::Entry(2)
             ]
+        );
+    }
+
+    #[test]
+    fn display_index_of_accounts_for_the_naming_row() {
+        let root = Path::new("/p");
+        let file = Path::new("/p/src/main.rs");
+        let project = ExplorerProject {
+            rows: vec![
+                row("/p/src", 0, true),
+                row("/p/src/main.rs", 1, false),
+                row("/p/README.md", 0, false),
+            ],
+            ..ExplorerProject::default()
+        };
+        assert_eq!(project.display_index_of(file, None, root), Some(1));
+        let creating = NamingPlacement {
+            kind: NamingKind::NewFile,
+            parent: Path::new("/p/src"),
+            target: None,
+        };
+        assert_eq!(
+            project.display_index_of(file, Some(creating), root),
+            Some(2),
+            "the input row below src shifts the file down"
+        );
+        let renaming = NamingPlacement {
+            kind: NamingKind::Rename,
+            parent: Path::new("/p/src"),
+            target: Some(file),
+        };
+        assert_eq!(
+            project.display_index_of(file, Some(renaming), root),
+            None,
+            "a rename shows the input row instead of the file row"
+        );
+        assert_eq!(
+            project.display_index_of(Path::new("/p/missing.rs"), None, root),
+            None
         );
     }
 

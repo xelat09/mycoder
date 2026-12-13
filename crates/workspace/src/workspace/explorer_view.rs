@@ -640,6 +640,9 @@ impl Workspace {
     ) -> gpui::AnyElement {
         let theme = self.theme.clone();
         let root = slot.worktree.root().to_path_buf();
+        // A file revealed by the editor (or last clicked in this view) is drawn highlighted even in
+        // the last column, which has no "next level" child to derive selection from.
+        let selected = slot.explorer.selected.clone();
         let current = slot
             .explorer
             .current_dir
@@ -737,6 +740,7 @@ impl Workspace {
                                 let is_ignored = entry.ignored;
                                 let path = entry.path.clone();
                                 let on_path = selected_child.as_ref() == Some(&entry.path);
+                                let is_selected = on_path || selected.as_ref() == Some(&entry.path);
                                 div()
                                     .id(("col", column_index * 1000 + row_index))
                                     // Draggable (drop into composer for @-mention, or onto a folder
@@ -772,10 +776,10 @@ impl Workspace {
                                     .h(ui::row_height(cx, ROW_HEIGHT))
                                     .px(px(7.))
                                     .text_size(px(12.))
-                                    .text_color(if on_path { theme.fg0 } else { theme.fg1 })
+                                    .text_color(if is_selected { theme.fg0 } else { theme.fg1 })
                                     .cursor_pointer()
                                     .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-                                    .when(on_path, |element| element.bg(theme.bg3))
+                                    .when(is_selected, |element| element.bg(theme.bg3))
                                     .when(is_ignored, |element| element.opacity(0.45))
                                     .child(file_icon(
                                         &entry.name,

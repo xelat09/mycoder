@@ -94,6 +94,7 @@ Agent status is carried by surfaces and lines, not hue:
 - Selecting it fills the entire main pane below the tab row; file tabs and the Agents surface are mutually exclusive.
 - File tabs show dirty dot, name and close button; the active tab has a 2px project-color top line.
 - A single click in Explorer opens a preview tab with an italic name, replaced by the next single click; editing, double-click, pinning or opening from a picker makes it normal.
+- Opening a file from a picker, search or a tab switch reveals it in Explorer: its folders expand, the row is selected and scrolled into view, and keyboard focus stays in the editor.
 - Double-clicking a file in Explorer opens it with the OS default app.
 - Breadcrumbs show path and symbols; the editor shows line numbers, git bar, current-line shading, a project-color caret and diagnostic squiggles.
 - Soft wrap is a setting and an editor/composer toggle. Keyboard scrolling moves the viewport, not the caret; scrollbars auto-hide.

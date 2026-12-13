@@ -609,12 +609,13 @@ impl Workspace {
             self.dismiss_buffer_search(cx);
             self.close_hover(cx);
         }
-        let Some((handle, path, editor, terminal)) = self.tabs.get(index).map(|tab| {
+        let Some((handle, path, editor, terminal, transient)) = self.tabs.get(index).map(|tab| {
             (
                 tab.focus_handle(cx),
                 tab.path.clone(),
                 tab.editor().cloned(),
                 tab.is_terminal(),
+                tab.transient,
             )
         }) else {
             return;
@@ -633,7 +634,7 @@ impl Workspace {
         if let Some(slot) = self.project_sessions.slot_mut(active) {
             if !terminal {
                 slot.explorer.note_opened(&path); // ⌘Go to the top of "Recently opened" for P (D19)
-                slot.explorer.selected = Some(path);
+                slot.explorer.selected = Some(path.clone());
             }
             // Not the position in the tab row, but the position in the file list (not counting terminal tabs - O24).
             slot.active_file = file_position;
@@ -657,6 +658,11 @@ impl Workspace {
             }
         }
         self.push_active_diagnostics(cx);
+        // Keep the Explorer in step with the editor (tab clicks, ⌘{ / ⌘}, restored tab). Terminal and
+        // transient tabs have no file in the tree; the reveal also does not steal keyboard focus.
+        if !terminal && !transient {
+            self.reveal_in_explorer(&path, cx);
+        }
         self.save_state(cx);
         cx.notify();
     }

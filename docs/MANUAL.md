@@ -53,11 +53,11 @@ Onboarding has three steps: enable AI agents, install `mycodercli`, and choose a
 
 ## 2. Screen tour
 
-- The rail is the narrow left column: open projects plus activity icons for threads / Explorer / Search / Git / Todo / Agents / Terminal. Only the displayed view uses the project color. A red circle counts things needing action; a white dot means unread. Clicking the rail focuses it; Up/Down cycles projects and Escape returns to the work surface.
+- The rail is the narrow left column: open projects plus activity icons for threads / Explorer / Search / Git / Todo / Terminal. Only the displayed view uses the project color. A red circle counts things needing action; a white dot means unread. Clicking the rail focuses it; Up/Down cycles projects and Escape returns to the work surface.
 - The titlebar holds the project chip (name and branch), the `Editor | Fleet | Chat` switch, running-thread beacons, a bell, dock toggles and window controls. Click the name for the project switcher and the branch for the branch/worktree menu. The bell opens notification history (the latest 100 events for this window) with a count of unseen threads.
 - The statusbar shows branch, diagnostics, a terminal button, and on the right usage and cursor/encoding/language. Its center rollup reads `[n] Waiting for you · Unread n · Working n`, omitting zero values; click it or press `Ctrl+Shift+U` for the next item. Right-click the statusbar to show or hide items.
 - **Color means identity.** Project color runs through the window frame, rail, active tab, caret and selection bars; thread color through thread tabs, beacon, token meter, composer border and send button. Color never encodes state: Waiting for you has an error-colored surface and line, Unread a faint thread-color surface, Working a spinner, Read plain text.
-- The Agents surface is a permanent icon-only tab at the far left of the tab row. It has no close button and cannot be unpinned or dragged. Selecting it makes the Agent panel fill the main pane; selecting a file tab returns to the editor.
+- The Agents surface is a permanent icon-only tab at the far left of the tab row. It stays fixed while file tabs scroll, and has no close button and cannot be unpinned or dragged. Selecting it makes the Agent panel fill the main pane; selecting a file tab returns to the editor.
 
 ## 3. Projects & files
 

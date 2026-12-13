@@ -4,6 +4,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/) · [Semantic Versioning]
 
 ## [Unreleased]
 
+- The rail no longer has a separate Agents icon; the permanent Agents tab is the single entry, and it now stays fixed at the head of the tab row while file tabs scroll (the `rail.agent` setting is gone).
 - OpenCode is the preset agent: it is featured on Settings → AI Agents, preferred by the automatic default for new threads and helpers, leads the agent pill, and is the Chat fallback. Claude Code and Codex remain selectable behind "Show other AI agents"; a human-chosen default is never overridden.
 - The Agents tab is a Workbench: one fused header band carries thread tabs, history, the all-threads drawer, the work-gutter toggle and the token meter; a collapsible work gutter holds Todos, queued prompts, the goal and context, and each thread has a one-line live digest.
 - The UI is English-only; the Japanese locale and OS-locale following were removed.

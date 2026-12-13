@@ -626,21 +626,19 @@ impl Workspace {
         let vertical = settings::get(cx).work_tabs_position == "left";
         let accent = self.accent();
         let active_tab = self.active_tab;
-        div()
-            .id("editor-tabstrip")
+        // Only file tabs scroll. The permanent Agents tab stays fixed at the head of the row so it
+        // cannot be scrolled out of view when many files are open (2026-12-13).
+        let file_tabs = div()
+            .id("editor-tabstrip-files")
             .flex()
             .items_stretch()
-            .when(!vertical, |tabs| {
-                tabs.h(px(TABSTRIP_HEIGHT)).min_w_0().overflow_x_scroll()
-            })
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .when(!vertical, |tabs| tabs.overflow_x_scroll())
             .when(vertical, |tabs| {
-                tabs.flex_col().w(px(190.)).h_full().overflow_y_scroll()
+                tabs.flex_col().w_full().overflow_y_scroll()
             })
-            .flex_none()
-            .bg(theme.bg0)
-            .border_b_1()
-            .border_color(theme.border)
-            .child(self.render_agent_tabstrip_item(cx))
             .children(self.tabs.iter().enumerate().map(|(index, tab)| {
                 let is_active = index == active_tab;
                 let name = if tab.is_review() {
@@ -808,7 +806,23 @@ impl Workspace {
                         }),
                     )
             }))
-            .child(div().flex_1())
+            // Fill the rest of the row (vertical: the remaining height) so the strip still
+            // reaches the far edge.
+            .child(div().flex_1());
+
+        div()
+            .id("editor-tabstrip")
+            .flex()
+            .items_stretch()
+            .when(!vertical, |tabs| tabs.h(px(TABSTRIP_HEIGHT)).min_w_0())
+            .when(vertical, |tabs| tabs.flex_col().w(px(190.)).h_full())
+            .flex_none()
+            .bg(theme.bg0)
+            .border_b_1()
+            .border_color(theme.border)
+            // Permanent Agents tab: fixed first, outside the scrolling file-tab area.
+            .child(self.render_agent_tabstrip_item(cx))
+            .child(file_tabs)
     }
 
     /// Open the tab menu (right-click). **Does not change the active tab** (as in VSCode, so you can

@@ -42,7 +42,6 @@ pub struct RailSettings {
     pub explorer: bool,
     pub search: bool,
     pub git: bool,
-    pub agent: bool,
     pub terminal: bool,
     /// Todo board (.mycoder/todos.md, M12-10).
     pub todos: bool,
@@ -237,7 +236,6 @@ impl Default for RailSettings {
             explorer: true,
             search: true,
             git: true,
-            agent: true,
             terminal: true,
             todos: true,
             threads: true,
@@ -958,7 +956,7 @@ pub const DEFAULT_SETTINGS_JSON: &str = r#"{
   "claude_ai_connectors": true,
   "allow_terminal_send": false,
   "onboarded": false,
-  "rail": { "explorer": true, "search": true, "git": true, "agent": true, "terminal": true },
+  "rail": { "explorer": true, "search": true, "git": true, "terminal": true },
   "chat": { "directory": "", "instructions": "", "idle_stop_minutes": 10, "connectors": false, "permission_mode": "" },
   "connectors": {}
 }"#;

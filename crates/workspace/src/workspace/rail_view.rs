@@ -469,31 +469,6 @@ impl Workspace {
                     ),
                 )
             })
-            .when(rail.agent, |element| {
-                if chat_mode {
-                    return element.child(self.rail_icon_inert("rail-agent", "icons/sparkles.svg"));
-                }
-                element.child(
-                    self.rail_icon(
-                        "rail-agent",
-                        "icons/sparkles.svg",
-                        i18n::t!("rail.agent"),
-                        // Project color while the Agents tab is selected, otherwise a faint color.
-                        if self.agent_active {
-                            accent
-                        } else {
-                            theme.fg2
-                        },
-                    )
-                    // The right-dock toggle is gone. Select the permanent Agents tab to move to the composer.
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, window, cx| {
-                            this.activate_agent_tab(window, cx)
-                        }),
-                    ),
-                )
-            })
             .when(rail.terminal, |element| {
                 if chat_mode {
                     return element

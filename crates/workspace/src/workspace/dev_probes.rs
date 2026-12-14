@@ -1473,6 +1473,36 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Development: open a ⌘. tool modal (`MYCODER_TOOL_PROBE`, offscreen render verification of
+    /// the modal). `kind` = base64/url/json/jwt/regex/timestamp; `select_line` selects the first
+    /// line of the active editor first, so the modal opens with a real prefill.
+    #[cfg(debug_assertions)]
+    pub fn debug_tool_probe(
+        &mut self,
+        kind: &str,
+        select_line: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let kind = match kind {
+            "url" => ToolKind::Url,
+            "json" => ToolKind::Json,
+            "jwt" => ToolKind::Jwt,
+            "regex" => ToolKind::Regex,
+            "timestamp" => ToolKind::Timestamp,
+            _ => ToolKind::Base64,
+        };
+        if select_line {
+            if let Some(editor) = self.active_editor() {
+                editor.update(cx, |view, cx| {
+                    let end = view.buffer().snapshot().line_len_bytes(0);
+                    view.select_byte_range(0..end, cx);
+                });
+            }
+        }
+        self.open_tool_modal(kind, window, cx);
+    }
+
     /// Development: open the rail's "＋" launcher (open recent…). If `query` is given, enter it into the input to
     /// filter (`MYCODER_LAUNCHER_PROBE`, offscreen verification of the input and filtering).
     #[cfg(debug_assertions)]

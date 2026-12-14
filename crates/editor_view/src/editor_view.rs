@@ -507,14 +507,20 @@ impl EditorView {
         self.buffer.set_read_only(read_only);
     }
 
-    /// Replace all match highlighting in ⌘F (called by workspace search bar). Clear with empty Vec.
-    /// Do nothing if the content is the same (to avoid unnecessary redrawing due to observe reentrant).
+    /// Replace all match highlighting in ⌘F (called by workspace search bar) or the ⌘. Regex
+    /// tool. Clear with an empty Vec. Do nothing if the content is the same (to avoid
+    /// unnecessary redrawing due to observe reentrant).
     pub fn set_search_ranges(&mut self, ranges: Vec<Range<usize>>, cx: &mut Context<Self>) {
         if self.search_ranges == ranges {
             return;
         }
         self.search_ranges = ranges;
         cx.notify();
+    }
+
+    /// The currently highlighted match ranges (see [`Self::set_search_ranges`]).
+    pub fn search_ranges(&self) -> &[Range<usize>] {
+        &self.search_ranges
     }
 
     /// Select and show byte range (current match of ⌘F). If the line is outside the visible area, scroll to the center.
@@ -890,6 +896,43 @@ impl EditorView {
         let len = self.buffer.len_bytes();
         self.buffer.edit(&[0..len], text);
         self.after_edit(cx);
+    }
+
+    /// ⌘. "To UPPERCASE / To lowercase" (code actions local transform). Every non-empty
+    /// selection is replaced in place, one undo step, and each replacement stays selected so
+    /// transforms chain. Returns false when there was nothing to change.
+    pub fn transform_selections(
+        &mut self,
+        transform: impl Fn(&str) -> String,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let changed = self.buffer.transform_selections(transform);
+        if changed {
+            self.after_edit(cx);
+        }
+        changed
+    }
+
+    /// ⌘. "Sort Lines (Whole File) A→Z / Z→A". One undo step; the caret keeps its (row, column)
+    /// (clamped to the sorted file). Returns false when the file was already sorted.
+    pub fn sort_lines(&mut self, descending: bool, cx: &mut Context<Self>) -> bool {
+        let snapshot = self.buffer.snapshot();
+        let caret = snapshot.byte_to_point(self.primary().head);
+        let wanted = (
+            caret.row,
+            caret.column.min(snapshot.line_len_bytes(caret.row)),
+        );
+        let changed = self.buffer.sort_lines(descending);
+        if !changed {
+            return false;
+        }
+        let snapshot = self.buffer.snapshot();
+        let row = wanted.0.min(snapshot.line_count().saturating_sub(1));
+        let column = wanted.1.min(snapshot.line_len_bytes(row));
+        let offset = snapshot.point_to_byte(BufferPoint::new(row, column));
+        self.buffer.set_selections(vec![Selection::cursor(offset)]);
+        self.after_edit(cx);
+        true
     }
 
     /// Backspace once (for type-through of completion popup; same post-processing as via action).
@@ -4585,6 +4628,62 @@ mod tests {
                 "\u{9577}\u{304f}\u{3057}\u{305f}\u{884c}\u{3076}\u{3093}\u{3060}\u{3051}\u{6700}\u{5927}\u{3082}\u{5897}\u{3048}\u{308b}"
             );
             assert!(editor.max_scroll_left() > px(0.), "Can scroll horizontally");
+        });
+    }
+
+    /// ⌘. local transforms: all non-empty selections are replaced in place, stay selected, and
+    /// one undo step restores everything.
+    #[gpui::test]
+    fn transform_selections_uppercase_in_place(cx: &mut gpui::TestAppContext) {
+        let (editor, cx) = cx.add_window_view(|_, cx| {
+            EditorView::new(
+                Buffer::from_str("hello wörld"),
+                Theme::dark(),
+                gpui::red(),
+                cx,
+            )
+        });
+        editor.update_in(cx, |editor, _, cx| {
+            // "wörld" is 6 bytes (ö = 2 bytes).
+            editor
+                .buffer
+                .set_selections(vec![Selection::new(0, 5), Selection::new(6, 12)]);
+            assert!(editor.transform_selections(|text| text.to_uppercase(), cx));
+            assert_eq!(editor.buffer.text(), "HELLO WÖRLD");
+            assert_eq!(
+                editor.buffer.selections(),
+                &[Selection::new(0, 5), Selection::new(6, 12)]
+            );
+            // One undo step restores text and selection.
+            editor.buffer.undo();
+            assert_eq!(editor.buffer.text(), "hello wörld");
+            assert_eq!(
+                editor.buffer.selections(),
+                &[Selection::new(0, 5), Selection::new(6, 12)]
+            );
+        });
+    }
+
+    /// ⌘. sort lines: whole file, one undo step, the caret keeps its row and column.
+    #[gpui::test]
+    fn sort_lines_whole_file_keeps_caret(cx: &mut gpui::TestAppContext) {
+        let (editor, cx) = cx.add_window_view(|_, cx| {
+            EditorView::new(
+                Buffer::from_str("c\na\nb\n"),
+                Theme::dark(),
+                gpui::red(),
+                cx,
+            )
+        });
+        editor.update_in(cx, |editor, _, cx| {
+            // Caret on row 2 ("b"), column 0 (byte 4).
+            editor.buffer.set_selections(vec![Selection::cursor(4)]);
+            assert!(editor.sort_lines(false, cx));
+            assert_eq!(editor.buffer.text(), "a\nb\nc\n");
+            // Row 2 is preserved (now holding "c" at byte 4): the caret follows the row, not the
+            // byte offset or the line it used to sit on.
+            assert_eq!(editor.buffer.selections(), &[Selection::cursor(4)]);
+            assert!(!editor.sort_lines(false, cx), "Sorted files are a no-op");
         });
     }
 }

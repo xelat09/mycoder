@@ -100,6 +100,19 @@ base64 = "0.22"
 # `acp_client::deploy`). RustCrypto implementation (MIT OR Apache-2.0), sharing the version already locked in the tree.
 # Since this validates executables downloaded from outside before running them, use this instead of a hand-written implementation.
 sha2 = "0.10"
+# ⌘. quick tools (workspace): JWT signing/verification for all twelve JOSE algorithms
+# (HS256/384/512, RS256/384/512, ES256/384, PS256/384/512, EdDSA) — jwt.io-debugger parity.
+# `rust_crypto` is the RustCrypto provider (rsa/p256/p384/ed25519-dalek, the same family as
+# sha2, ≈+2 MB release binary); the default `use_pem` enables the from_*_pem key
+# constructors. It also replaces the hand-rolled HS* HMAC code (the `hmac` dependency is
+# gone; jsonwebtoken brings its own).
+jsonwebtoken = { version = "12", features = ["rust_crypto"] }
+# ⌘. quick tools (workspace): RFC 3986 percent encoding/decoding. Already locked in the tree
+# (transitive via `url`); declared directly so the tool does not lean on a transitive dependency.
+percent-encoding = "2"
+# ⌘. quick tools (workspace): epoch/Unix timestamp conversion and formatting. Pure Rust,
+# already locked in the dependency tree. `clock` = Utc::now + Local timezone; no serde/oldtime.
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Shared by acp_client/agent_panel (atomic writes and temporary files) and editor_view (display width).
 tempfile = "3"
 unicode-width = "0.1"

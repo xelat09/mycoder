@@ -103,6 +103,8 @@ Agent status is carried by surfaces and lines, not hue:
 ### Overlays
 
 - Pickers share one input/list surface with IME-safe input, Up/Down selection and Enter confirm: file finder, command palette, project switcher, theme selector, thread history, shortcut sheet, branch/worktree menu, notifications and modals (About, usage statistics, clean-up, ports, resources).
+- The `Ctrl+.` popup is the one entry point for code actions and built-in tools. It opens in every file, anchored at the caret (clamped to the viewport, flipped above near the bottom edge), with a typed filter and section headers; local Transform/Lines/Tools rows never wait for the language server, and LSP actions merge in on top without stealing a selection the user has already moved.
+- Tool modals (Base64, URL, JWT, JSON, Regex, Timestamp) use the standard dim backdrop and card, a real IME-safe input and a read-only output; they never write to the buffer and close with Escape, an outside click or ×. The JWT modal is a live two-way editor with token.dev's restraint: no direction tabs, the token (and the key under it) on the left, editable HEADER / PAYLOAD plus derived DATES on the right, and a signature/expiry verdict in the footer. Editing either side updates the other; the card fits the viewport (panes shrink on short windows) and every pane scrolls internally.
 - Overlays close with Escape or an outside click and return focus to the origin.
 - The file finder can search ignored files when the first pass has no matches and offers file/folder creation rows in an empty project.
 

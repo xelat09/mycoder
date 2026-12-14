@@ -966,6 +966,33 @@ fn main() {
                                 }
                             }
                         }
+                        // Development: MYCODER_TOOL_PROBE=<ms>[;<kind>][;<prefill>] opens a ⌘. tool
+                        // modal (render verification). kind = base64|url|json|jwt|regex|timestamp
+                        // (default base64); prefill "line" (default) selects the first line of the
+                        // active editor first so the input opens prefilled, anything else = empty.
+                        if let Ok(probe) = std::env::var("MYCODER_TOOL_PROBE") {
+                            let parts: Vec<String> = probe.split(';').map(str::to_string).collect();
+                            let delay_ms = parts
+                                .first()
+                                .and_then(|delay| delay.parse::<u64>().ok())
+                                .unwrap_or(1500);
+                            let kind = parts.get(1).cloned().unwrap_or_default();
+                            let select_line = parts
+                                .get(2)
+                                .map(|prefill| prefill == "line")
+                                .unwrap_or(true);
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(delay_ms))
+                                        .await;
+                                    let _ = handle.update(cx, |workspace, window, cx| {
+                                        workspace.debug_tool_probe(&kind, select_line, window, cx);
+                                    });
+                                })
+                                .detach();
+                            }
+                        }
                         // Development: MYCODER_FLASH_PROBE=<ms> repeatedly shows the project-switch flash
                         // (loops at <ms> intervals so offscreen capture can catch it at any time; render verification only).
                         if let Ok(interval) = std::env::var("MYCODER_FLASH_PROBE") {

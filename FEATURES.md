@@ -17,6 +17,7 @@ This file is a backlog, not a spec — rewrite entries from the top as work begi
 - [ ] v1: multi-cursor (add above/below, select all matches), rectangular selection
 - [ ] v1: auto-indent, auto-close brackets, comment toggle
 - [ ] v1: soft wrap, save-time processing (trim trailing whitespace, final newline), auto-save
+- [x] v1: **⌘. quick tools** — one popup in any file (no LSP needed): in-place case transforms and whole-file sort, plus copy-only Base64 / URL / JWT / JSON / Regex / Timestamp modals prefilled with the selection (2026-12-14). The JWT tool matches the jwt.io debugger with token.dev's clean layout: one live two-way view (no Decode/Encode tabs) where editing the token decodes and editing the header/payload/key re-encodes and re-signs, per-segment errors, `Bearer ` tolerated, and all twelve JOSE algorithms (HS* secret, RS/PS/ES/EdDSA PEM, optional Base64 secret)
 - [ ] later: snippets, folding, multibuffer (Zed's central invention — design the pane abstraction with multibuffer in mind from the start)
 - [ ] later: vim mode
 - [ ] never: Helix mode, modeline, cross-file undo

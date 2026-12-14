@@ -934,6 +934,7 @@ impl Workspace {
                 ports: None,
                 inbox: None,
                 resources: None,
+                tool_modal: None,
                 cleanup: None,
                 usage_stats: None,
                 thread_history: None,

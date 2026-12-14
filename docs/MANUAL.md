@@ -109,6 +109,18 @@ Emacs-style `Ctrl+A/E/N/P/F/B` are not bound on this platform; use Home/End and 
 
 Select code, press `Ctrl+I`, type an instruction and Enter; Enter applies the diff and Escape discards it. `Ctrl+I` in a terminal generates a command. Auto-save is off by default; focus-change saves when you leave a tab or window, after-delay also saves after one second of inactivity. Externally changed tabs and mycoder's own settings files are not auto-saved, and auto-save never formats. Unsaved buffers survive a restart and can be restored.
 
+### Quick tools (`Ctrl+.`)
+
+`Ctrl+.` opens one popup in any file, with or without a language server: local rows first, LSP code actions appended as they arrive (in a language-aware file, Enter still applies the top quickfix). Type to filter, then Enter to run the selected row.
+
+| Section | Rows |
+|---|---|
+| Transform | `To UPPERCASE` / `To lowercase` — replaces every selection in place, one undo step; hidden when nothing is selected or the tab is read-only |
+| Lines | `Sort Lines (Whole File) A→Z` / `Z→A` — strict byte order, line endings and the final newline preserved, one undo step |
+| Tools | Base64, URL, JWT, JSON, Regex and Timestamp modals |
+
+Every tool modal prefills the input with your selection (empty otherwise), recomputes as you type, and only hands text back through **Copy** — it never edits the file. `⇄` moves the result into the input for chained operations, and the direction is picked for you when the prefill already looks encoded (Base64, a JWT, `%XX` escapes). The JWT tool works like the jwt.io debugger in a single live view: edit the token on the left and the header/payload/dates decode; edit the header or payload on the right and the token re-encodes (and re-signs when a key is given); edit the key and the signature follows. There is no Decode/Encode switch. A `Bearer ` prefix is tolerated, each segment reports its own error, and no key is needed to decode. All twelve JOSE algorithms are supported: HS256/384/512 with an in-memory secret (optionally Base64, jwt.io's `b64` checkbox), RS/PS/ES/EdDSA with a pasted PEM key (public key verifies, private key signs). The signature and expiry verdicts sit in the footer. The Regex tool takes Rust `regex` syntax (`i`/`m`/`s`/`x` chips) and highlights matches in the test text. The Timestamp tool accepts 10/13/16/19-digit epochs, `YYYYMMDD` or a date and shows UTC, local, Unix s/ms, RFC 2822 and relative time; an empty input means now.
+
 ## 5. Search
 
 | Key | Scope |
@@ -123,7 +135,7 @@ Select code, press `Ctrl+I`, type an instruction and Enter; Enter applies the di
 
 Language servers start automatically when installed (TypeScript uses `typescript-language-server`). Java uses Eclipse JDT LS: the first Java file downloads a pinned bundle unless `jdtls` is on `PATH` or `MYCODER_JDTLS` is set; Java 21+ and `JAVA_HOME` are honored. Workspace symbols open while indexing continues in the background.
 
-`F12` / `Shift+F12` / `F2` = definition / references / rename; `Ctrl+.` code actions; `Ctrl+Space` completion; `Ctrl+K Ctrl+I` hover; `Ctrl+Shift+O` / `Ctrl+T` file / workspace symbols; `F8` / `Shift+F8` diagnostics; `Alt+Shift+F` format (also `format_on_save`). Clicking diagnostic icons in the statusbar opens the diagnostics list. Highlighting covers Rust, TypeScript/TSX, JavaScript, Python, Go, JSON, YAML, TOML, HTML, CSS, Markdown, Shell, C/C++, Java, Ruby, PHP, SQL, Dockerfile, Lua, Elixir, Zig, Makefile, CMake, Protocol Buffers and GraphQL.
+`F12` / `Shift+F12` / `F2` = definition / references / rename; `Ctrl+.` code actions plus the built-in quick tools (case transforms, whole-file sort, Base64/URL/JWT/JSON/Regex/Timestamp); `Ctrl+Space` completion; `Ctrl+K Ctrl+I` hover; `Ctrl+Shift+O` / `Ctrl+T` file / workspace symbols; `F8` / `Shift+F8` diagnostics; `Alt+Shift+F` format (also `format_on_save`). Clicking diagnostic icons in the statusbar opens the diagnostics list. Highlighting covers Rust, TypeScript/TSX, JavaScript, Python, Go, JSON, YAML, TOML, HTML, CSS, Markdown, Shell, C/C++, Java, Ruby, PHP, SQL, Dockerfile, Lua, Elixir, Zig, Makefile, CMake, Protocol Buffers and GraphQL.
 
 ## 7. Git & terminal
 

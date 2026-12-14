@@ -211,14 +211,19 @@ impl Buffer {
                 new: text.to_string(),
             })
             .collect();
+        self.commit(edits, None)
+    }
 
+    /// Shared tail of the edit APIs: apply `edits` (ascending, non-overlapping, pre-change
+    /// coordinates) to the rope and record one transaction. `after = None` leaves a caret at the
+    /// end of every replacement.
+    fn commit(&mut self, edits: Vec<Edit>, after: Option<Vec<Selection>>) -> TransactionId {
         if edits.is_empty() {
             return self.history.allocate_id();
         }
-
         let before = self.selections.clone();
         let cursors = Self::apply_forward(&mut self.rope, &edits);
-        let after: Vec<Selection> = cursors.into_iter().map(Selection::cursor).collect();
+        let after = after.unwrap_or_else(|| cursors.into_iter().map(Selection::cursor).collect());
 
         let id = self.history.allocate_id();
         self.last_change = Some(
@@ -271,30 +276,82 @@ impl Buffer {
                 new: text.to_string(),
             });
         }
-        if applied.is_empty() {
-            return self.history.allocate_id();
+        self.commit(applied, None)
+    }
+
+    /// Replace every non-empty selection with `f(selected)` (⌘. local transforms: To UPPERCASE /
+    /// To lowercase). One transaction = one undo, and every replacement stays selected so
+    /// transforms chain. Selections that `f` leaves unchanged keep their (remapped) selection
+    /// but record no edit. Returns false when nothing changed (no transaction, not dirty).
+    /// Empty selections (carets) are ignored.
+    pub fn transform_selections(&mut self, f: impl Fn(&str) -> String) -> bool {
+        if self.read_only {
+            return false;
         }
-        let before = self.selections.clone();
-        let cursors = Self::apply_forward(&mut self.rope, &applied);
-        let after: Vec<Selection> = cursors.into_iter().map(Selection::cursor).collect();
-        let id = self.history.allocate_id();
-        self.last_change = Some(
-            applied
-                .iter()
-                .map(|edit| (edit.start, edit.old.clone(), edit.new.clone()))
-                .collect(),
-        );
-        self.history.undo.push(Transaction {
-            id,
-            edits: applied,
-            before,
-            after: after.clone(),
-        });
-        self.history.redo.clear();
-        self.selections = after;
-        self.version += 1;
-        self.dirty = true;
-        id
+        // Same normalization as `edit_batch`: clip → ascending → overlaps keep the first.
+        let len = self.rope.len();
+        let mut ranges: Vec<Range<usize>> = self
+            .selections
+            .iter()
+            .filter(|selection| !selection.is_empty())
+            .map(|selection| selection.range())
+            .map(|range| {
+                let start = self.rope.floor_char_boundary(range.start.min(len));
+                let end = self.rope.ceil_char_boundary(range.end.min(len));
+                start.min(end)..start.max(end)
+            })
+            .collect();
+        ranges.sort_by_key(|range| range.start);
+        let mut applied: Vec<Edit> = Vec::with_capacity(ranges.len());
+        // Post-change selections: start/end of each replacement, ordered by position.
+        let mut after: Vec<Selection> = Vec::with_capacity(ranges.len());
+        // Cumulative length change of the edits before the current one (byte offsets).
+        let mut delta: isize = 0;
+        let mut considered = 0usize;
+        let mut last_end = 0usize;
+        for range in ranges {
+            if considered > 0 && range.start < last_end {
+                continue; // drop overlaps (defensive; selections are normally disjoint)
+            }
+            considered += 1;
+            last_end = range.end;
+            let old = self.rope.slice(range.clone()).to_string();
+            let new = f(&old);
+            let start = (range.start as isize + delta) as usize;
+            if old == new {
+                after.push(Selection::new(start, start + old.len()));
+                continue;
+            }
+            after.push(Selection::new(start, start + new.len()));
+            delta += new.len() as isize - old.len() as isize;
+            applied.push(Edit {
+                start: range.start,
+                old,
+                new,
+            });
+        }
+        if applied.is_empty() {
+            return false;
+        }
+        self.commit(applied, Some(after));
+        true
+    }
+
+    /// Sort every line of the buffer (⌘. "Sort Lines (Whole File)", A→Z / Z→A). Strict byte
+    /// order; terminators are preserved by position (see [`sort_text_lines`]). One transaction =
+    /// one undo. The caller re-clamps the selection (rows moved). Returns false when already
+    /// sorted (no transaction, not dirty).
+    pub fn sort_lines(&mut self, descending: bool) -> bool {
+        if self.read_only {
+            return false;
+        }
+        let old = self.rope.to_string();
+        let new = sort_text_lines(&old, descending);
+        if new == old {
+            return false;
+        }
+        self.commit(vec![Edit { start: 0, old, new }], None);
+        true
     }
 
     /// Replace the current selection with text (i.e. insert / overwrite).
@@ -1171,6 +1228,48 @@ fn char_class(c: char) -> u8 {
     }
 }
 
+/// Sort all lines of `text` in strict byte order (the ⌘. "Sort Lines (Whole File)" tool).
+/// Terminators are preserved **by position**: the i-th sorted line gets the terminator the i-th
+/// original line had, so a CRLF file stays CRLF, a mixed file keeps its terminator positions and
+/// the trailing final-newline state is kept exactly. An empty input is returned unchanged.
+pub fn sort_text_lines(text: &str, descending: bool) -> String {
+    // Split into line contents and their terminators (`"\n"`, `"\r\n"` or `""` for the last line).
+    let mut lines: Vec<&str> = Vec::new();
+    let mut ends: Vec<&str> = Vec::new();
+    let mut rest = text;
+    while let Some(newline) = rest.find('\n') {
+        let mut content_end = newline;
+        if content_end > 0 && rest.as_bytes()[content_end - 1] == b'\r' {
+            content_end -= 1;
+        }
+        lines.push(&rest[..content_end]);
+        ends.push(&rest[content_end..newline + 1]);
+        rest = &rest[newline + 1..];
+    }
+    // A final line without a terminator (a text ending in `\n` has none — its last element is
+    // already consumed above).
+    if !rest.is_empty() {
+        lines.push(rest);
+        ends.push("");
+    }
+    // Stable sort by content: strict byte order, ties keep their original order.
+    let mut order: Vec<usize> = (0..lines.len()).collect();
+    order.sort_by(|&a, &b| {
+        let comparison = lines[a].cmp(lines[b]);
+        if descending {
+            comparison.reverse()
+        } else {
+            comparison
+        }
+    });
+    let mut sorted = String::with_capacity(text.len());
+    for position in 0..lines.len() {
+        sorted.push_str(lines[order[position]]);
+        sorted.push_str(ends[position]);
+    }
+    sorted
+}
+
 /// Classification for automatic bracket/quote pairing (M10 gesture). Pure logic, so it is testable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PairAction {
@@ -1458,6 +1557,121 @@ mod tests {
         assert_eq!(buffer.text(), "hello");
         assert_eq!(buffer.selections(), &[Selection::cursor(5)]);
         assert!(buffer.is_dirty());
+    }
+
+    // ── ⌘. local transforms (transform_selections / sort_lines) ──
+
+    #[test]
+    fn transform_selections_replaces_all_and_stays_selected() {
+        let mut buffer = Buffer::from_str("hello wörld");
+        // "wörld" is 6 bytes (ö is 2 bytes) → 6..12.
+        buffer.set_selections(vec![Selection::new(0, 5), Selection::new(6, 12)]);
+        assert!(buffer.transform_selections(|text| text.to_uppercase()));
+        assert_eq!(buffer.text(), "HELLO WÖRLD");
+        // Each replacement stays selected so transforms can chain.
+        assert_eq!(
+            buffer.selections(),
+            &[Selection::new(0, 5), Selection::new(6, 12)]
+        );
+        // One transaction: a single undo restores text and selection.
+        buffer.undo();
+        assert_eq!(buffer.text(), "hello wörld");
+        assert_eq!(
+            buffer.selections(),
+            &[Selection::new(0, 5), Selection::new(6, 12)]
+        );
+    }
+
+    #[test]
+    fn transform_selections_maps_later_selections_through_length_change() {
+        let mut buffer = Buffer::from_str("one two");
+        buffer.set_selections(vec![Selection::new(0, 3), Selection::new(4, 7)]);
+        assert!(buffer.transform_selections(|text| format!("[{text}]")));
+        assert_eq!(buffer.text(), "[one] [two]");
+        // "two" shifted right by 2 bytes; its replacement is 5 bytes long.
+        assert_eq!(
+            buffer.selections(),
+            &[Selection::new(0, 5), Selection::new(6, 11)]
+        );
+    }
+
+    #[test]
+    fn transform_selections_ignores_carets_and_identity() {
+        let mut buffer = Buffer::from_str("ALREADY  x");
+        // One caret, one identity selection, one real change.
+        buffer.set_selections(vec![
+            Selection::cursor(9),
+            Selection::new(0, 7),
+            Selection::new(9, 10),
+        ]);
+        assert!(buffer.transform_selections(|text| text.to_uppercase()));
+        assert_eq!(buffer.text(), "ALREADY  X");
+        // No-op selection is remapped but records no edit.
+        let mut unchanged = Buffer::from_str("ALREADY");
+        unchanged.set_selections(vec![Selection::new(0, 7)]);
+        assert!(!unchanged.transform_selections(|text| text.to_uppercase()));
+        assert!(!unchanged.is_dirty());
+        assert!(unchanged.undo().is_none());
+    }
+
+    #[test]
+    fn transform_selections_is_noop_when_read_only() {
+        let mut buffer = Buffer::from_str("abc");
+        buffer.set_selections(vec![Selection::new(0, 3)]);
+        buffer.set_read_only(true);
+        assert!(!buffer.transform_selections(|text| text.to_uppercase()));
+        assert_eq!(buffer.text(), "abc");
+    }
+
+    #[test]
+    fn transform_selections_unicode_uppercase() {
+        // "ß" uppercases to "SS": 2 UTF-8 bytes → 2 bytes, so the selection keeps its length.
+        let mut buffer = Buffer::from_str("straße");
+        buffer.set_selections(vec![Selection::new(4, 6)]);
+        assert!(buffer.transform_selections(|text| text.to_uppercase()));
+        assert_eq!(buffer.text(), "straSSe");
+        assert_eq!(buffer.selections(), &[Selection::new(4, 6)]);
+    }
+
+    #[test]
+    fn sort_text_lines_strict_byte_order() {
+        // 'B' (0x42) sorts before 'a' (0x61): strict byte order, case-sensitive.
+        assert_eq!(sort_text_lines("b\nA\na\nB\n", false), "A\nB\na\nb\n");
+        assert_eq!(sort_text_lines("b\nA\na\nB\n", true), "b\na\nB\nA\n");
+    }
+
+    #[test]
+    fn sort_text_lines_preserves_newlines_and_crlf() {
+        assert_eq!(sort_text_lines("2\n1\n", false), "1\n2\n");
+        assert_eq!(sort_text_lines("2\n1", false), "1\n2");
+        assert_eq!(sort_text_lines("b\r\na\r\n", false), "a\r\nb\r\n");
+        // Mixed terminators keep their positions: the second line's CRLF stays second.
+        assert_eq!(sort_text_lines("b\na\r\n", false), "a\nb\r\n");
+        // Empty lines sort to the top.
+        assert_eq!(sort_text_lines("a\n\nb\n", false), "\na\nb\n");
+        // Trivia.
+        assert_eq!(sort_text_lines("", false), "");
+        assert_eq!(sort_text_lines("solo", false), "solo");
+        assert_eq!(sort_text_lines("\n", false), "\n");
+        // Stable: equal lines keep their original order.
+        assert_eq!(sort_text_lines("a\na\n", false), "a\na\n");
+    }
+
+    #[test]
+    fn buffer_sort_lines_noop_when_sorted() {
+        let mut buffer = Buffer::from_str("a\nb\nc\n");
+        assert!(!buffer.sort_lines(false));
+        assert!(!buffer.is_dirty());
+        assert_eq!(buffer.text(), "a\nb\nc\n");
+    }
+
+    #[test]
+    fn buffer_sort_lines_one_undo() {
+        let mut buffer = Buffer::from_str("a\nb\nc\n");
+        assert!(buffer.sort_lines(true));
+        assert_eq!(buffer.text(), "c\nb\na\n");
+        buffer.undo();
+        assert_eq!(buffer.text(), "a\nb\nc\n");
     }
 
     #[test]

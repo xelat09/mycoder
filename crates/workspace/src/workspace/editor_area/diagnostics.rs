@@ -1837,6 +1837,98 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// ⌘. works with any focus: without an editor tab the popup still opens (TOOLS/AGENT rows),
+    /// and a second ⌘. closes it (the binding is global now, so it toggles). Moving the
+    /// selection with ↓ keeps the selected row in view — the list scrolls to follow.
+    #[gpui::test]
+    fn code_actions_toggle_and_selection_scrolls_into_view(cx: &mut gpui::TestAppContext) {
+        let root = std::env::temp_dir().join(format!(
+            "mycoder_code_actions_scroll_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("notes.txt");
+        std::fs::write(&file, "b\na\n").unwrap();
+        let settings_path = root.join("settings.json");
+        std::fs::write(
+            &settings_path,
+            r#"{"onboarded":true,"agent_prewarm":false}"#,
+        )
+        .unwrap();
+        cx.update(|cx| settings::init(Some(settings_path), None, cx));
+        let (workspace, cx) = cx.add_window_view(|_window, cx| {
+            Workspace::new(vec![root.clone()], Theme::dark(), None, cx)
+        });
+
+        // Without any editor tab the popup still opens — the tools need no file — and the
+        // buffer-editing sections are hidden.
+        workspace.update_in(cx, |workspace, window, cx| {
+            assert!(workspace.active_editor().is_none(), "no tab opened yet");
+            workspace.open_code_actions(&CodeActions, window, cx);
+            let state = workspace
+                .code_actions
+                .as_ref()
+                .expect("popup opens without an editor tab");
+            assert!(!state.can_edit);
+            assert!(state
+                .rows
+                .iter()
+                .any(|row| matches!(row, CodeActionRow::Local(LocalAction::Tool(_)))));
+            assert!(!state
+                .rows
+                .iter()
+                .any(|row| matches!(row, CodeActionRow::Local(LocalAction::SortAsc))));
+
+            // The binding is global, so ⌘. again closes the popup (toggle).
+            workspace.open_code_actions(&CodeActions, window, cx);
+            assert!(
+                workspace.code_actions.is_none(),
+                "a second ⌘. closes the popup"
+            );
+        });
+
+        // With an editor: the list is taller than its 280px window; ↓ past the bottom edge
+        // scrolls the list so the selected row stays visible.
+        workspace.update_in(cx, |workspace, window, cx| {
+            workspace.open_file_sync(file.clone(), window, cx);
+        });
+        cx.run_until_parked();
+        workspace.update_in(cx, |workspace, window, cx| {
+            workspace.open_code_actions(&CodeActions, window, cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let top_before = workspace.read_with(cx, |workspace, _cx| {
+            workspace
+                .code_actions
+                .as_ref()
+                .expect("popup")
+                .scroll
+                .logical_scroll_top()
+                .0
+        });
+        workspace.update(cx, |workspace, cx| {
+            for _ in 0..15 {
+                workspace.step_code_action_selection(1, cx);
+            }
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let top_after = workspace.read_with(cx, |workspace, _cx| {
+            workspace
+                .code_actions
+                .as_ref()
+                .expect("popup")
+                .scroll
+                .logical_scroll_top()
+                .0
+        });
+        assert!(
+            top_after > top_before,
+            "the list followed the selection (top child {top_before} → {top_after})"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// A minimal key event for the popup's key handler ("typing" filter characters).
     fn key_event(key: &str) -> KeyDownEvent {
         KeyDownEvent {

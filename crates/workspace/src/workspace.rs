@@ -4608,10 +4608,14 @@ mod tests {
         );
 
         // With the language server already initialized, a second Cmd+T must still open
-        // a picker instead of only refreshing one that was already closed.
+        // a picker instead of only refreshing one that was already closed. The fake server
+        // exits immediately (it must never respond): a lingering server would EOF its stdout
+        // only at teardown, dropping the pending-request map on the reader thread and waking
+        // a test task from a foreign thread (gpui's test scheduler treats that as
+        // nondeterminism).
         workspace.update(cx, |workspace, _cx| {
             let (client, _notifications) =
-                lang::lsp::LspClient::new(Path::new("sh"), &["-c", "sleep 60"], &root)
+                lang::lsp::LspClient::new(Path::new("sh"), &["-c", "true"], &root)
                     .expect("fake language server");
             workspace.lsp = Some(client);
             workspace.lsp_language = Some("java");

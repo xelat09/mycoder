@@ -354,6 +354,34 @@ impl Buffer {
         true
     }
 
+    /// ⌘. LINES utilities (dedupe / reverse / trim / remove blanks / number) over the whole
+    /// lines spanned by `range` (the caller expands a selection to line boundaries; the whole
+    /// buffer is `0..len`). See [`map_text_lines`] for the semantics. One transaction = one
+    /// undo. Returns false when nothing changed (no transaction, not dirty).
+    pub fn transform_line_range(&mut self, range: Range<usize>, utility: LineUtility) -> bool {
+        if self.read_only {
+            return false;
+        }
+        let len = self.rope.len();
+        let start = self.rope.floor_char_boundary(range.start.min(len));
+        let end = self.rope.ceil_char_boundary(range.end.min(len));
+        let (start, end) = (start.min(end), start.max(end));
+        // Expand to whole lines: a partial first/last line is edited as a whole (trimming a
+        // caret line's trailing whitespace or numbering a half-selected line is expected).
+        let snapshot = self.snapshot();
+        let first_row = snapshot.byte_to_point(start).row;
+        let last_row = snapshot.byte_to_point(end).row;
+        let start = snapshot.point_to_byte(Point::new(first_row, 0));
+        let end = snapshot.point_to_byte(Point::new(last_row, usize::MAX));
+        let old = self.rope.slice(start..end).to_string();
+        let new = map_text_lines(&old, utility);
+        if new == old {
+            return false;
+        }
+        self.commit(vec![Edit { start, old, new }], None);
+        true
+    }
+
     /// Replace the current selection with text (i.e. insert / overwrite).
     pub fn insert(&mut self, text: &str) -> TransactionId {
         let ranges: Vec<Range<usize>> = self.selections.iter().map(Selection::range).collect();
@@ -1233,25 +1261,7 @@ fn char_class(c: char) -> u8 {
 /// original line had, so a CRLF file stays CRLF, a mixed file keeps its terminator positions and
 /// the trailing final-newline state is kept exactly. An empty input is returned unchanged.
 pub fn sort_text_lines(text: &str, descending: bool) -> String {
-    // Split into line contents and their terminators (`"\n"`, `"\r\n"` or `""` for the last line).
-    let mut lines: Vec<&str> = Vec::new();
-    let mut ends: Vec<&str> = Vec::new();
-    let mut rest = text;
-    while let Some(newline) = rest.find('\n') {
-        let mut content_end = newline;
-        if content_end > 0 && rest.as_bytes()[content_end - 1] == b'\r' {
-            content_end -= 1;
-        }
-        lines.push(&rest[..content_end]);
-        ends.push(&rest[content_end..newline + 1]);
-        rest = &rest[newline + 1..];
-    }
-    // A final line without a terminator (a text ending in `\n` has none — its last element is
-    // already consumed above).
-    if !rest.is_empty() {
-        lines.push(rest);
-        ends.push("");
-    }
+    let (lines, ends) = lines_with_ends(text);
     // Stable sort by content: strict byte order, ties keep their original order.
     let mut order: Vec<usize> = (0..lines.len()).collect();
     order.sort_by(|&a, &b| {
@@ -1268,6 +1278,105 @@ pub fn sort_text_lines(text: &str, descending: bool) -> String {
         sorted.push_str(ends[position]);
     }
     sorted
+}
+
+/// The ⌘. LINES utilities (each one ⌘. row). All operate on line *contents*; terminators and
+/// the trailing final-newline state are preserved (see [`map_text_lines`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LineUtility {
+    /// Keep the first of every run of equal lines.
+    Dedupe,
+    /// Reverse the line order.
+    Reverse,
+    /// Strip trailing whitespace from every line.
+    TrimTrailing,
+    /// Drop every line that is empty or whitespace-only.
+    RemoveBlank,
+    /// Prefix every line with a right-aligned `N. ` counter.
+    Number,
+}
+
+/// Apply a [`LineUtility`] to `text`. Each output line keeps **its own** terminator, so CRLF
+/// stays CRLF wherever it was, a file ending without a final newline still does, and
+/// `RemoveBlank`'s survivors rejoin naturally ("a\n\nb" → "a\nb"). An empty input is returned
+/// unchanged. (Whole-file `Sort` uses [`sort_text_lines`], which preserves terminators by
+/// *position* instead — the right rule for a reorder, not for utilities that drop lines.)
+pub fn map_text_lines(text: &str, utility: LineUtility) -> String {
+    let (lines, ends) = lines_with_ends(text);
+    let pairs: Vec<(&str, &str)> = lines.into_iter().zip(ends.iter().copied()).collect();
+    let kept: Vec<(String, &str)> = match utility {
+        LineUtility::Dedupe => {
+            let mut seen: Vec<&str> = Vec::new();
+            let mut kept = Vec::with_capacity(pairs.len());
+            for (line, end) in pairs {
+                if seen.contains(&line) {
+                    continue;
+                }
+                seen.push(line);
+                kept.push((line.to_string(), end));
+            }
+            kept
+        }
+        LineUtility::Reverse => {
+            // A reorder keeps terminators by **position** (like `sort_text_lines`): the last
+            // output line must inherit the input's final-newline state, or lines would merge.
+            let mut contents: Vec<String> = pairs
+                .into_iter()
+                .rev()
+                .map(|(line, _)| line.to_string())
+                .collect();
+            ends.iter()
+                .zip(contents.drain(..))
+                .map(|(end, line)| (line, *end))
+                .collect()
+        }
+        LineUtility::TrimTrailing => pairs
+            .into_iter()
+            .map(|(line, end)| (line.trim_end().to_string(), end))
+            .collect(),
+        LineUtility::RemoveBlank => pairs
+            .into_iter()
+            .filter(|(line, _)| !line.trim().is_empty())
+            .map(|(line, end)| (line.to_string(), end))
+            .collect(),
+        LineUtility::Number => {
+            let width = pairs.len().to_string().len();
+            pairs
+                .into_iter()
+                .enumerate()
+                .map(|(index, (line, end))| (format!("{:>width$}. {line}", index + 1), end))
+                .collect()
+        }
+    };
+    let mut mapped = String::with_capacity(text.len());
+    for (line, end) in kept {
+        mapped.push_str(&line);
+        mapped.push_str(end);
+    }
+    mapped
+}
+
+/// Split `text` into line contents and their terminators (`"\n"`, `"\r\n"` or `""` for a final
+/// line without one). A text ending in `\n` has no extra element — the last consumed line
+/// carries the terminator. Shared by [`sort_text_lines`] and [`map_text_lines`].
+fn lines_with_ends(text: &str) -> (Vec<&str>, Vec<&str>) {
+    let mut lines: Vec<&str> = Vec::new();
+    let mut ends: Vec<&str> = Vec::new();
+    let mut rest = text;
+    while let Some(newline) = rest.find('\n') {
+        let mut content_end = newline;
+        if content_end > 0 && rest.as_bytes()[content_end - 1] == b'\r' {
+            content_end -= 1;
+        }
+        lines.push(&rest[..content_end]);
+        ends.push(&rest[content_end..newline + 1]);
+        rest = &rest[newline + 1..];
+    }
+    if !rest.is_empty() {
+        lines.push(rest);
+        ends.push("");
+    }
+    (lines, ends)
 }
 
 /// Classification for automatic bracket/quote pairing (M10 gesture). Pure logic, so it is testable.
@@ -1672,6 +1781,105 @@ mod tests {
         assert_eq!(buffer.text(), "c\nb\na\n");
         buffer.undo();
         assert_eq!(buffer.text(), "a\nb\nc\n");
+    }
+
+    // ── ⌘. LINES utilities (map_text_lines / transform_line_range) ──
+
+    #[test]
+    fn map_text_lines_dedupe_keeps_first() {
+        assert_eq!(
+            map_text_lines("b\na\nb\na\nc\n", LineUtility::Dedupe),
+            "b\na\nc\n"
+        );
+        // Without a final newline the result still has none.
+        assert_eq!(map_text_lines("b\na\nb\n", LineUtility::Dedupe), "b\na\n");
+        // Trivia: unique lines and an empty input are unchanged.
+        assert_eq!(map_text_lines("a\nb\n", LineUtility::Dedupe), "a\nb\n");
+        assert_eq!(map_text_lines("", LineUtility::Dedupe), "");
+    }
+
+    #[test]
+    fn map_text_lines_reverse_keeps_terminators_by_position() {
+        // Like sort: position 1's terminator stays at position 1, and the text still ends
+        // without a newline.
+        assert_eq!(
+            map_text_lines("1\n2\r\n3", LineUtility::Reverse),
+            "3\n2\r\n1"
+        );
+        assert_eq!(map_text_lines("a\nb\n", LineUtility::Reverse), "b\na\n");
+    }
+
+    #[test]
+    fn map_text_lines_trim_trailing_and_remove_blank() {
+        assert_eq!(
+            map_text_lines("x  \t\ny\n\t\n", LineUtility::TrimTrailing),
+            "x\ny\n\n",
+            "trailing spaces/tabs trimmed; a whitespace-only line becomes empty"
+        );
+        assert_eq!(
+            map_text_lines("a\n\nb\n   \nc", LineUtility::RemoveBlank),
+            "a\nb\nc",
+            "empty and whitespace-only lines drop, final-newline state kept"
+        );
+        // Removing the only content leaves nothing (no stray terminator).
+        assert_eq!(map_text_lines("\n\n", LineUtility::RemoveBlank), "");
+    }
+
+    #[test]
+    fn map_text_lines_number_right_aligns() {
+        assert_eq!(
+            map_text_lines("x\ny\nz\n", LineUtility::Number),
+            "1. x\n2. y\n3. z\n"
+        );
+        // Ten lines pad the counter to a common width.
+        let ten = "l\n".repeat(10);
+        let numbered = map_text_lines(&ten, LineUtility::Number);
+        assert!(numbered.starts_with(" 1. l\n"), "{numbered}");
+        assert!(numbered.contains("10. l\n"), "{numbered}");
+    }
+
+    #[test]
+    fn transform_line_range_expands_to_whole_lines() {
+        let mut buffer = Buffer::from_str("aa\nbb\ncc\ndd\n");
+        // "b" and half of "cc" selected: the whole lines 2–3 transform.
+        assert!(buffer.transform_line_range(3..7, LineUtility::Reverse));
+        assert_eq!(buffer.text(), "aa\ncc\nbb\ndd\n");
+        // A caret inside a line maps just that line (whole-file is the caller's choice).
+        let mut buffer = Buffer::from_str("a\nb\nc\n");
+        assert!(buffer.transform_line_range(2..2, LineUtility::Number));
+        assert_eq!(buffer.text(), "a\n1. b\nc\n");
+        // The full length is the whole file.
+        let len = buffer.len_bytes();
+        assert!(buffer.transform_line_range(0..len, LineUtility::Number));
+        assert_eq!(buffer.text(), "1. a\n2. 1. b\n3. c\n");
+        buffer.undo();
+        buffer.undo();
+        assert_eq!(buffer.text(), "a\nb\nc\n");
+    }
+
+    #[test]
+    fn transform_line_range_one_undo_and_noop() {
+        let mut buffer = Buffer::from_str("a\na\nb\n");
+        assert!(buffer.transform_line_range(0..6, LineUtility::Dedupe));
+        assert_eq!(buffer.text(), "a\nb\n");
+        assert!(buffer.is_dirty());
+        buffer.undo();
+        assert_eq!(buffer.text(), "a\na\nb\n");
+        // Nothing to trim → no transaction, not dirty.
+        let mut clean = Buffer::from_str("a\nb\n");
+        assert!(!clean.transform_line_range(0..4, LineUtility::TrimTrailing));
+        assert!(!clean.is_dirty());
+        // Read-only refuses.
+        clean.set_read_only(true);
+        assert!(!clean.transform_line_range(0..4, LineUtility::Dedupe));
+    }
+
+    #[test]
+    fn transform_line_range_is_clipped_to_char_boundaries() {
+        // "öé \nff\n" — a range cut mid-char still lands on whole lines and trims line 1.
+        let mut buffer = Buffer::from_str("öé \nff\n");
+        assert!(buffer.transform_line_range(2..4, LineUtility::TrimTrailing));
+        assert_eq!(buffer.text(), "öé\nff\n");
     }
 
     #[test]

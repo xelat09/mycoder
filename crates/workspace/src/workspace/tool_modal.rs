@@ -13,7 +13,8 @@
 //! The transformations themselves are pure functions in [`crate::workspace::text_tools`].
 
 use crate::workspace::text_tools::{
-    self, JwtAlg, JwtDecoded, JwtKeys, JwtSignature, JwtValidity, RegexFlags,
+    self, ConfigFormat, ConverterFamily, JwtAlg, JwtDecoded, JwtKeys, JwtSignature, JwtValidity,
+    RegexFlags, UuidVersion,
 };
 use crate::workspace::*;
 
@@ -26,6 +27,14 @@ pub(crate) enum ToolKind {
     Jwt,
     Regex,
     Timestamp,
+    /// UUID generator (v4 random / v7 time-ordered): one output pane and a Generate button.
+    Uuid,
+    /// JSON ↔ YAML ↔ TOML: parse in any format, emit as the chip-selected target.
+    Convert,
+    /// Number base / data size / color converters (family chips pick the converter).
+    Converters,
+    /// 5-field cron explainer: meaning + the next runs.
+    Cron,
 }
 
 impl ToolKind {
@@ -38,6 +47,10 @@ impl ToolKind {
             Self::Jwt => "tools.title_jwt",
             Self::Regex => "tools.title_regex",
             Self::Timestamp => "tools.title_timestamp",
+            Self::Uuid => "tools.title_uuid",
+            Self::Convert => "tools.title_convert",
+            Self::Converters => "tools.title_converters",
+            Self::Cron => "tools.title_cron",
         }
     }
 
@@ -50,16 +63,26 @@ impl ToolKind {
             Self::Jwt => "tools.hint_jwt",
             Self::Regex => "tools.hint_regex",
             Self::Timestamp => "tools.hint_timestamp",
+            Self::Uuid => "tools.hint_uuid",
+            Self::Convert => "tools.hint_convert",
+            Self::Converters => "tools.hint_converters",
+            Self::Cron => "tools.hint_cron",
         }
     }
 
     /// The direction chips this tool shows (in display order). JWT has none: it is a live
-    /// two-way editor.
+    /// two-way editor; the newer tools pick their mode through dedicated chips instead.
     fn directions(self) -> &'static [ToolDirection] {
         match self {
             Self::Base64 | Self::Url => &[ToolDirection::Encode, ToolDirection::Decode],
             Self::Json => &[ToolDirection::Format, ToolDirection::Minify],
-            Self::Jwt | Self::Regex | Self::Timestamp => &[],
+            Self::Jwt
+            | Self::Regex
+            | Self::Timestamp
+            | Self::Uuid
+            | Self::Convert
+            | Self::Converters
+            | Self::Cron => &[],
         }
     }
 }
@@ -71,6 +94,46 @@ pub(crate) enum ToolDirection {
     Decode,
     Format,
     Minify,
+}
+
+/// One toolbar option chip (shared look for direction / version / count / target / family
+/// chips). `set` applies the chip's value; `label` is already resolved text (i18n where it is
+/// a word, raw where it is a technical token like `v4`).
+fn toolbar_chip<V: Copy + PartialEq + 'static>(
+    id: &'static str,
+    label: SharedString,
+    value: V,
+    current: V,
+    tooltip: Option<SharedString>,
+    theme: &Theme,
+    set: fn(&mut ToolModal, V, &mut Context<ToolModal>),
+    cx: &Context<ToolModal>,
+) -> gpui::AnyElement {
+    let active = value == current;
+    let chip = div()
+        .id(id)
+        .flex_none()
+        .px(px(10.))
+        .h(px(26.))
+        .flex()
+        .items_center()
+        .rounded(px(6.))
+        .text_size(px(12.))
+        .cursor_pointer()
+        .text_color(if active { theme.fg0 } else { theme.fg2 })
+        .when(active, |chip| chip.bg(theme.bg3))
+        .when(!active, |chip| {
+            chip.hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+        })
+        .when_some(tooltip, |chip, tooltip| {
+            chip.tooltip(Tooltip::text(tooltip, theme.clone()))
+        })
+        .child(label)
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _, _window, cx| set(this, value, cx)),
+        );
+    chip.into_any_element()
 }
 
 impl ToolDirection {
@@ -94,10 +157,15 @@ enum JwtSource {
 
 /// How long the Copy button shows "Copied ✓" after a copy.
 const COPY_FEEDBACK_MS: u64 = 1400;
+/// How many upcoming runs the cron explainer lists.
+const CRON_RUNS_SHOWN: usize = 5;
+/// How many UUIDs the count chips offer.
+const UUID_COUNTS: [usize; 3] = [1, 5, 10];
 /// Output pane height per tool (the input pane uses the same height for symmetry).
 fn pane_height(kind: ToolKind) -> gpui::Pixels {
     match kind {
         ToolKind::Jwt => px(300.),
+        ToolKind::Uuid => px(180.),
         _ => px(220.),
     }
 }
@@ -146,6 +214,13 @@ pub(crate) struct ToolModal {
     /// JWT: the read-only time-claims pane.
     jwt_dates: Option<Entity<EditorView>>,
     alg: JwtAlg,
+    /// UUID tool: which version to generate and how many.
+    uuid_version: UuidVersion,
+    uuid_count: usize,
+    /// Convert tool: the format the input is emitted as (the source is auto-detected).
+    config_target: ConfigFormat,
+    /// Converters tool: which converter family the input pane feeds.
+    family: ConverterFamily,
     /// `Some(generation)` while the Copy button shows "Copied ✓".
     copied: Option<u32>,
     copy_gen: u32,
@@ -344,6 +419,10 @@ impl ToolModal {
             header_version: 0,
             jwt_dates,
             alg: JwtAlg::Hs256,
+            uuid_version: UuidVersion::V4,
+            uuid_count: 5,
+            config_target: ConfigFormat::Yaml,
+            family: ConverterFamily::Base,
             copied: None,
             copy_gen: 0,
             _subscriptions: Vec::new(),
@@ -435,6 +514,7 @@ impl ToolModal {
         let mut decoded = None;
         let mut regex_ranges = Vec::new();
         let mut regex_total = 0;
+        let mut detected_format: Option<ConfigFormat> = None;
         // `None` = no input yet (hint status, empty output).
         let output: Option<Result<String, String>> = match self.kind {
             ToolKind::Base64 if input.is_empty() => None,
@@ -472,6 +552,27 @@ impl ToolModal {
             },
             // Empty input means "now" (a fresh conversion is shown immediately).
             ToolKind::Timestamp => Some(text_tools::timestamp_convert(&input)),
+            // The generator is never blank: a fresh batch is produced on open and every
+            // Generate press (the input pane is not shown for this tool).
+            ToolKind::Uuid => Some(Ok(text_tools::uuid_generate(
+                self.uuid_version,
+                self.uuid_count,
+            ))),
+            ToolKind::Convert if input.is_empty() => None,
+            ToolKind::Convert => Some(text_tools::convert_config(&input, self.config_target).map(
+                |(text, detected)| {
+                    detected_format = Some(detected);
+                    text
+                },
+            )),
+            ToolKind::Converters if input.is_empty() => None,
+            ToolKind::Converters => Some(match self.family {
+                ConverterFamily::Base => text_tools::convert_number_base(&input),
+                ConverterFamily::Size => text_tools::convert_data_size(&input),
+                ConverterFamily::Color => text_tools::convert_color(&input),
+            }),
+            ToolKind::Cron if input.is_empty() => None,
+            ToolKind::Cron => Some(text_tools::cron_explain(&input, CRON_RUNS_SHOWN)),
         };
 
         let (result, status): (Result<String, String>, String) = match output {
@@ -491,6 +592,17 @@ impl ToolModal {
                     ToolKind::Timestamp if input.trim().is_empty() => {
                         i18n::t!("tools.status_now")
                     }
+                    ToolKind::Uuid => {
+                        i18n::t!("tools.status_generated", "count" => self.uuid_count)
+                    }
+                    ToolKind::Convert => i18n::t!(
+                        "tools.status_convert",
+                        "format" => detected_format
+                            .map(ConfigFormat::as_str)
+                            .unwrap_or_default(),
+                        "in" => input.chars().count(),
+                        "out" => text.chars().count()
+                    ),
                     _ => i18n::t!(
                         "tools.status_chars",
                         "in" => input.chars().count(),
@@ -634,6 +746,37 @@ impl ToolModal {
         }
     }
 
+    /// UUID tool chips: version and batch size (each regenerates).
+    fn set_uuid_version(&mut self, version: UuidVersion, cx: &mut Context<Self>) {
+        if self.uuid_version != version {
+            self.uuid_version = version;
+            self.recompute(cx);
+        }
+    }
+
+    fn set_uuid_count(&mut self, count: usize, cx: &mut Context<Self>) {
+        if self.uuid_count != count {
+            self.uuid_count = count;
+            self.recompute(cx);
+        }
+    }
+
+    /// Convert tool chip: the output format (the source is auto-detected).
+    fn set_config_target(&mut self, target: ConfigFormat, cx: &mut Context<Self>) {
+        if self.config_target != target {
+            self.config_target = target;
+            self.recompute(cx);
+        }
+    }
+
+    /// Converters tool chip: which converter the input feeds.
+    fn set_family(&mut self, family: ConverterFamily, cx: &mut Context<Self>) {
+        if self.family != family {
+            self.family = family;
+            self.recompute(cx);
+        }
+    }
+
     /// Regex flag chip click.
     fn toggle_flag(&mut self, flag: RegexToggle, cx: &mut Context<Self>) {
         let flags = &mut self.flags;
@@ -652,6 +795,11 @@ impl ToolModal {
             self.secret_base64 = on;
             self.recompute(cx);
         }
+    }
+
+    /// UUID tool: a fresh batch (same version and count).
+    fn regenerate(&mut self, cx: &mut Context<Self>) {
+        self.recompute(cx);
     }
 
     /// Copy button (the modal stays open).
@@ -836,6 +984,75 @@ impl Render for ToolModal {
                         )
                 });
             toolbar = toolbar.children(chips);
+        }
+        // Option chips for the newer tools (each click recomputes; technical labels stay raw).
+        match kind {
+            ToolKind::Uuid => {
+                for (version, id, label, tip) in [
+                    (UuidVersion::V4, "uuid-v4", "v4", "tools.tip_uuid_v4"),
+                    (UuidVersion::V7, "uuid-v7", "v7", "tools.tip_uuid_v7"),
+                ] {
+                    toolbar = toolbar.child(toolbar_chip(
+                        id,
+                        SharedString::from(label),
+                        version,
+                        self.uuid_version,
+                        Some(SharedString::from(i18n::t!(tip))),
+                        &theme,
+                        Self::set_uuid_version,
+                        cx,
+                    ));
+                }
+                for count in UUID_COUNTS {
+                    toolbar = toolbar.child(toolbar_chip(
+                        "uuid-count",
+                        SharedString::from(count.to_string()),
+                        count,
+                        self.uuid_count,
+                        None,
+                        &theme,
+                        Self::set_uuid_count,
+                        cx,
+                    ));
+                }
+            }
+            ToolKind::Convert => {
+                for (target, id, label) in [
+                    (ConfigFormat::Json, "target-json", "JSON"),
+                    (ConfigFormat::Yaml, "target-yaml", "YAML"),
+                    (ConfigFormat::Toml, "target-toml", "TOML"),
+                ] {
+                    toolbar = toolbar.child(toolbar_chip(
+                        id,
+                        SharedString::from(label),
+                        target,
+                        self.config_target,
+                        None,
+                        &theme,
+                        Self::set_config_target,
+                        cx,
+                    ));
+                }
+            }
+            ToolKind::Converters => {
+                for (family, id, label_key) in [
+                    (ConverterFamily::Base, "family-base", "tools.family_base"),
+                    (ConverterFamily::Size, "family-size", "tools.family_size"),
+                    (ConverterFamily::Color, "family-color", "tools.family_color"),
+                ] {
+                    toolbar = toolbar.child(toolbar_chip(
+                        id,
+                        SharedString::from(i18n::t!(label_key)),
+                        family,
+                        self.family,
+                        None,
+                        &theme,
+                        Self::set_family,
+                        cx,
+                    ));
+                }
+            }
+            _ => {}
         }
         toolbar = toolbar.child(div().flex_1());
         let hint = i18n::t!(kind.hint_key());
@@ -1107,6 +1324,13 @@ impl Render for ToolModal {
                         ))
                     }),
             )
+        } else if kind == ToolKind::Uuid {
+            // A generator has no input: one output pane across the whole card.
+            div().flex().min_h_0().child(pane(
+                SharedString::from(i18n::t!(output_label)),
+                output_editor,
+                pane_height,
+            ))
         } else {
             div()
                 .flex()
@@ -1198,8 +1422,12 @@ impl Render for ToolModal {
                     .child(SharedString::from(self.status.clone())),
             );
         }
-        // ⇄ use result as input (every tool except JWT, which edits both sides live).
-        if kind != ToolKind::Jwt && self.result.as_ref().is_ok_and(|text| !text.is_empty()) {
+        // ⇄ use result as input (every tool except JWT, which edits both sides live, and
+        // UUID, whose input pane is not shown).
+        if kind != ToolKind::Jwt
+            && kind != ToolKind::Uuid
+            && self.result.as_ref().is_ok_and(|text| !text.is_empty())
+        {
             footer = footer.child(
                 div()
                     .id("tool-use-output")
@@ -1223,6 +1451,31 @@ impl Render for ToolModal {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, _window, cx| this.use_output_as_input(cx)),
+                    ),
+            );
+        }
+        // Generate (UUID only): a fresh batch with the current version and count.
+        if kind == ToolKind::Uuid {
+            footer = footer.child(
+                div()
+                    .id("tool-generate")
+                    .flex_none()
+                    .h(px(28.))
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .text_size(px(12.))
+                    .text_color(theme.fg1)
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                    .tooltip(Tooltip::text(i18n::t!("tools.tip_generate"), theme.clone()))
+                    .child(SharedString::from(i18n::t!("tools.generate")))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _window, cx| this.regenerate(cx)),
                     ),
             );
         }
@@ -1565,6 +1818,128 @@ mod tests {
             modal.set_direction(ToolDirection::Decode, cx);
             assert_eq!(modal.result, Ok("hello".to_string()));
         });
+    }
+
+    #[gpui::test]
+    fn uuid_modal_generates_and_regenerates(cx: &mut gpui::TestAppContext) {
+        let modal = modal(cx, ToolKind::Uuid, "");
+        modal.update(cx, |modal, cx| {
+            // Open with an empty input: five fresh v4 UUIDs (the default count), never blank.
+            let first = modal.result.as_ref().unwrap().clone();
+            assert_eq!(first.lines().count(), 5);
+            let parsed = uuid::Uuid::parse_str(first.lines().next().unwrap()).unwrap();
+            assert_eq!(parsed.get_version_num(), 4);
+            assert_eq!(
+                modal.status,
+                i18n::t!("tools.status_generated", "count" => 5)
+            );
+            // The chips switch version and count; each change regenerates.
+            modal.set_uuid_count(1, cx);
+            assert_eq!(modal.result.as_ref().unwrap().lines().count(), 1);
+            modal.set_uuid_version(UuidVersion::V7, cx);
+            let parsed = uuid::Uuid::parse_str(modal.result.as_ref().unwrap()).unwrap();
+            assert_eq!(parsed.get_version_num(), 7);
+            // Generate makes a fresh batch (v7 carries a millisecond timestamp — force one).
+            modal.set_uuid_version(UuidVersion::V4, cx);
+            let before = modal.result.as_ref().unwrap().clone();
+            modal.regenerate(cx);
+            assert_ne!(
+                modal.result.as_ref().unwrap(),
+                &before,
+                "a new random batch"
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn convert_modal_detects_and_switches_target(cx: &mut gpui::TestAppContext) {
+        let modal = modal(cx, ToolKind::Convert, r#"{"name": "app", "n": 3}"#);
+        modal.update(cx, |modal, _cx| {
+            // JSON input, YAML target by default: the output is YAML.
+            let result = modal.result.as_ref().unwrap();
+            assert!(result.contains("name: app"), "{result}");
+            assert!(modal.status.starts_with("JSON:"), "{}", modal.status);
+        });
+        modal.update(cx, |modal, cx| {
+            // Switch the target chip to TOML.
+            modal.set_config_target(ConfigFormat::Toml, cx);
+            assert!(modal.result.as_ref().unwrap().contains("name = \"app\""));
+            // ⇄ chains: the TOML result becomes the input (still detected as TOML).
+            modal.use_output_as_input(cx);
+            assert!(modal.status.starts_with("TOML:"), "{}", modal.status);
+            // Garbage is an inline error.
+            modal.set_config_target(ConfigFormat::Json, cx);
+            modal
+                .input
+                .update(cx, |input, cx| input.replace_all_text("::: nope :::", cx));
+            modal.on_editor_changed(modal.input.clone(), cx);
+            assert!(modal.result.is_err());
+        });
+    }
+
+    #[gpui::test]
+    fn converters_modal_families(cx: &mut gpui::TestAppContext) {
+        let modal = modal(cx, ToolKind::Converters, "0xff");
+        modal.update(cx, |modal, _cx| {
+            // Number base by default.
+            let result = modal.result.as_ref().unwrap();
+            assert!(result.starts_with("DEC: 255\nHEX: 0xff"), "{result}");
+        });
+        modal.update(cx, |modal, cx| {
+            // Data size family: "xff" reads as a unit, so 0xff errors as a bad unit.
+            modal.set_family(ConverterFamily::Size, cx);
+            assert!(modal.result.as_ref().unwrap_err().contains("not a unit"));
+            modal
+                .input
+                .update(cx, |input, cx| input.replace_all_text("1536", cx));
+            modal.on_editor_changed(modal.input.clone(), cx);
+            assert!(modal.result.as_ref().unwrap().contains("1.5 KiB"));
+            // Color family.
+            modal.set_family(ConverterFamily::Color, cx);
+            modal
+                .input
+                .update(cx, |input, cx| input.replace_all_text("#f00", cx));
+            modal.on_editor_changed(modal.input.clone(), cx);
+            assert!(modal.result.as_ref().unwrap().contains("HEX:  #ff0000"));
+        });
+    }
+
+    #[gpui::test]
+    fn cron_modal_explains_and_reports_never_matches(cx: &mut gpui::TestAppContext) {
+        let modal = modal(cx, ToolKind::Cron, "*/10 * * * *");
+        modal.update(cx, |modal, _cx| {
+            let result = modal.result.as_ref().unwrap();
+            assert!(result.starts_with("Meaning: Every 10 minutes"), "{result}");
+            assert!(result.contains("Next runs (local):"));
+        });
+        modal.update(cx, |modal, cx| {
+            modal
+                .input
+                .update(cx, |input, cx| input.replace_all_text("0 0 31 2 *", cx));
+            modal.on_editor_changed(modal.input.clone(), cx);
+            let error = modal.result.as_ref().unwrap_err();
+            assert!(error.contains("never matches"), "{error}");
+        });
+    }
+
+    /// The new tool layouts render: UUID (single output pane), Converters and Cron (two panes
+    /// with option chips).
+    #[gpui::test]
+    fn new_tool_modals_render(cx: &mut gpui::TestAppContext) {
+        for kind in [ToolKind::Uuid, ToolKind::Converters, ToolKind::Cron] {
+            let prefill = match kind {
+                ToolKind::Uuid => String::new(),
+                ToolKind::Converters => "0xff".to_string(),
+                _ => "*/5 * * * *".to_string(),
+            };
+            let (modal, cx) = cx.add_window_view(|_, cx| {
+                ToolModal::new(kind, prefill, Theme::dark(), gpui::red(), cx)
+            });
+            modal.update_in(cx, |modal, _window, _cx| {
+                assert!(modal.result.is_ok(), "{:?}", modal.result);
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
     }
 
     /// The prefill is the selected text, and a huge selection is truncated (it must not

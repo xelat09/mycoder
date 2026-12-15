@@ -291,7 +291,6 @@ pub const DEFAULT_KEYMAP_JSON: &str = r#"[
       "cmd-enter": "agent::SubmitPrompt",
       "f12": "workspace::GoToDefinition",
       "f2": "workspace::Rename",
-      "cmd-.": "workspace::CodeActions",
       "shift-f12": "workspace::FindReferences",
       "cmd-shift-o": "workspace::OutlineSymbols",
       "cmd-t": "workspace::WorkspaceSymbols",
@@ -429,6 +428,7 @@ pub const DEFAULT_KEYMAP_JSON: &str = r#"[
     "bindings": {
       "cmd-p": "workspace::FileFinder",
       "cmd-shift-p": "workspace::CommandPalette",
+      "cmd-.": "workspace::CodeActions",
       "cmd-k cmd-s": "workspace::ShortcutSheet",
       "cmd-o": "workspace::ProjectSwitcher",
       "cmd-f": "workspace::BufferSearch",

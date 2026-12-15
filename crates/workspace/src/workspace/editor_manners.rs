@@ -167,31 +167,58 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let quoted = self.active_editor().and_then(|editor| {
-            let editor = editor.read(cx);
-            let path = editor.buffer().path()?.to_path_buf();
-            let (start, end) = editor.primary_line_range();
-            let snapshot = editor.buffer().snapshot();
-            // Reading one line past the cap tells us there is more (without duplicating a whole long range).
-            let lines: Vec<String> = (start..=end)
-                .take(QUOTE_MAX_LINES + 1)
-                .map(|line| snapshot.line_text(line - 1))
-                .collect();
-            Some((path, start, end, lines))
-        });
-        let Some((path, start, end, lines)) = quoted else {
+        let Some(quote) = self.selection_quote(cx) else {
             let color = self.accent();
             self.push_toast(i18n::t!("tabs.quote_no_file").into(), color, cx);
             return;
         };
+        self.deliver_quote(&quote, window, cx);
+    }
+
+    /// ⌘. "Ask Agent" rows: the selection is quoted into the current thread's composer under a
+    /// ready-made instruction ("Explain what this code does:"), and focus moves to the
+    /// composer. **Do not send** — the user reviews the prompt first.
+    pub(crate) fn ask_agent_about_selection(
+        &mut self,
+        ask: AgentAsk,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(quote) = self.selection_quote(cx) else {
+            let color = self.accent();
+            self.push_toast(i18n::t!("tabs.quote_no_file").into(), color, cx);
+            return;
+        };
+        let prompt = i18n::t!(ask.prompt_key());
+        self.deliver_quote(&format!("{prompt}\n{quote}"), window, cx);
+    }
+
+    /// The `path:10-14` + excerpt quote of the selected lines (or the caret's line),
+    /// `None` when the active editor has no file.
+    fn selection_quote(&self, cx: &App) -> Option<String> {
+        let editor = self.active_editor()?;
+        let editor = editor.read(cx);
+        let path = editor.buffer().path()?.to_path_buf();
+        let (start, end) = editor.primary_line_range();
+        let snapshot = editor.buffer().snapshot();
+        // Reading one line past the cap tells us there is more (without duplicating a whole long range).
+        let lines: Vec<String> = (start..=end)
+            .take(QUOTE_MAX_LINES + 1)
+            .map(|line| snapshot.line_text(line - 1))
+            .collect();
         let relative = self
             .active_slot()
             .and_then(|slot| path.strip_prefix(slot.worktree.root()).ok())
             .map(Path::to_path_buf)
             .unwrap_or_else(|| path.clone());
-        let quote = quote_lines(&relative, start, end, &lines);
+        Some(quote_lines(&relative, start, end, &lines))
+    }
+
+    /// Append a quote to the Agent panel composer and move focus there (an empty line below
+    /// the quote, ready for a note — a human sends it).
+    fn deliver_quote(&mut self, quote: &str, window: &mut Window, cx: &mut Context<Self>) {
         let panel = self.agent_panel.clone();
-        panel.update(cx, |panel, cx| panel.append_quote_to_composer(&quote, cx));
+        panel.update(cx, |panel, cx| panel.append_quote_to_composer(quote, cx));
         self.chat_mode();
         self.select_surface(SurfaceSelection::Agent);
         panel.update(cx, |panel, cx| panel.focus_composer(window, cx));

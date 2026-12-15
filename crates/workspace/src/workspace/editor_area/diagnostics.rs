@@ -1,5 +1,6 @@
 use super::{WorkspaceSymbolKey, WorkspaceSymbolRows};
 use crate::workspace::*;
+use editor_core::LineUtility;
 
 /// Placeholder row shown while the workspace-symbol server is starting/indexing.
 /// It has no matching location, so confirming it is a no-op.
@@ -23,7 +24,8 @@ const WORKSPACE_SYMBOL_CACHE_LIMIT: usize = 32;
 const MAX_SORT_BYTES: usize = 8 * 1024 * 1024;
 
 /// Local (LSP-independent) rows of the ⌘. popup, in display order. TRANSFORM rows need a
-/// selection, LINES/TOOLS rows are always available; a read-only tab shows only TOOLS.
+/// selection, LINES/TOOLS/AGENT rows are always available; a read-only tab hides the
+/// buffer-editing sections.
 fn local_code_action_rows(has_selection: bool, can_edit: bool) -> Vec<CodeActionRow> {
     let mut rows = Vec::new();
     if can_edit {
@@ -35,6 +37,11 @@ fn local_code_action_rows(has_selection: bool, can_edit: bool) -> Vec<CodeAction
         rows.push(CodeActionRow::Header("tools.section_lines"));
         rows.push(CodeActionRow::Local(LocalAction::SortAsc));
         rows.push(CodeActionRow::Local(LocalAction::SortDesc));
+        rows.push(CodeActionRow::Local(LocalAction::DedupeLines));
+        rows.push(CodeActionRow::Local(LocalAction::ReverseLines));
+        rows.push(CodeActionRow::Local(LocalAction::TrimTrailing));
+        rows.push(CodeActionRow::Local(LocalAction::RemoveBlankLines));
+        rows.push(CodeActionRow::Local(LocalAction::NumberLines));
     }
     rows.push(CodeActionRow::Header("tools.section_tools"));
     for kind in [
@@ -44,8 +51,18 @@ fn local_code_action_rows(has_selection: bool, can_edit: bool) -> Vec<CodeAction
         ToolKind::Json,
         ToolKind::Regex,
         ToolKind::Timestamp,
+        ToolKind::Uuid,
+        ToolKind::Convert,
+        ToolKind::Converters,
+        ToolKind::Cron,
     ] {
         rows.push(CodeActionRow::Local(LocalAction::Tool(kind)));
+    }
+    // Ask Agent: quote the selection into a thread with a ready-made instruction. Quoting
+    // never writes to the buffer, so the rows survive in read-only tabs too.
+    rows.push(CodeActionRow::Header("tools.section_agent"));
+    for ask in [AgentAsk::Explain, AgentAsk::Tests, AgentAsk::Refactor] {
+        rows.push(CodeActionRow::Local(LocalAction::Ask(ask)));
     }
     rows
 }
@@ -120,6 +137,20 @@ fn code_action_row_selectable(row: &CodeActionRow) -> bool {
     matches!(row, CodeActionRow::Local(_) | CodeActionRow::Lsp { .. })
 }
 
+/// Scroll the popup list so `row` is visible. The list's children are the "Checking…" row
+/// (while the LSP request is pending) followed by the visible (filtered) rows, so a row's
+/// child index is its position among the visible rows plus that offset.
+fn scroll_code_action_row_into_view(state: &CodeActionsState, row: usize) {
+    if let Some(position) = visible_code_action_rows(state)
+        .iter()
+        .position(|&visible| visible == row)
+    {
+        state
+            .scroll
+            .scroll_to_item(position + usize::from(state.lsp_pending));
+    }
+}
+
 /// First selectable row among the visible (filtered) rows.
 fn first_selectable_visible_row(state: &CodeActionsState) -> Option<usize> {
     visible_code_action_rows(state)
@@ -172,6 +203,9 @@ fn merge_code_action_items(
     // local row so Enter has a target.
     if state.selected.is_none() && state.query.is_empty() {
         state.selected = first_selectable_visible_row(state);
+    }
+    if let Some(selected) = state.selected {
+        scroll_code_action_row_into_view(state, selected);
     }
 }
 
@@ -617,35 +651,43 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(editor) = self.active_editor() else {
+        // The binding is global (any focus — editor, terminal, agent thread), so ⌘. toggles:
+        // while the popup is open the keystroke closes it.
+        if self.code_actions.is_some() {
+            self.close_code_actions(window, cx);
             return;
-        };
+        }
         // Popup geometry: anchor below the caret, clamp into the viewport and flip above the
         // caret when the (estimated) list would not fit. Local rows open immediately in any
-        // file — LSP actions are merged asynchronously on top of them.
-        let (position, has_selection, can_edit, lsp_info) = {
-            let view = editor.read(cx);
-            let buffer = view.buffer();
-            let position = view
-                .caret_window_position()
-                .unwrap_or_else(|| point(px(220.), px(180.)));
-            let lsp_info = buffer
-                .path()
-                .filter(|path| language_server_for(path).is_some())
-                .filter(|_| self.lsp_initialized)
-                .map(|path| {
-                    let (line, character) = view.cursor_lsp_position();
-                    (path.to_path_buf(), line, character)
-                });
-            (
-                position,
-                buffer
-                    .selections()
-                    .iter()
-                    .any(|selection| !selection.is_empty()),
-                !buffer.is_read_only(),
-                lsp_info,
-            )
+        // file — LSP actions are merged asynchronously on top of them. Without an editor tab
+        // the popup still opens (TOOLS/AGENT rows; the tools need no file) anchored in the
+        // upper area.
+        let (position, has_selection, can_edit, lsp_info) = match self.active_editor() {
+            Some(editor) => {
+                let view = editor.read(cx);
+                let buffer = view.buffer();
+                let position = view
+                    .caret_window_position()
+                    .unwrap_or_else(|| point(px(220.), px(180.)));
+                let lsp_info = buffer
+                    .path()
+                    .filter(|path| language_server_for(path).is_some())
+                    .filter(|_| self.lsp_initialized)
+                    .map(|path| {
+                        let (line, character) = view.cursor_lsp_position();
+                        (path.to_path_buf(), line, character)
+                    });
+                (
+                    position,
+                    buffer
+                        .selections()
+                        .iter()
+                        .any(|selection| !selection.is_empty()),
+                    !buffer.is_read_only(),
+                    lsp_info,
+                )
+            }
+            None => (point(px(220.), px(180.)), false, false, None),
         };
         let debug = std::env::var_os("MYCODER_LSP_DEBUG").is_some();
         // Pass only diagnostics on the same line in the context (to identify the quickfix
@@ -706,6 +748,8 @@ impl Workspace {
             selected: None,
             interacted: false,
             position,
+            scroll: gpui::ScrollHandle::new(),
+            scrollbar: ui::ScrollbarState::new(),
             focus,
         };
         // With no LSP request the local rows are final: land on the first selectable row.
@@ -808,7 +852,7 @@ impl Workspace {
     }
 
     /// Run a local (LSP-independent) ⌘. row: TRANSFORM edits the selection in place, LINES
-    /// sorts the whole file, TOOLS opens the modal.
+    /// sorts/utilities the (selected) lines, TOOLS opens the modal, AGENT quotes into a thread.
     fn apply_local_action(
         &mut self,
         action: LocalAction,
@@ -845,7 +889,7 @@ impl Workspace {
                 let descending = action == LocalAction::SortDesc;
                 if editor.read(cx).buffer().len_bytes() > MAX_SORT_BYTES {
                     self.push_failure_toast(
-                        SharedString::from(i18n::t!("tools.toast_sort_too_large")),
+                        SharedString::from(i18n::t!("tools.toast_lines_too_large")),
                         None,
                         cx,
                     );
@@ -855,7 +899,39 @@ impl Workspace {
                     view.sort_lines(descending, cx);
                 });
             }
+            LocalAction::DedupeLines
+            | LocalAction::ReverseLines
+            | LocalAction::TrimTrailing
+            | LocalAction::RemoveBlankLines
+            | LocalAction::NumberLines => {
+                let utility = match action {
+                    LocalAction::DedupeLines => LineUtility::Dedupe,
+                    LocalAction::ReverseLines => LineUtility::Reverse,
+                    LocalAction::TrimTrailing => LineUtility::TrimTrailing,
+                    LocalAction::RemoveBlankLines => LineUtility::RemoveBlank,
+                    _ => LineUtility::Number,
+                };
+                // A caret (no selection) maps the whole file — same guard as sort.
+                let has_selection = editor
+                    .read(cx)
+                    .buffer()
+                    .selections()
+                    .iter()
+                    .any(|selection| !selection.is_empty());
+                if !has_selection && editor.read(cx).buffer().len_bytes() > MAX_SORT_BYTES {
+                    self.push_failure_toast(
+                        SharedString::from(i18n::t!("tools.toast_lines_too_large")),
+                        None,
+                        cx,
+                    );
+                    return;
+                }
+                editor.update(cx, |view, cx| {
+                    view.transform_lines(utility, cx);
+                });
+            }
             LocalAction::Tool(kind) => self.open_tool_modal(kind, window, cx),
+            LocalAction::Ask(ask) => self.ask_agent_about_selection(ask, window, cx),
         }
     }
 
@@ -961,6 +1037,9 @@ impl Workspace {
     fn reset_code_action_selection(&mut self, _cx: &mut Context<Self>) {
         if let Some(state) = self.code_actions.as_mut() {
             state.selected = first_selectable_visible_row(state);
+            if let Some(selected) = state.selected {
+                scroll_code_action_row_into_view(state, selected);
+            }
         }
     }
 
@@ -985,6 +1064,7 @@ impl Workspace {
                 None => *selectable.last()?,
             };
             state.selected = Some(next);
+            scroll_code_action_row_into_view(state, next);
             state.interacted = true;
             Some(())
         });
@@ -995,7 +1075,11 @@ impl Workspace {
 
     /// The ⌘. popup: a filter row, section headers and rows (local actions always, LSP actions
     /// merged on top), scrollable, anchored below (or above) the caret. Looks like completion.
-    pub(crate) fn render_code_actions(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    pub(crate) fn render_code_actions(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
         let state = self.code_actions.as_ref()?;
         let theme = self.theme.clone();
         let accent = self.accent();
@@ -1204,6 +1288,8 @@ impl Workspace {
             .id("code-actions-list")
             .max_h(px(280.))
             .overflow_y_scroll()
+            .track_scroll(&state.scroll)
+            .on_scroll(cx.listener(|_, _: &gpui::ScrollEvent, _, cx| cx.notify()))
             .children(rows);
         Some(
             div()
@@ -1234,7 +1320,13 @@ impl Workspace {
                         .blur_radius(px(16.))])
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(query_row)
-                        .child(list),
+                        .child(div().relative().child(list).child(ui::scrollbar(
+                            "code-actions-scrollbar",
+                            ui::ScrollTarget::Div(state.scroll.clone()),
+                            &state.scrollbar,
+                            &theme,
+                            window,
+                        ))),
                 )
                 .into_any_element(),
         )
@@ -1454,8 +1546,45 @@ mod tests {
             rows.iter()
                 .filter(|row| matches!(row, CodeActionRow::Local(LocalAction::Tool(_))))
                 .count(),
-            6,
-            "all six tools"
+            10,
+            "all ten tools"
+        );
+        // The five LINES utilities sit between sort and the TOOLS section.
+        let utilities = rows
+            .iter()
+            .filter(|row| {
+                matches!(
+                    row,
+                    CodeActionRow::Local(
+                        LocalAction::DedupeLines
+                            | LocalAction::ReverseLines
+                            | LocalAction::TrimTrailing
+                            | LocalAction::RemoveBlankLines
+                            | LocalAction::NumberLines
+                    )
+                )
+            })
+            .count();
+        assert_eq!(utilities, 5, "the five line utilities");
+        // Ask Agent closes the menu: three instruction rows, in order, after TOOLS.
+        let asks: Vec<AgentAsk> = rows
+            .iter()
+            .filter_map(|row| match row {
+                CodeActionRow::Local(LocalAction::Ask(ask)) => Some(*ask),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            asks,
+            vec![AgentAsk::Explain, AgentAsk::Tests, AgentAsk::Refactor]
+        );
+        assert!(
+            rows.iter()
+                .position(|row| matches!(row, CodeActionRow::Header("tools.section_agent")))
+                > rows
+                    .iter()
+                    .position(|row| matches!(row, CodeActionRow::Header("tools.section_tools"))),
+            "AGENT is the last section"
         );
         // No selection: the TRANSFORM section is hidden, everything else stays.
         let rows = local_code_action_rows(false, true);
@@ -1465,11 +1594,13 @@ mod tests {
         assert!(rows
             .iter()
             .any(|row| matches!(row, CodeActionRow::Local(LocalAction::SortDesc))));
-        // Read-only tab: only the TOOLS section.
+        // Read-only tab: TOOLS and AGENT (quoting never writes to the buffer).
         let rows = local_code_action_rows(true, false);
         assert!(rows.iter().all(|row| match row {
-            CodeActionRow::Header(key) => *key == "tools.section_tools",
+            CodeActionRow::Header(key) =>
+                *key == "tools.section_tools" || *key == "tools.section_agent",
             CodeActionRow::Local(LocalAction::Tool(_)) => true,
+            CodeActionRow::Local(LocalAction::Ask(_)) => true,
             _ => false,
         }));
     }
@@ -1487,6 +1618,8 @@ mod tests {
             selected: None,
             interacted: false,
             position: point(px(10.), px(10.)),
+            scroll: gpui::ScrollHandle::new(),
+            scrollbar: ui::ScrollbarState::new(),
             focus,
         }
     }

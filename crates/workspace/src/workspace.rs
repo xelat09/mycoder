@@ -768,6 +768,10 @@ pub(crate) struct CodeActionsState {
     interacted: bool,
     /// Popup anchor (caret position, clamped and flipped at open time).
     position: Point<gpui::Pixels>,
+    /// List scroll (the wheel and scrollbar scroll it; ↑↓ keep the selection in view).
+    scroll: gpui::ScrollHandle,
+    /// Auto-hiding scrollbar of the list.
+    scrollbar: ui::ScrollbarState,
     focus: FocusHandle,
 }
 
@@ -790,7 +794,44 @@ pub(crate) enum LocalAction {
     LowerCase,
     SortAsc,
     SortDesc,
+    /// LINES utilities (see [`editor_core::LineUtility`]): a selection maps the whole lines it
+    /// touches, otherwise the whole file.
+    DedupeLines,
+    ReverseLines,
+    TrimTrailing,
+    RemoveBlankLines,
+    NumberLines,
     Tool(ToolKind),
+    /// Quote the selection into a thread with a ready-made instruction ("Ask Agent" rows).
+    Ask(AgentAsk),
+}
+
+/// The "Ask Agent" ⌘. rows: which instruction is placed above the quoted selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AgentAsk {
+    Explain,
+    Tests,
+    Refactor,
+}
+
+impl AgentAsk {
+    /// i18n key of the row label.
+    fn label_key(self) -> &'static str {
+        match self {
+            Self::Explain => "tools.ask_explain",
+            Self::Tests => "tools.ask_tests",
+            Self::Refactor => "tools.ask_refactor",
+        }
+    }
+
+    /// i18n key of the instruction placed above the quote in the composer.
+    fn prompt_key(self) -> &'static str {
+        match self {
+            Self::Explain => "tools.ask_explain_prompt",
+            Self::Tests => "tools.ask_tests_prompt",
+            Self::Refactor => "tools.ask_refactor_prompt",
+        }
+    }
 }
 
 impl LocalAction {
@@ -801,7 +842,13 @@ impl LocalAction {
             Self::LowerCase => "tools.action_lowercase",
             Self::SortAsc => "tools.action_sort_asc",
             Self::SortDesc => "tools.action_sort_desc",
+            Self::DedupeLines => "tools.action_dedupe",
+            Self::ReverseLines => "tools.action_reverse",
+            Self::TrimTrailing => "tools.action_trim_trailing",
+            Self::RemoveBlankLines => "tools.action_remove_blank",
+            Self::NumberLines => "tools.action_number",
             Self::Tool(kind) => kind.title_key(),
+            Self::Ask(ask) => ask.label_key(),
         }
     }
 
@@ -812,12 +859,38 @@ impl LocalAction {
             Self::LowerCase => &["lower case"],
             Self::SortAsc => &["order", "a-z", "az", "ascending"],
             Self::SortDesc => &["order", "z-a", "za", "descending", "reverse"],
+            Self::DedupeLines => &["duplicate", "unique", "collapse"],
+            Self::ReverseLines => &["flip", "invert order"],
+            Self::TrimTrailing => &["whitespace", "trailing spaces", "clean"],
+            Self::RemoveBlankLines => &["empty lines", "delete blanks"],
+            Self::NumberLines => &["line numbers", "counter", "prefix"],
             Self::Tool(ToolKind::Base64) => &["b64", "base 64", "encode", "decode"],
             Self::Tool(ToolKind::Url) => &["uri", "percent", "escape", "encode", "decode"],
             Self::Tool(ToolKind::Jwt) => &["json web token", "auth", "bearer", "token"],
             Self::Tool(ToolKind::Json) => &["validate", "pretty", "minify", "lint", "format"],
             Self::Tool(ToolKind::Regex) => &["regexp", "pattern", "test", "match"],
             Self::Tool(ToolKind::Timestamp) => &["epoch", "unix", "time", "date", "convert"],
+            Self::Tool(ToolKind::Uuid) => &["guid", "id", "generator", "random"],
+            Self::Tool(ToolKind::Convert) => {
+                &["yaml", "toml", "json", "config", "converter", "format"]
+            }
+            Self::Tool(ToolKind::Converters) => &[
+                "hex",
+                "binary",
+                "decimal",
+                "octal",
+                "size",
+                "bytes",
+                "kib",
+                "color",
+                "rgb",
+                "hsl",
+                "hexadecimal",
+            ],
+            Self::Tool(ToolKind::Cron) => {
+                &["crontab", "schedule", "expression", "next run", "timer"]
+            }
+            Self::Ask(_) => &["ai", "agent", "prompt", "thread"],
         }
     }
 
@@ -826,6 +899,12 @@ impl LocalAction {
         match self {
             Self::UpperCase | Self::LowerCase => Some("tools.row_hint_selection"),
             Self::SortAsc | Self::SortDesc => Some("tools.row_hint_whole_file"),
+            Self::DedupeLines
+            | Self::ReverseLines
+            | Self::TrimTrailing
+            | Self::RemoveBlankLines
+            | Self::NumberLines => Some("tools.row_hint_selection_or_file"),
+            Self::Ask(_) => Some("tools.row_hint_selection"),
             Self::Tool(_) => None,
         }
     }
@@ -2605,7 +2684,7 @@ impl Render for Workspace {
             .children(self.render_task_details(cx))
             .children(self.render_conflict_view(cx))
             .children(self.render_inline_edit(cx))
-            .children(self.render_code_actions(cx))
+            .children(self.render_code_actions(window, cx))
             .children(self.render_tool_modal(cx))
             .children(self.render_shortcut_sheet(cx))
             .children(self.render_about_modal(cx))

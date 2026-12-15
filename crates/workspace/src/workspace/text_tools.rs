@@ -918,6 +918,900 @@ pub(crate) fn relative_time(seconds_from_now: i64) -> String {
     }
 }
 
+// ── UUID ──
+
+/// Which UUID version the generator makes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UuidVersion {
+    /// v4 — random (the default).
+    V4,
+    /// v7 — time-ordered (k-sortable, Unix-millisecond timestamp in the top bits).
+    V7,
+}
+
+/// Generate `count` UUIDs, one per line (dashes, lowercase — the canonical form).
+pub(crate) fn uuid_generate(version: UuidVersion, count: usize) -> String {
+    let count = count.clamp(1, 100);
+    (0..count)
+        .map(|_| match version {
+            UuidVersion::V4 => uuid::Uuid::new_v4(),
+            UuidVersion::V7 => uuid::Uuid::now_v7(),
+        })
+        .map(|uuid| uuid.to_string())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+// ── JSON ↔ YAML ↔ TOML ──
+
+/// One of the three config formats the converter handles.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ConfigFormat {
+    Json,
+    Yaml,
+    Toml,
+}
+
+impl ConfigFormat {
+    /// The format's name as shown in the status line ("Detected %{format}").
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Json => "JSON",
+            Self::Yaml => "YAML",
+            Self::Toml => "TOML",
+        }
+    }
+}
+
+/// Detect the input format by parsing: JSON first (strict), then TOML (strict), then YAML
+/// (everything looks like YAML). `serde_json::Value` is the interchange representation (its
+/// object maps keep insertion order in this build, so keys survive round trips).
+fn config_parse(text: &str) -> Result<(serde_json::Value, ConfigFormat), String> {
+    let trimmed = text.trim();
+    if trimmed.starts_with('{') || trimmed.starts_with('[') {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(trimmed) {
+            return Ok((value, ConfigFormat::Json));
+        }
+    }
+    // TOML documents are tables; `serde_json::Value` cannot hold TOML datetimes, so a
+    // datetime-only document falls through to YAML (which reads them as strings) — fine for
+    // a display tool.
+    if let Ok(value) = toml::from_str::<serde_json::Value>(text) {
+        return Ok((value, ConfigFormat::Toml));
+    }
+    if let Ok(value) = serde_saphyr::from_str::<serde_json::Value>(text) {
+        return Ok((value, ConfigFormat::Yaml));
+    }
+    Err("Could not parse the input as JSON, YAML or TOML".to_string())
+}
+
+/// Parse `text` in any of the three formats and serialize the value as `target`. Converting a
+/// format to itself normalizes it (the same pretty-printing each format's writer does).
+/// Returns (output, detected source format).
+pub(crate) fn convert_config(
+    text: &str,
+    target: ConfigFormat,
+) -> Result<(String, ConfigFormat), String> {
+    let (value, detected) = config_parse(text)?;
+    let output = match target {
+        ConfigFormat::Json => {
+            serde_json::to_string_pretty(&value).map_err(|error| error.to_string())?
+        }
+        ConfigFormat::Yaml => serde_saphyr::to_string(&value)
+            .map_err(|error| format!("YAML output failed: {error}"))?,
+        ConfigFormat::Toml => {
+            if !value.is_object() {
+                return Err(format!(
+                    "TOML output needs a top-level table (the input is a bare {})",
+                    match value {
+                        serde_json::Value::Array(_) => "array",
+                        serde_json::Value::String(_) => "string",
+                        serde_json::Value::Number(_) => "number",
+                        serde_json::Value::Bool(_) => "boolean",
+                        _ => "value",
+                    }
+                ));
+            }
+            toml::to_string_pretty(&value)
+                .map_err(|error| format!("TOML output failed: {error}"))?
+        }
+    };
+    Ok((output, detected))
+}
+
+// ── Converters (number base / data size / color) ──
+
+/// Which converter family the modal shows (the family chips).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ConverterFamily {
+    Base,
+    Size,
+    Color,
+}
+
+/// Parse an integer in any base (⌘. converters "Number base" family): an optional sign, an
+/// optional `0x`/`0b`/`0o` prefix (hex/bin/octal; `0d` is decimal), underscores as separators,
+/// and digits valid for the base. Bare digits are decimal. Returns the value and the radix it
+/// was parsed with.
+fn parse_radix(input: &str) -> Result<(i128, u32), String> {
+    let clean: String = input.chars().filter(|c| *c != '_').collect();
+    let clean = clean.trim();
+    let (negative, rest) = match clean.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, clean.strip_prefix('+').unwrap_or(clean)),
+    };
+    let lowered = rest.to_ascii_lowercase();
+    let (radix, digits) = if let Some(digits) = lowered.strip_prefix("0x") {
+        (16, digits)
+    } else if let Some(digits) = lowered.strip_prefix("0b") {
+        (2, digits)
+    } else if let Some(digits) = lowered.strip_prefix("0o") {
+        (8, digits)
+    } else if let Some(digits) = lowered.strip_prefix("0d") {
+        (10, digits)
+    } else {
+        (10, lowered.as_str())
+    };
+    if digits.is_empty() || !digits.chars().all(|c| c.is_digit(radix)) {
+        return Err(format!(
+            "\"{input}\" is not a base-{radix} number (use 0x for hex, 0b for binary, 0o for octal)"
+        ));
+    }
+    digits
+        .parse::<i128>()
+        .ok()
+        .filter(|_| radix == 10)
+        .or_else(|| i128::from_str_radix(digits, radix).ok())
+        .map(|value| if negative { -value } else { value })
+        .map(|value| (value, radix))
+        .ok_or_else(|| format!("\"{input}\" does not fit a signed 128-bit integer"))
+}
+
+/// The number-base converter: read the input in any base, show it in all four (DEC, HEX, OCT,
+/// BIN with underscore groups every 8 bits for readability).
+pub(crate) fn convert_number_base(input: &str) -> Result<String, String> {
+    let (value, radix) = parse_radix(input)?;
+    let bits = format!("{:b}", value.unsigned_abs());
+    let grouped = bits
+        .as_bytes()
+        .rchunks(8)
+        .rev()
+        .map(std::str::from_utf8)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "Number is too large to display".to_string())?
+        .join("_");
+    let width = (128 - value.unsigned_abs().leading_zeros()).max(1);
+    Ok([
+        format!("DEC: {value}"),
+        format!("HEX: 0x{:x}", value.unsigned_abs()),
+        format!("OCT: 0o{:o}", value.unsigned_abs()),
+        format!("BIN: 0b{grouped}"),
+        format!("Bits: {width} · Parsed as base {radix}"),
+    ]
+    .join("\n"))
+}
+
+/// Parse a human data size ("1.5 KiB", "2 MB", "512") or a byte count. Output shows exact bytes
+/// plus the human form in both conventions (IEC 1024-based, SI 1000-based).
+pub(crate) fn convert_data_size(input: &str) -> Result<String, String> {
+    let text = input.trim();
+    if text.is_empty() {
+        return Err("Enter a byte count (1536) or a size (1.5 KiB, 2 MB)".to_string());
+    }
+    // Split trailing unit letters from the leading number.
+    let split = text
+        .char_indices()
+        .find(|&(index, character)| {
+            index > 0 && (character.is_ascii_alphabetic() || character == 'i')
+        })
+        .map(|(index, _)| index)
+        .unwrap_or(text.len());
+    let (number_text, unit) = text.split_at(split);
+    let unit = unit.trim().replace(' ', "");
+    let value: f64 = number_text
+        .trim()
+        .parse()
+        .map_err(|_| format!("\"{number_text}\" is not a number"))?;
+    if !unit.is_empty() && value < 0.0 {
+        return Err("A unit size cannot be negative".to_string());
+    }
+    let (bytes, _note) = if unit.is_empty() {
+        (value, String::new())
+    } else {
+        let factor = match unit.to_ascii_lowercase().as_str() {
+            "b" | "bytes" => 1.0,
+            "kb" | "k" => 1_000.0,
+            "mb" | "m" => 1_000_000.0,
+            "gb" | "g" => 1_000_000_000.0,
+            "tb" | "t" => 1_000_000_000_000.0,
+            "pb" | "p" => 1_000_000_000_000_000.0,
+            "kib" => 1_024.0,
+            "mib" => 1_024.0 * 1_024.0,
+            "gib" => 1_024.0 * 1_024.0 * 1_024.0,
+            "tib" => 1_024.0_f64 * 1_024.0 * 1_024.0 * 1_024.0,
+            "pib" => 1_024.0_f64.powi(5),
+            other => {
+                return Err(format!(
+                    "\"{other}\" is not a unit (B, kB, MB, GB, TB, PB, KiB, MiB, GiB, TiB, PiB)"
+                ))
+            }
+        };
+        (value * factor, String::new())
+    };
+    if bytes.fract() != 0.0 {
+        return Err(format!(
+            "\"{text}\" is not a whole number of bytes ({bytes})"
+        ));
+    }
+    Ok([
+        format!("Bytes: {}", human_count(bytes)),
+        format!("IEC:  {}", human_size_iec(bytes)),
+        format!("SI:   {}", human_size_si(bytes)),
+    ]
+    .join("\n"))
+}
+
+/// Human integer with thin grouping ("1,572,864").
+fn human_count(value: f64) -> String {
+    let value = value as u128;
+    let text = value.to_string();
+    let mut grouped = String::new();
+    for (index, character) in text.chars().enumerate() {
+        if index > 0 && (text.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(character);
+    }
+    grouped
+}
+
+fn human_size_iec(bytes: f64) -> String {
+    const UNITS: [&str; 6] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+    let mut value = bytes;
+    let mut unit = 0;
+    while value >= 1_024.0 && unit + 1 < UNITS.len() {
+        value /= 1_024.0;
+        unit += 1;
+    }
+    format!("{} {}", trim_number(value), UNITS[unit])
+}
+
+fn human_size_si(bytes: f64) -> String {
+    const UNITS: [&str; 6] = ["B", "kB", "MB", "GB", "TB", "PB"];
+    let mut value = bytes;
+    let mut unit = 0;
+    while value >= 1_000.0 && unit + 1 < UNITS.len() {
+        value /= 1_000.0;
+        unit += 1;
+    }
+    format!("{} {}", trim_number(value), UNITS[unit])
+}
+
+/// A number without a pointless ".0".
+fn trim_number(value: f64) -> String {
+    let text = format!("{value:.2}");
+    text.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// One 8-bit RGB color with an alpha channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Rgba {
+    r: u8,
+    g: u8,
+    b: u8,
+    a: u8,
+}
+
+/// The color converter: `#rgb/#rgba/#rrggbb/#rrggbbaa`, `rgb()/rgba()` in — HEX, rgb()/rgba()
+/// and hsl()/hsla() out.
+pub(crate) fn convert_color(input: &str) -> Result<String, String> {
+    let color = parse_color(input)?;
+    let mut lines = vec![
+        format!(
+            "HEX:  #{:02x}{:02x}{:02x}{}",
+            color.r,
+            color.g,
+            color.b,
+            if color.a == 255 {
+                String::new()
+            } else {
+                format!("{:02x}", color.a)
+            }
+        ),
+        format!("RGB:  rgb({}, {}, {})", color.r, color.g, color.b),
+    ];
+    if color.a == 255 {
+        lines.push("RGBA: fully opaque (no alpha needed)".to_string());
+    } else {
+        lines.push(format!(
+            "RGBA: rgba({}, {}, {}, {})",
+            color.r,
+            color.g,
+            color.b,
+            color.a as f64 / 255.0
+        ));
+    }
+    let (h, s, l) = rgb_to_hsl(color.r, color.g, color.b);
+    lines.push(format!(
+        "HSL:  hsl({:.0}, {:.0}%, {:.0}%)",
+        h,
+        s * 100.0,
+        l * 100.0
+    ));
+    Ok(lines.join("\n"))
+}
+
+/// Parse a CSS color: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa` or `rgb()/rgba()` (alpha as
+/// 0–1 or a percentage).
+fn parse_color(input: &str) -> Result<Rgba, String> {
+    let text = input.trim();
+    if let Some(hex) = text.strip_prefix('#') {
+        let hex = hex.trim_end_matches(';');
+        if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(format!("#{hex}\" has non-hex digits"));
+        }
+        let byte = |pair: &str| u8::from_str_radix(pair, 16).unwrap_or(0);
+        return match hex.len() {
+            3 => Ok(Rgba {
+                r: byte(&format!("{}{}", &hex[0..1], &hex[0..1])),
+                g: byte(&format!("{}{}", &hex[1..2], &hex[1..2])),
+                b: byte(&format!("{}{}", &hex[2..3], &hex[2..3])),
+                a: 255,
+            }),
+            4 => Ok(Rgba {
+                r: byte(&format!("{}{}", &hex[0..1], &hex[0..1])),
+                g: byte(&format!("{}{}", &hex[1..2], &hex[1..2])),
+                b: byte(&format!("{}{}", &hex[2..3], &hex[2..3])),
+                a: byte(&format!("{}{}", &hex[3..4], &hex[3..4])),
+            }),
+            6 => Ok(Rgba {
+                r: byte(&hex[0..2]),
+                g: byte(&hex[2..4]),
+                b: byte(&hex[4..6]),
+                a: 255,
+            }),
+            8 => Ok(Rgba {
+                r: byte(&hex[0..2]),
+                g: byte(&hex[2..4]),
+                b: byte(&hex[4..6]),
+                a: byte(&hex[6..8]),
+            }),
+            length => Err(format!(
+                "#{hex} is {length} digits — use #rgb, #rgba, #rrggbb or #rrggbbaa"
+            )),
+        };
+    }
+    let lowered = text.to_ascii_lowercase();
+    let parse_component = |component: &str| -> Result<u8, String> {
+        let component = component.trim();
+        if let Some(percent) = component.strip_suffix('%') {
+            let value: f64 = percent
+                .trim()
+                .parse()
+                .map_err(|_| format!("\"{component}\" is not a percentage"))?;
+            return Ok((value / 100.0 * 255.0).round().clamp(0.0, 255.0) as u8);
+        }
+        component
+            .parse::<u8>()
+            .map_err(|_| format!("\"{component}\" is not a 0–255 component"))
+    };
+    let parse_alpha = |alpha: &str| -> Result<u8, String> {
+        let alpha = alpha.trim();
+        if let Some(percent) = alpha.strip_suffix('%') {
+            let value: f64 = percent
+                .trim()
+                .parse()
+                .map_err(|_| format!("\"{alpha}\" is not a percentage"))?;
+            return Ok((value / 100.0 * 255.0).round().clamp(0.0, 255.0) as u8);
+        }
+        let value: f64 = alpha
+            .parse()
+            .map_err(|_| format!("\"{alpha}\" is not a 0–1 alpha"))?;
+        Ok((value * 255.0).round().clamp(0.0, 255.0) as u8)
+    };
+    for (name, has_alpha) in [("rgb", false), ("rgba", true)] {
+        let Some(inner) = lowered
+            .strip_prefix(name)
+            .and_then(|rest| rest.trim().strip_prefix('('))
+            .and_then(|rest| rest.strip_suffix(')'))
+        else {
+            continue;
+        };
+        let mut parts: Vec<&str> = inner.split(',').collect();
+        // Modern space-separated syntax: "rgb(255 0 0)" / "rgb(255 0 0 / 0.5)".
+        if parts.len() == 1 {
+            let mut spaced = inner.split('/');
+            parts = spaced
+                .next()
+                .unwrap_or_default()
+                .split_whitespace()
+                .collect();
+            if let Some(alpha) = spaced.next() {
+                parts.push(alpha.trim());
+            }
+        }
+        let expected = if has_alpha { 4 } else { 3 };
+        if parts.len() != expected && !(expected == 4 && parts.len() == 3) {
+            return Err(format!(
+                "{name}() takes {expected} comma-separated components, got {}",
+                parts.len()
+            ));
+        }
+        let r = parse_component(parts[0])?;
+        let g = parse_component(parts[1])?;
+        let b = parse_component(parts[2])?;
+        let a = match parts.get(3) {
+            Some(alpha) => parse_alpha(alpha)?,
+            None => 255,
+        };
+        return Ok(Rgba { r, g, b, a });
+    }
+    Err(format!(
+        "\"{text}\" is not a color — use #rgb/#rrggbb, #rgba/#rrggbbaa or rgb()/rgba()"
+    ))
+}
+
+/// RGB (0–255) → hue in degrees, saturation and lightness in 0–1 (the CSS definitions).
+fn rgb_to_hsl(r: u8, g: u8, b: u8) -> (f64, f64, f64) {
+    let rf = r as f64 / 255.0;
+    let gf = g as f64 / 255.0;
+    let bf = b as f64 / 255.0;
+    let max = rf.max(gf).max(bf);
+    let min = rf.min(gf).min(bf);
+    let l = (max + min) / 2.0;
+    if max == min {
+        return (0.0, 0.0, l);
+    }
+    let delta = max - min;
+    let s = if l > 0.5 {
+        delta / (2.0 - max - min)
+    } else {
+        delta / (max + min)
+    };
+    let h = if max == rf {
+        ((gf - bf) / delta + (if gf < bf { 6.0 } else { 0.0 })) * 60.0
+    } else if max == gf {
+        ((bf - rf) / delta + 2.0) * 60.0
+    } else {
+        ((rf - gf) / delta + 4.0) * 60.0
+    };
+    (h, s, l)
+}
+
+// ── Cron explainer ──
+
+/// A parsed 5-field cron expression: minute/hour/day-of-month/month/day-of-week bit sets
+/// (with the Vixie "restricted" flags for the DOM/DOW OR rule).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CronSchedule {
+    minutes: u64,
+    hours: u64,
+    months: u64,
+    days: u64,
+    dows: u64,
+    dom_restricted: bool,
+    dow_restricted: bool,
+    /// The original expression (shown back in the output).
+    raw: String,
+}
+
+/// Parse a 5-field cron expression (`m h dom mon dow`, each field `*`, lists `a,b`, ranges
+/// `a-b`, steps `*/n` and `a-b/n`, names `mon`/`jan`) or one of the `@` aliases. `@reboot` is
+/// rejected: it cannot be scheduled.
+pub(crate) fn cron_parse(expression: &str) -> Result<CronSchedule, String> {
+    let text = expression.trim();
+    if let Some(alias) = text.strip_prefix('@') {
+        let fields: &str = match alias.to_ascii_lowercase().as_str() {
+            "hourly" => "0 * * * *",
+            "daily" | "midnight" => "0 0 * * *",
+            "weekly" => "0 0 * * 0",
+            "monthly" => "0 0 1 * *",
+            "yearly" | "annually" => "0 0 1 1 *",
+            "reboot" => {
+                return Err("@reboot cannot be scheduled — it runs when the machine starts".into())
+            }
+            other => return Err(format!("Unknown alias @{other}")),
+        };
+        return cron_parse(fields).map(|mut schedule| {
+            schedule.raw = text.to_string();
+            schedule
+        });
+    }
+    let fields: Vec<&str> = text.split_whitespace().collect();
+    if fields.len() != 5 {
+        return Err(format!(
+            "A cron expression has 5 fields (minute hour day-of-month month day-of-week), got {}",
+            fields.len()
+        ));
+    }
+    let minutes = cron_field(fields[0], 0, 59, &[], 0)?;
+    let hours = cron_field(fields[1], 0, 23, &[], 0)?;
+    let (days, dom_restricted) = cron_field_restricted(fields[2], 1, 31, &[], 0)?;
+    let (months, _) = cron_field_restricted(fields[3], 1, 12, &MONTH_NAMES, 1)?;
+    let (dows, dow_restricted) = cron_field_restricted(fields[4], 0, 7, &DAY_NAMES, 0)?;
+    // Canonicalize Sunday: 0 and 7 are the same day, so both bits end up set.
+    let dows = dows | (dows >> 7) | ((dows & 1) << 7);
+    Ok(CronSchedule {
+        minutes,
+        hours,
+        months,
+        days,
+        dows,
+        dom_restricted,
+        dow_restricted,
+        raw: text.to_string(),
+    })
+}
+
+const MONTH_NAMES: [&str; 12] = [
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+];
+const DAY_NAMES: [&str; 7] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+
+/// Resolve one field name to its number (`mon` → 1, `jan` → 1); case-insensitive.
+fn cron_name(names: &[&str], token: &str) -> Option<u32> {
+    names
+        .iter()
+        .position(|name| name.eq_ignore_ascii_case(token))
+        .map(|position| position as u32)
+}
+
+/// One cron field → a bit set (bit `v` set when value `v` matches), values shifted so
+/// `min` lands at bit 0.
+fn cron_field(
+    field: &str,
+    min: u32,
+    max: u32,
+    names: &[&str],
+    name_offset: u32,
+) -> Result<u64, String> {
+    cron_field_restricted(field, min, max, names, name_offset).map(|(bits, _)| bits)
+}
+
+/// Like [`cron_field`] but also reports whether the field restricts anything (not `*`) —
+/// Vixie cron's DOM/DOW match is OR when both are restricted, AND when one is `*`.
+/// `name_offset` maps a name's index to its value (months: jan = index 0 = 1; days of week:
+/// sun = index 0 = 0).
+fn cron_field_restricted(
+    field: &str,
+    min: u32,
+    max: u32,
+    names: &[&str],
+    name_offset: u32,
+) -> Result<(u64, bool), String> {
+    let full = if max - min + 1 >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << (max - min + 1)) - 1
+    };
+    let mut bits = 0u64;
+    let mut restricted = false;
+    for part in field.split(',') {
+        let (range_part, step) = match part.split_once('/') {
+            Some((range, step)) => (range, step),
+            None => (part, ""),
+        };
+        let step: u32 = match step {
+            "" => 1,
+            text => {
+                let parsed: u32 = text
+                    .parse()
+                    .map_err(|_| format!("\"{step}\" is not a step count"))?;
+                if parsed == 0 {
+                    return Err("The step cannot be 0".to_string());
+                }
+                parsed
+            }
+        };
+        let (start, end) = if range_part == "*" {
+            (min, max)
+        } else if let Some(open) = range_part.strip_suffix('-') {
+            // "5-" means "5 to max" in some dialects; keep it strict instead.
+            return Err(format!("\"{part}\" is an open range (use {open}-{max})"));
+        } else if let Some((from, to)) = range_part.split_once('-') {
+            (
+                cron_value(from, min, max, names, name_offset)?,
+                cron_value(to, min, max, names, name_offset)?,
+            )
+        } else {
+            // A single value with a step ("5/15") means "starting at 5, every 15".
+            let value = cron_value(range_part, min, max, names, name_offset)?;
+            (value, if step > 1 { max } else { value })
+        };
+        if start > end || end > max || start < min {
+            return Err(format!("\"{part}\" is out of range ({min}-{max})"));
+        }
+        if range_part != "*" {
+            restricted = true;
+        }
+        let mut value = start;
+        while value <= end {
+            bits |= 1u64 << (value - min);
+            value += step;
+        }
+    }
+    if bits == 0 {
+        return Err(format!("\"{field}\" matches nothing"));
+    }
+    // A field that selects everything is "*" in effect (e.g. "0-59") — Vixie counts that as
+    // unrestricted for the DOM/DOW rule.
+    if bits == full {
+        restricted = false;
+    }
+    Ok((bits, restricted))
+}
+
+/// One field token (number or name) → its value (names offset by `name_offset`).
+fn cron_value(
+    token: &str,
+    min: u32,
+    max: u32,
+    names: &[&str],
+    name_offset: u32,
+) -> Result<u32, String> {
+    let value = if let Some(number) = cron_name(names, token) {
+        number + name_offset
+    } else {
+        token
+            .parse()
+            .map_err(|_| format!("\"{token}\" is not a number or a name"))?
+    };
+    if value < min || value > max {
+        return Err(format!("\"{token}\" is out of range ({min}-{max})"));
+    }
+    Ok(value)
+}
+
+impl CronSchedule {
+    /// Whether the given local date matches the day fields (Vixie rule: DOM and DOW are ORed
+    /// when both are restricted, ANDed when one is `*`).
+    fn day_matches(&self, date: chrono::NaiveDate) -> bool {
+        use chrono::Datelike;
+        if !self.months & (1 << (date.month() - 1)) != 0 {
+            return false;
+        }
+        let dom_bit = self.days & (1 << (date.day() - 1)) != 0;
+        let dow = date.weekday().num_days_from_sunday();
+        let dow_bit = self.dows & (1 << dow) != 0;
+        match (self.dom_restricted, self.dow_restricted) {
+            (true, true) => dom_bit || dow_bit,
+            (true, false) => dom_bit,
+            (false, true) => dow_bit,
+            (false, false) => true,
+        }
+    }
+
+    /// The first local datetime **strictly after** `from` that matches (minute resolution).
+    /// `None` when no match exists within the scan horizon (a Feb-31 expression never
+    /// matches).
+    fn next_after(&self, from: chrono::NaiveDateTime) -> Option<chrono::NaiveDateTime> {
+        use chrono::{Duration, Timelike};
+        // Start at the next whole minute: a run at the current minute is already in the past.
+        let mut candidate = (from + Duration::minutes(1))
+            .with_second(0)
+            .and_then(|c| c.with_nanosecond(0))
+            .unwrap_or(from);
+        // Day-level cap: a valid expression hits within any 4-year window; scanning beyond 20
+        // years means the expression matches no date (Feb 31) — bail out instead of looping.
+        let horizon = from + Duration::days(20 * 366);
+        while candidate <= horizon {
+            let date = candidate.date();
+            if !self.day_matches(date) {
+                // Jump to the next day's midnight (the day fields cannot match today).
+                candidate = (date + Duration::days(1)).and_hms_opt(0, 0, 0)?;
+                continue;
+            }
+            let hour = candidate.hour();
+            if self.hours & (1 << hour) == 0 {
+                // No matching hour today: jump to midnight tomorrow (the matching hours were
+                // either all before `hour` or don't exist).
+                let next_hour = (hour..24).find(|&h| self.hours & (1 << h) != 0);
+                match next_hour {
+                    Some(h) if h > hour => {
+                        candidate = date.and_hms_opt(h, 0, 0)?;
+                    }
+                    _ => {
+                        candidate = (date + Duration::days(1)).and_hms_opt(0, 0, 0)?;
+                    }
+                }
+                continue;
+            }
+            let minute = candidate.minute();
+            let next_minute = (minute..60).find(|&m| self.minutes & (1 << m) != 0);
+            match next_minute {
+                Some(m) => {
+                    candidate = date.and_hms_opt(hour, m, 0)?;
+                    return Some(candidate);
+                }
+                None => {
+                    // Roll to the next matching hour today, else midnight tomorrow.
+                    let next_hour = (hour + 1..24).find(|&h| self.hours & (1 << h) != 0);
+                    match next_hour {
+                        Some(h) => candidate = date.and_hms_opt(h, 0, 0)?,
+                        None => candidate = (date + Duration::days(1)).and_hms_opt(0, 0, 0)?,
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+/// The full cron explainer block: what the expression means, then the next `count` runs in
+/// local time.
+pub(crate) fn cron_explain(expression: &str, count: usize) -> Result<String, String> {
+    use chrono::TimeZone;
+    let schedule = cron_parse(expression)?;
+    let mut lines = vec![format!("Meaning: {}", cron_describe(&schedule))];
+    lines.push("Next runs (local):".to_string());
+    let mut cursor = chrono::Local::now().naive_local();
+    for _ in 0..count {
+        let Some(next) = schedule.next_after(cursor) else {
+            return Err(format!(
+                "\"{}\" never matches any date (a day like Feb 31 never exists)",
+                schedule.raw
+            ));
+        };
+        // Resolve through the local timezone so DST gaps/overlaps render correctly.
+        let local = chrono::Local
+            .from_local_datetime(&next)
+            .earliest()
+            .unwrap_or_else(|| {
+                chrono::Local
+                    .from_local_datetime(&next)
+                    .single()
+                    .unwrap_or_else(|| chrono::Utc::now().with_timezone(&chrono::Local))
+            });
+        lines.push(format!(
+            "  {} ({})",
+            local.format("%Y-%m-%d %H:%M (%a)"),
+            relative_time(local.timestamp() - chrono::Local::now().timestamp())
+        ));
+        cursor = next;
+    }
+    Ok(lines.join("\n"))
+}
+
+/// Plain-language description of a schedule ("At 09:00, Monday through Friday").
+fn cron_describe(schedule: &CronSchedule) -> String {
+    let minutes: Vec<u32> = (0..60)
+        .filter(|&m| schedule.minutes & (1 << m) != 0)
+        .collect();
+    let hours: Vec<u32> = (0..24)
+        .filter(|&h| schedule.hours & (1 << h) != 0)
+        .collect();
+    let months: Vec<u32> = (1..=12)
+        .filter(|&m| schedule.months & (1 << (m - 1)) != 0)
+        .collect();
+    // Time part.
+    let time = if minutes.len() == 60 && hours.len() == 24 {
+        "Every minute".to_string()
+    } else if minutes.len() == 60 {
+        format!(
+            "Every hour, at :{:02} past the hour",
+            minutes.first().copied().unwrap_or(0)
+        )
+    } else if hours.len() == 24 {
+        let step = cron_step(&minutes);
+        match step {
+            Some(step) => format!("Every {step} minutes"),
+            None => format!("At minute {} of every hour", cron_list(&minutes, false)),
+        }
+    } else {
+        let clock = |h: u32| format!("{:02}:{:02}", h, minutes.first().copied().unwrap_or(0));
+        let hour_step = cron_step(&hours);
+        let minute_step = cron_step(&minutes);
+        if minutes.len() == 1 && hours.len() == 1 {
+            format!("At {}", clock(hours[0]))
+        } else if minute_step.is_some() && hour_step.is_some() {
+            format!(
+                "Every {} minutes past every {} hours, first at {}",
+                minute_step.unwrap_or(1),
+                hour_step.unwrap_or(1),
+                clock(hours.first().copied().unwrap_or(0))
+            )
+        } else {
+            let times: Vec<String> = hours.iter().map(|h| clock(*h)).collect();
+            format!("At {}", cron_join(&times))
+        }
+    };
+    // Day part.
+    let doms: Vec<u32> = (1..=31)
+        .filter(|&d| schedule.days & (1 << (d - 1)) != 0)
+        .collect();
+    let dows: Vec<u32> = (0..7).filter(|&d| schedule.dows & (1 << d) != 0).collect();
+    let day = if !schedule.dom_restricted && !schedule.dow_restricted {
+        "every day".to_string()
+    } else if schedule.dom_restricted && schedule.dow_restricted {
+        format!("{} or {}", cron_list(&doms, true), cron_dow_list(&dows))
+    } else if schedule.dom_restricted {
+        cron_list(&doms, true)
+    } else {
+        cron_dow_list(&dows)
+    };
+    let month = if months.len() == 12 {
+        String::new()
+    } else {
+        let names: Vec<String> = months
+            .iter()
+            .map(|&m| MONTH_NAMES[(m - 1) as usize].to_string())
+            .collect();
+        format!(" in {}", cron_join(&names))
+    };
+    format!("{time}, {day}{month}")
+}
+
+/// The uniform step in a consecutive run of values (`[0,5,10,…]` → Some(5)), `None` otherwise.
+fn cron_step(values: &[u32]) -> Option<u32> {
+    if values.len() < 2 {
+        return None;
+    }
+    let step = values[1] - values[0];
+    for pair in values.windows(2) {
+        if pair[1] - pair[0] != step {
+            return None;
+        }
+    }
+    // A "step" of 1 is just every value; only a real stride counts.
+    (step > 1).then_some(step)
+}
+
+/// Comma-separated list, compacting consecutive runs into ranges ("1-5, 10") when `ranges`.
+fn cron_list(values: &[u32], ranges: bool) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut index = 0;
+    while index < values.len() {
+        let start = values[index];
+        let mut end = start;
+        while index + 1 < values.len() && values[index + 1] == end + 1 {
+            index += 1;
+            end = values[index];
+        }
+        if ranges && end > start {
+            parts.push(format!("{start}-{end}"));
+        } else {
+            parts.push(start.to_string());
+        }
+        index += 1;
+    }
+    cron_join(&parts)
+}
+
+/// Day-of-week values as names ("Monday through Friday", "Sat, Sun").
+fn cron_dow_list(dows: &[u32]) -> String {
+    const NAMES: [&str; 7] = [
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+        "Thursday",
+        "Friday",
+        "Saturday",
+    ];
+    let names: Vec<String> = dows
+        .iter()
+        .map(|&d| NAMES[d as usize].to_string())
+        .collect();
+    if dows == [1, 2, 3, 4, 5] {
+        return "Monday through Friday".to_string();
+    }
+    cron_join(&names)
+}
+
+/// "A, B and C" for three-plus items, "A and B" for two.
+fn cron_join(parts: &[String]) -> String {
+    match parts.len() {
+        0 => String::new(),
+        1 => parts[0].clone(),
+        2 => format!("{} and {}", parts[0], parts[1]),
+        _ => format!(
+            "{} and {}",
+            parts[..parts.len() - 1].join(", "),
+            parts[parts.len() - 1]
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1356,5 +2250,260 @@ mod tests {
         assert_eq!(relative_time(-3600), "1 hour ago");
         assert_eq!(relative_time(-172_800), "2 days ago");
         assert_eq!(relative_time(100 * 31_536_000), "in 100 years");
+    }
+
+    // ── UUID ──
+
+    #[test]
+    fn uuid_generate_produces_valid_unique_ids() {
+        let v4 = uuid_generate(UuidVersion::V4, 3);
+        assert_eq!(v4.lines().count(), 3);
+        let parsed: Vec<uuid::Uuid> = v4
+            .lines()
+            .map(|line| uuid::Uuid::parse_str(line).unwrap())
+            .collect();
+        assert!(parsed.windows(2).all(|pair| pair[0] != pair[1]), "unique");
+        assert_eq!(parsed[0].get_version_num(), 4);
+        let v7 = uuid_generate(UuidVersion::V7, 2);
+        let parsed7: Vec<uuid::Uuid> = v7
+            .lines()
+            .map(|line| uuid::Uuid::parse_str(line).unwrap())
+            .collect();
+        assert_eq!(parsed7[0].get_version_num(), 7);
+        // The count is clamped to something modal-sized.
+        assert_eq!(uuid_generate(UuidVersion::V4, 0).lines().count(), 1);
+        assert_eq!(uuid_generate(UuidVersion::V4, 500).lines().count(), 100);
+    }
+
+    // ── JSON ↔ YAML ↔ TOML ──
+
+    #[test]
+    fn convert_config_detects_and_round_trips() {
+        let json = r#"{"name": "app", "retries": 3, "nested": {"on": true}}"#;
+        // JSON → YAML.
+        let (yaml, detected) = convert_config(json, ConfigFormat::Yaml).unwrap();
+        assert_eq!(detected, ConfigFormat::Json);
+        assert!(yaml.contains("name: app"), "{yaml}");
+        assert!(yaml.contains("retries: 3"), "{yaml}");
+        // YAML → TOML.
+        let (toml_text, detected) = convert_config(&yaml, ConfigFormat::Toml).unwrap();
+        assert_eq!(detected, ConfigFormat::Yaml);
+        assert!(toml_text.contains("retries = 3"), "{toml_text}");
+        // TOML → JSON closes the triangle with the same values.
+        let (back, detected) = convert_config(&toml_text, ConfigFormat::Json).unwrap();
+        assert_eq!(detected, ConfigFormat::Toml);
+        let value: serde_json::Value = serde_json::from_str(&back).unwrap();
+        assert_eq!(value["name"], "app");
+        assert_eq!(value["nested"]["on"], true);
+    }
+
+    #[test]
+    fn convert_config_to_itself_normalizes() {
+        let (pretty, detected) = convert_config(r#"{"b":1,"a":2}"#, ConfigFormat::Json).unwrap();
+        assert_eq!(detected, ConfigFormat::Json);
+        assert!(pretty.contains('\n'), "re-printed with indentation");
+        // Key order survives (preserve_order is on in this build).
+        assert!(pretty.find("\"b\"").unwrap() < pretty.find("\"a\"").unwrap());
+    }
+
+    #[test]
+    fn convert_config_errors_are_readable() {
+        assert!(convert_config("::: garbage :::", ConfigFormat::Json)
+            .unwrap_err()
+            .contains("Could not parse"));
+        // A bare array cannot be TOML (a top-level table is required).
+        let (yaml, _) = convert_config("[1, 2]", ConfigFormat::Yaml).unwrap();
+        assert!(convert_config(&yaml, ConfigFormat::Toml)
+            .unwrap_err()
+            .contains("top-level table"));
+    }
+
+    // ── Converters ──
+
+    #[test]
+    fn convert_number_base_reads_prefixes_and_shows_all() {
+        let text = convert_number_base("0xff").unwrap();
+        assert!(text.contains("DEC: 255"), "{text}");
+        assert!(text.contains("HEX: 0xff"), "{text}");
+        assert!(text.contains("OCT: 0o377"), "{text}");
+        assert!(text.contains("BIN: 0b11111111"), "{text}");
+        assert!(text.contains("Parsed as base 16"));
+        // Negative numbers keep the sign; bare digits are decimal.
+        let text = convert_number_base("-10").unwrap();
+        assert!(text.contains("DEC: -10"), "{text}");
+        assert!(text.contains("HEX: 0xa"), "{text}");
+        // Underscores as separators and a binary round trip (the numeric lines agree; only
+        // the "Parsed as base" note differs).
+        let binary = convert_number_base("0b1010_1010").unwrap();
+        let decimal = convert_number_base("170").unwrap();
+        for index in 0..4 {
+            assert_eq!(
+                binary.lines().nth(index),
+                decimal.lines().nth(index),
+                "line {index}"
+            );
+        }
+        // Errors name the base.
+        assert!(convert_number_base("0xnope")
+            .unwrap_err()
+            .contains("base-16"));
+        assert!(convert_number_base("hello")
+            .unwrap_err()
+            .contains("base-10"));
+    }
+
+    #[test]
+    fn convert_data_size_both_directions() {
+        // Bytes in, human out (IEC and SI agree to differ).
+        let text = convert_data_size("1536").unwrap();
+        assert!(text.contains("Bytes: 1,536"), "{text}");
+        assert!(text.contains("IEC:  1.5 KiB"), "{text}");
+        assert!(text.contains("SI:   1.54 kB"), "{text}");
+        // Human in, bytes out.
+        let text = convert_data_size("1.5 KiB").unwrap();
+        assert!(text.contains("Bytes: 1,536"), "{text}");
+        assert_eq!(
+            convert_data_size("2 MB").unwrap(),
+            convert_data_size("2000000")
+                .unwrap()
+                .replace("SI:   2 MB\n", "")
+        );
+        // Case-insensitive unit.
+        assert!(convert_data_size("1GiB")
+            .unwrap()
+            .contains("Bytes: 1,073,741,824"));
+        // Errors.
+        assert!(convert_data_size("").unwrap_err().contains("byte count"));
+        assert!(convert_data_size("5 Zib")
+            .unwrap_err()
+            .contains("not a unit"));
+        assert!(convert_data_size("1.5 bytes")
+            .unwrap_err()
+            .contains("whole number"));
+    }
+
+    #[test]
+    fn convert_color_parses_all_shorthands() {
+        // #rgb expands each digit.
+        let text = convert_color("#f00").unwrap();
+        assert!(text.contains("HEX:  #ff0000"), "{text}");
+        assert!(text.contains("RGB:  rgb(255, 0, 0)"), "{text}");
+        // #rrggbb and #rrggbbaa.
+        assert!(convert_color("#00ff0080")
+            .unwrap()
+            .contains("HEX:  #00ff0080"));
+        // rgb() and rgba() (alpha as 0–1 or percent).
+        assert_eq!(
+            convert_color("rgb(255, 0, 0)").unwrap(),
+            convert_color("#ff0000").unwrap()
+        );
+        let text = convert_color("rgba(0, 0, 255, 0.5)").unwrap();
+        assert!(text.contains("HEX:  #0000ff80"), "{text}");
+        // HSL output is present and sane for a primary color.
+        assert!(convert_color("#f00")
+            .unwrap()
+            .contains("HSL:  hsl(0, 100%, 50%)"));
+        // Errors.
+        assert!(convert_color("#12345").unwrap_err().contains("digits"));
+        assert!(convert_color("rgb(1, 2)")
+            .unwrap_err()
+            .contains("components"));
+        assert!(convert_color("purple").unwrap_err().contains("not a color"));
+    }
+
+    // ── Cron ──
+
+    #[test]
+    fn cron_parse_accepts_the_standard_syntax() {
+        // Every field variant: `*`, list, range, step, name.
+        let schedule = cron_parse("0,30 9-17 * jan fri").unwrap();
+        assert!(schedule.minutes & 1 != 0 && schedule.minutes & (1 << 30) != 0);
+        assert!(schedule.hours & (1 << 9) != 0 && schedule.hours & (1 << 17) != 0);
+        // Sunday as both 0 and 7.
+        assert_eq!(
+            cron_parse("* * * * 0").unwrap().dows,
+            cron_parse("* * * * 7").unwrap().dows
+        );
+        // Aliases expand to the classic field sets.
+        let alias = cron_parse("@daily").unwrap();
+        let explicit = cron_parse("0 0 * * *").unwrap();
+        assert_eq!(
+            (
+                alias.minutes,
+                alias.hours,
+                alias.days,
+                alias.months,
+                alias.dows
+            ),
+            (
+                explicit.minutes,
+                explicit.hours,
+                explicit.days,
+                explicit.months,
+                explicit.dows
+            )
+        );
+        // Errors carry the problem.
+        assert!(cron_parse("* * * *").unwrap_err().contains("5 fields"));
+        assert!(cron_parse("99 * * * *")
+            .unwrap_err()
+            .contains("out of range"));
+        assert!(cron_parse("@reboot").unwrap_err().contains("reboot"));
+        assert!(cron_parse("*/0 * * * *").unwrap_err().contains("step"));
+        assert!(cron_parse("90 * * * *")
+            .unwrap_err()
+            .contains("out of range"));
+    }
+
+    #[test]
+    fn cron_describe_reads_like_a_sentence() {
+        let describe = |expression| cron_describe(&cron_parse(expression).unwrap());
+        assert_eq!(describe("* * * * *"), "Every minute, every day");
+        assert_eq!(describe("*/5 * * * *"), "Every 5 minutes, every day");
+        assert_eq!(
+            describe("0 9 * * mon-fri"),
+            "At 09:00, Monday through Friday"
+        );
+        assert_eq!(describe("0 0 1 1 *"), "At 00:00, 1 in jan");
+    }
+
+    #[test]
+    fn cron_next_runs_are_soon_and_ordered() {
+        use chrono::Timelike;
+        // Every minute: the next run is within a minute.
+        let schedule = cron_parse("* * * * *").unwrap();
+        let now = chrono::Local::now().naive_local();
+        let next = schedule.next_after(now).unwrap();
+        let delta = (next - now).num_seconds();
+        assert!(
+            (0..=60).contains(&delta),
+            "next minute within 60s, got {delta}"
+        );
+        // A fixed-time schedule walks forward day by day.
+        let schedule = cron_parse("30 4 * * *").unwrap();
+        let mut cursor = now;
+        let first = schedule.next_after(cursor).unwrap();
+        assert_eq!(first.hour(), 4);
+        assert_eq!(first.minute(), 30);
+        cursor = first;
+        let second = schedule
+            .next_after(cursor + chrono::Duration::minutes(1))
+            .unwrap();
+        assert_eq!((second - first).num_minutes(), 24 * 60);
+    }
+
+    #[test]
+    fn cron_impossible_dates_error_cleanly() {
+        // Feb 31 never exists — the explainer reports it instead of hanging.
+        let error = cron_explain("0 0 31 2 *", 3).unwrap_err();
+        assert!(error.contains("never matches"), "{error}");
+    }
+
+    #[test]
+    fn cron_explain_renders_a_block() {
+        let block = cron_explain("*/10 * * * *", 3).unwrap();
+        assert!(block.starts_with("Meaning: Every 10 minutes"), "{block}");
+        assert!(block.contains("Next runs (local):"));
+        assert_eq!(block.lines().count(), 5, "meaning + header + 3 runs");
     }
 }

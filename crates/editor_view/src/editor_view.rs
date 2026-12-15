@@ -6,7 +6,7 @@
 // Clippy baseline: single_range_in_vec_init: the edit APIs take a slice of ranges, so one-element slices are the intended shape.
 #![allow(clippy::single_range_in_vec_init)]
 
-use editor_core::{Buffer, BufferSnapshot, Point as BufferPoint, Selection};
+use editor_core::{Buffer, BufferSnapshot, LineUtility, Point as BufferPoint, Selection};
 use gpui::{
     actions, div, fill, hsla, point, prelude::*, px, relative, size, App, Bounds, ContentMask,
     Context, CursorStyle, DispatchPhase, Element, ElementId, ElementInputHandler, Entity,
@@ -923,6 +923,38 @@ impl EditorView {
             caret.column.min(snapshot.line_len_bytes(caret.row)),
         );
         let changed = self.buffer.sort_lines(descending);
+        if !changed {
+            return false;
+        }
+        let snapshot = self.buffer.snapshot();
+        let row = wanted.0.min(snapshot.line_count().saturating_sub(1));
+        let column = wanted.1.min(snapshot.line_len_bytes(row));
+        let offset = snapshot.point_to_byte(BufferPoint::new(row, column));
+        self.buffer.set_selections(vec![Selection::cursor(offset)]);
+        self.after_edit(cx);
+        true
+    }
+
+    /// ⌘. LINES utilities (dedupe / reverse / trim trailing / remove blank / number). A
+    /// non-empty selection maps the whole lines it touches; otherwise the whole file. One undo
+    /// step; the caret keeps its (row, column) (clamped). Returns false when nothing changed.
+    pub fn transform_lines(&mut self, utility: LineUtility, cx: &mut Context<Self>) -> bool {
+        let snapshot = self.buffer.snapshot();
+        let caret = snapshot.byte_to_point(self.primary().head);
+        let wanted = (
+            caret.row,
+            caret.column.min(snapshot.line_len_bytes(caret.row)),
+        );
+        let range = match self
+            .buffer
+            .selections()
+            .iter()
+            .find(|selection| !selection.is_empty())
+        {
+            Some(selection) => selection.range(),
+            None => 0..snapshot.len_bytes(),
+        };
+        let changed = self.buffer.transform_line_range(range, utility);
         if !changed {
             return false;
         }
@@ -4684,6 +4716,40 @@ mod tests {
             // byte offset or the line it used to sit on.
             assert_eq!(editor.buffer.selections(), &[Selection::cursor(4)]);
             assert!(!editor.sort_lines(false, cx), "Sorted files are a no-op");
+        });
+    }
+
+    /// ⌘. line utilities: a selection maps the whole lines it touches, a caret maps the whole
+    /// file, one undo step, and the caret keeps its row and column.
+    #[gpui::test]
+    fn transform_lines_selection_or_whole_file(cx: &mut gpui::TestAppContext) {
+        let (editor, cx) = cx.add_window_view(|_, cx| {
+            EditorView::new(
+                Buffer::from_str("a\nx\nx\ny\n"),
+                Theme::dark(),
+                gpui::red(),
+                cx,
+            )
+        });
+        editor.update_in(cx, |editor, _, cx| {
+            // A caret (empty selection) maps the whole file.
+            editor.buffer.set_selections(vec![Selection::cursor(2)]);
+            assert!(editor.transform_lines(LineUtility::Dedupe, cx));
+            assert_eq!(editor.buffer.text(), "a\nx\ny\n");
+            editor.buffer.undo();
+            assert_eq!(editor.buffer.text(), "a\nx\nx\ny\n");
+            // A selection covering the two "x" lines (bytes 2..6) dedupes just those whole
+            // lines; "a" and "y" are untouched.
+            editor.buffer.set_selections(vec![Selection::new(2, 6)]);
+            assert!(editor.transform_lines(LineUtility::Dedupe, cx));
+            assert_eq!(editor.buffer.text(), "a\nx\ny\n");
+            editor.buffer.undo();
+            // Nothing to change is a no-op (and a single-line file cannot reverse).
+            editor.buffer.set_selections(vec![Selection::cursor(0)]);
+            assert!(
+                !editor.transform_lines(LineUtility::TrimTrailing, cx),
+                "clean file"
+            );
         });
     }
 }

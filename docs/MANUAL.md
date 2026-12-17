@@ -111,7 +111,7 @@ Select code, press `Ctrl+I`, type an instruction and Enter; Enter applies the di
 
 ### Quick tools (`Ctrl+.`)
 
-`Ctrl+.` opens one popup in any file, with or without a language server: local rows first, LSP code actions appended as they arrive (in a language-aware file, Enter still applies the top quickfix). Type to filter, then Enter to run the selected row.
+`Ctrl+.` opens one popup from any focus — an editor, the terminal or the agent thread — with or without a language server, and even without an editor tab (the Tools rows need no file): local rows first, LSP code actions appended as they arrive (in a language-aware file, Enter still applies the top quickfix). Type to filter, then Enter to run the selected row; `↑`/`↓` keep the selection in view and the list scrolls with the wheel and an auto-hiding scrollbar. Pressing `Ctrl+.` again closes the popup.
 
 | Section | Rows |
 |---|---|
@@ -136,7 +136,7 @@ Every tool modal prefills the input with your selection (empty otherwise), recom
 
 Language servers start automatically when installed (TypeScript uses `typescript-language-server`). Java uses Eclipse JDT LS: the first Java file downloads a pinned bundle unless `jdtls` is on `PATH` or `MYCODER_JDTLS` is set; Java 21+ and `JAVA_HOME` are honored. Workspace symbols open while indexing continues in the background.
 
-`F12` / `Shift+F12` / `F2` = definition / references / rename; `Ctrl+.` code actions plus the built-in quick tools (case transforms, whole-file sort and line utilities, Base64/URL/JWT/JSON/Regex/Timestamp/UUID/JSON↔YAML↔TOML/Converters/Cron modals, Ask Agent rows); `Ctrl+Space` completion; `Ctrl+K Ctrl+I` hover; `Ctrl+Shift+O` / `Ctrl+T` file / workspace symbols; `F8` / `Shift+F8` diagnostics; `Alt+Shift+F` format (also `format_on_save`). Clicking diagnostic icons in the statusbar opens the diagnostics list. Highlighting covers Rust, TypeScript/TSX, JavaScript, Python, Go, JSON, YAML, TOML, HTML, CSS, Markdown, Shell, C/C++, Java, Ruby, PHP, SQL, Dockerfile, Lua, Elixir, Zig, Makefile, CMake, Protocol Buffers and GraphQL.
+`F12` / `Shift+F12` / `F2` = definition / references / rename; `Ctrl+.` / `Ctrl+'` / the wrench statusbar button open the centered quick-tools gallery — the one code-actions surface: a searchable, grouped tile grid (three columns) holding everything (LSP quickfixes requested for the caret and merged in when the server answers, the in-place uppercase/lowercase and line utilities applying to the selection or the whole file, the ten copy-only tools Base64/URL/JWT/JSON/Regex/Timestamp/UUID/JSON↔YAML↔TOML/Converters/Cron, and the Ask Agent rows); inapplicable groups drop out (read-only or no editor → no in-place groups, no selection → no Transform); the selected tile's description shows in the footer; Enter applies the fix, edits in place, opens the tool modal prefilled with the selection, or quotes into a thread; the same binding toggles the gallery closed; `Ctrl+Space` completion; `Ctrl+K Ctrl+I` hover; `Ctrl+Shift+O` / `Ctrl+T` file / workspace symbols; `F8` / `Shift+F8` diagnostics; `Alt+Shift+F` format (also `format_on_save`). Clicking diagnostic icons in the statusbar opens the diagnostics list. Highlighting covers Rust, TypeScript/TSX, JavaScript, Python, Go, JSON, YAML, TOML, HTML, CSS, Markdown, Shell, C/C++, Java, Ruby, PHP, SQL, Dockerfile, Lua, Elixir, Zig, Makefile, CMake, Protocol Buffers and GraphQL.
 
 ## 7. Git & terminal
 
@@ -254,6 +254,7 @@ These are the effective Linux-build defaults. The in-app Shortcut Sheet (`Ctrl+K
 | Key | Action |
 |---|---|
 | `Ctrl+P` / `Ctrl+Shift+P` | File finder / command palette |
+| `Ctrl+.` | Quick tools & code actions (works in any focus; press again to close) |
 | `Ctrl+K Ctrl+S` / `Ctrl+,` | Shortcut sheet / Settings |
 | `Ctrl+O`, `Ctrl+1`…`Ctrl+9` | Project switcher, nth rail project |
 | `Ctrl+Alt+Shift+Up/Down` | Previous / next project |
@@ -281,7 +282,7 @@ These are the effective Linux-build defaults. The in-app Shortcut Sheet (`Ctrl+K
 | `Alt+Z` | Soft wrap |
 | `Ctrl+G`, `Ctrl+Shift+V`, `Ctrl+K V` | Go to line, preview, side preview |
 | `F12`/`Shift+F12`/`F2` | Definition / references / rename |
-| `Ctrl+.`, `Ctrl+Space`, `Ctrl+K Ctrl+I` | Actions, completion, hover |
+| `Ctrl+Space`, `Ctrl+K Ctrl+I` | Completion, hover |
 | `Ctrl+T` / `Ctrl+Shift+O` | Workspace / file symbols |
 | `F8` / `F7` | Next diagnostic / next hunk |
 | `PageUp`/`PageDown`, `Ctrl+Up`/`Ctrl+Down`, `Ctrl+Alt+Home`/`Ctrl+Alt+End` | Scrolling |

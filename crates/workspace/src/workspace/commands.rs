@@ -104,8 +104,8 @@ impl CommandRegistry {
                 action_name: "workspace::Rename",
             },
             CommandEntry {
-                label_key: "cmd.code_actions",
-                action_name: "workspace::CodeActions",
+                label_key: "cmd.tools_launcher",
+                action_name: "workspace::ToolsLauncher",
             },
             CommandEntry {
                 label_key: "cmd.inline_edit",

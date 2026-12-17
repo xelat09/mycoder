@@ -333,6 +333,7 @@ impl gpui::AssetSource for Assets {
             "icons/search.svg" => icon!("search.svg"),
             "icons/git-branch.svg" => icon!("git-branch.svg"),
             "icons/sparkles.svg" => icon!("sparkles.svg"),
+            "icons/wrench.svg" => icon!("wrench.svg"),
             "icons/square-terminal.svg" => icon!("square-terminal.svg"),
             "icons/folder-plus.svg" => icon!("folder-plus.svg"),
             "icons/folder-tree.svg" => icon!("folder-tree.svg"),
@@ -988,6 +989,31 @@ fn main() {
                                         .await;
                                     let _ = handle.update(cx, |workspace, window, cx| {
                                         workspace.debug_tool_probe(&kind, select_line, window, cx);
+                                    });
+                                })
+                                .detach();
+                            }
+                        }
+                        // Development: MYCODER_TOOLS_PROBE=<ms>[;<query>] opens the centered
+                        // quick-tools launcher (render verification); query filters the tiles.
+                        if let Ok(probe) = std::env::var("MYCODER_TOOLS_PROBE") {
+                            let parts: Vec<String> = probe.split(';').map(str::to_string).collect();
+                            let delay_ms = parts
+                                .first()
+                                .and_then(|delay| delay.parse::<u64>().ok())
+                                .unwrap_or(1500);
+                            let query = parts.get(1).cloned();
+                            if let Some(handle) = window.window_handle().downcast::<Workspace>() {
+                                cx.spawn(async move |_workspace, cx| {
+                                    cx.background_executor()
+                                        .timer(std::time::Duration::from_millis(delay_ms))
+                                        .await;
+                                    let _ = handle.update(cx, |workspace, window, cx| {
+                                        workspace.debug_open_tools_launcher(
+                                            query.as_deref(),
+                                            window,
+                                            cx,
+                                        );
                                     });
                                 })
                                 .detach();

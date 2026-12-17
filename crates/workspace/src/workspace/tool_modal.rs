@@ -4,7 +4,8 @@
 //! work), a read-only output pane, live recompute on every change, errors inline in the footer
 //! and a **Copy** button — never a buffer write (in-place edits are the ⌘. TRANSFORM rows'
 //! job; tools only transform text). Per-tool options (direction, flags, secret) are toolbar
-//! rows above the panes. Opened from the Code Actions menu; the input is prefilled with the
+//! rows above the panes. Opened from the centered quick-tools launcher (⌘' / statusbar wrench /
+//! the ⌘. "All tools…" bridge row); the input is prefilled with the
 //! selection and the direction is auto-detected when the prefill already parses as the
 //! encoded form. The JWT tool is the exception: it is a live two-way editor (the token on
 //! the left, the editable header/payload/key on the right, each side regenerating the other)
@@ -18,7 +19,7 @@ use crate::workspace::text_tools::{
 };
 use crate::workspace::*;
 
-/// Which quick tool the modal runs (one modal per tool; the ⌘. TOOLS rows list these).
+/// Which quick tool the modal runs (one modal per tool; the centered launcher lists these).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ToolKind {
     Base64,
@@ -234,7 +235,7 @@ impl EventEmitter<ToolEvent> for ToolModal {}
 const MAX_PREFILL_BYTES: usize = 256 * 1024;
 
 impl Workspace {
-    /// ⌘. TOOLS row: open the tool modal, prefilled with the selection (empty input
+    /// Open the tool modal for `kind`, prefilled with the selection (empty input
     /// otherwise). Closes the Code Actions popup first — one overlay at a time. The modal
     /// never writes to the buffer; its only output is Copy.
     pub(crate) fn open_tool_modal(
@@ -243,7 +244,6 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.close_code_actions(window, cx);
         let prefill = self
             .active_editor()
             .map(|editor| selected_text_cap(&editor, cx))

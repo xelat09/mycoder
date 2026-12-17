@@ -97,10 +97,6 @@ pub struct EditorArea {
     pub(crate) picker_workspace_symbols: Vec<(PathBuf, u32, u32)>,
     pub(crate) rename_input: Option<(String, FocusHandle)>,
     pub(crate) inline_edit: Option<InlineEditState>,
-    pub(crate) code_actions: Option<CodeActionsState>,
-    /// Generation of the open ⌘. popup; a late LSP response merges only when it matches (a
-    /// reopened popup owns a newer generation).
-    pub(crate) code_actions_generation: u64,
     pub(crate) hunk_menu: Option<(project::DiffHunk, Point<gpui::Pixels>)>,
     pub(crate) pending_transient_tab: Option<(PathBuf, Buffer)>,
     pub(crate) pending_navigation: Option<(PathBuf, usize, usize)>,
@@ -181,8 +177,6 @@ impl EditorArea {
             picker_workspace_symbols: Vec::new(),
             rename_input: None,
             inline_edit: None,
-            code_actions: None,
-            code_actions_generation: 0,
             hunk_menu: None,
             pending_transient_tab: None,
             pending_navigation: None,

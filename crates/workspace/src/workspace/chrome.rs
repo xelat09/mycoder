@@ -2099,6 +2099,7 @@ impl Workspace {
             shows("encoding"),
             shows("language"),
         );
+        let show_tools = shows("tools");
         let branch = branch.filter(|_| show_branch);
         let cursor = cursor.filter(|_| show_cursor);
         let language = language.filter(|_| show_language);
@@ -2401,7 +2402,42 @@ impl Workspace {
             .when(show_encoding, |element| {
                 element.child(SharedString::from("UTF-8"))
             })
-            .when_some(language, |element, language| element.child(language));
+            .when_some(language, |element, language| element.child(language))
+            // Quick tools (centered launcher: Base64, JWT, JSON, regex, cron & co). Visible
+            // door into a feature that used to hide behind ⌘. / ⌘'. Same path as the ⌘' key.
+            .when(show_tools, |element| {
+                element.child(
+                    div()
+                        .id("statusbar-tools")
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .h(px(20.))
+                        .px(px(5.))
+                        .rounded(px(4.))
+                        .cursor_pointer()
+                        .text_color(theme.fg2)
+                        .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                        .child(
+                            svg()
+                                .path("icons/wrench.svg")
+                                .size(px(13.))
+                                .flex_none()
+                                .text_color(theme.fg2),
+                        )
+                        .tooltip(Tooltip::text(
+                            i18n::t!(
+                                "tools.tip_launcher",
+                                "key" => keymap_core::keystroke_label("cmd-'")
+                            ),
+                            theme.clone(),
+                        ))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| this.open_tools_launcher(window, cx)),
+                        ),
+                )
+            });
 
         div()
             .flex()

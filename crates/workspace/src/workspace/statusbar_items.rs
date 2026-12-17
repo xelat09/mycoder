@@ -7,11 +7,12 @@
 use crate::workspace::*;
 
 /// Toggleable items (from left to right). The id is the name written to `statusbar_hidden`; the second field is the i18n key for the menu wording.
-pub(crate) const STATUSBAR_ITEMS: [(&str, &str); 9] = [
+pub(crate) const STATUSBAR_ITEMS: [(&str, &str); 10] = [
     ("color", "statusbar.item_color"),
     ("branch", "statusbar.item_branch"),
     ("diagnostics", "statusbar.item_diagnostics"),
     ("terminal", "statusbar.item_terminal"),
+    ("tools", "statusbar.item_tools"),
     ("activity", "statusbar.item_activity"),
     ("usage", "statusbar.item_usage"),
     ("cursor", "statusbar.item_cursor"),

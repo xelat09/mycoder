@@ -73,7 +73,7 @@ pub fn app_menus() -> Vec<Menu> {
             MenuItem::separator(),
             MenuItem::action(t!("menu.format"), workspace::Format),
             MenuItem::action(t!("menu.rename_symbol"), workspace::Rename),
-            MenuItem::action(t!("menu.code_actions"), workspace::CodeActions),
+            MenuItem::action(t!("menu.quick_tools"), workspace::ToolsLauncher),
             MenuItem::action(t!("menu.inline_edit"), workspace::InlineEdit),
         ]),
         Menu::new(t!("menu.view")).items(vec![

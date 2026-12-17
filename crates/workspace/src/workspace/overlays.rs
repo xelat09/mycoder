@@ -1536,7 +1536,7 @@ impl Workspace {
         self.perform_rename(new_name, window, cx);
     }
 
-    /// Development: open ⌘. at (row,col) (offscreen verification).
+    /// Development: open the quick-tools gallery at (row,col) (offscreen verification).
     #[cfg(debug_assertions)]
     pub fn debug_code_actions_probe(
         &mut self,
@@ -1548,14 +1548,16 @@ impl Workspace {
         if let Some(editor) = self.active_editor() {
             editor.update(cx, |view, cx| view.reveal_position(row, column, cx));
         }
-        self.open_code_actions(&CodeActions, window, cx);
+        self.open_tools_launcher(window, cx);
     }
 
-    /// Development: confirm and save the selected action in the ⌘. popup (offscreen verification).
+    /// Development: confirm the selected tile in the gallery and save (offscreen verification).
     #[cfg(debug_assertions)]
-    pub fn debug_confirm_code_action(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.code_actions.is_some() {
-            self.confirm_code_action(window, cx);
+    pub fn debug_confirm_code_action(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(launcher) = self.overlays.tools_launcher.clone() {
+            launcher.update(cx, |launcher, cx| {
+                launcher.confirm(cx);
+            });
         }
         if let Some(editor) = self.active_editor() {
             editor.update(cx, |view, cx| view.save_now(cx));

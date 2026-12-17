@@ -93,6 +93,8 @@ mod terminal_tabs;
 pub(crate) mod text_tools;
 mod tool_modal;
 pub(crate) use tool_modal::*;
+mod tools_launcher;
+pub(crate) use tools_launcher::*;
 mod usage_view;
 mod worktree_delete;
 pub use control_ipc::control_socket_path;
@@ -252,8 +254,9 @@ actions!(
         // Continue the current thread in a new session (O15, palette).
         ContinueInNewSession,
         // Code actions (⌘., M11) and find references (⇧F12, M11).
-        CodeActions,
         FindReferences,
+        // Centered quick-tools gallery — the one code-actions surface (⌘' / ⌘. / statusbar wrench).
+        ToolsLauncher,
         // Diff tab (HEAD vs buffer, M11-9) and hunk navigation (F7, M11-9).
         OpenDiff,
         // Change review (all worktree changes on one screen, palette "Git: Review changes").
@@ -744,51 +747,10 @@ fn update_progress_fraction(progress: updater::UpdateProgress) -> f32 {
     }
 }
 
-/// ⌘. code-actions popup (M11). Same interaction as completion (takes focus,
-/// up/down/Enter/Esc) plus type-to-filter. Local transform/tool rows are always present (any
-/// file, no LSP needed); LSP actions merge in asynchronously under their own section.
-pub(crate) struct CodeActionsState {
-    /// Rebuilt from `lsp_items` + local rows (`rebuild_code_action_rows`).
-    rows: Vec<CodeActionRow>,
-    /// LSP actions (empty while the request is pending or the file has no server).
-    lsp_items: Vec<(SharedString, serde_json::Value)>,
-    /// True while the LSP request is in flight (shows a muted "Checking…" row).
-    lsp_pending: bool,
-    /// Whether the active editor had a non-empty selection (controls the TRANSFORM section).
-    has_selection: bool,
-    /// Whether the active editor's buffer is writable (read-only tabs show only TOOLS).
-    can_edit: bool,
-    /// Type-to-filter query (case-insensitive substring over label + keywords).
-    query: String,
-    /// Selected row index into `rows`. `None` while the LSP request is pending (nothing is
-    /// selected yet, so an immediate Enter cannot trigger a local row by accident).
-    selected: Option<usize>,
-    /// Set once the user moves the selection or types: a late LSP merge then anchors the
-    /// selection instead of jumping to the first LSP row.
-    interacted: bool,
-    /// Popup anchor (caret position, clamped and flipped at open time).
-    position: Point<gpui::Pixels>,
-    /// List scroll (the wheel and scrollbar scroll it; ↑↓ keep the selection in view).
-    scroll: gpui::ScrollHandle,
-    /// Auto-hiding scrollbar of the list.
-    scrollbar: ui::ScrollbarState,
-    focus: FocusHandle,
-}
-
-/// One row of the ⌘. popup. Headers label sections and are not selectable.
-#[derive(Clone)]
-pub(crate) enum CodeActionRow {
-    /// i18n key of the section label.
-    Header(&'static str),
-    Local(LocalAction),
-    Lsp {
-        title: SharedString,
-        action: serde_json::Value,
-    },
-}
-
-/// Local (LSP-independent) ⌘. actions.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// Local (LSP-independent) actions of the quick-tools launcher: TRANSFORM edits the
+/// selection in place, LINES utilities map the whole lines a selection touches (a caret
+/// maps the whole file).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LocalAction {
     UpperCase,
     LowerCase,
@@ -801,9 +763,6 @@ pub(crate) enum LocalAction {
     TrimTrailing,
     RemoveBlankLines,
     NumberLines,
-    Tool(ToolKind),
-    /// Quote the selection into a thread with a ready-made instruction ("Ask Agent" rows).
-    Ask(AgentAsk),
 }
 
 /// The "Ask Agent" ⌘. rows: which instruction is placed above the quoted selection.
@@ -847,8 +806,6 @@ impl LocalAction {
             Self::TrimTrailing => "tools.action_trim_trailing",
             Self::RemoveBlankLines => "tools.action_remove_blank",
             Self::NumberLines => "tools.action_number",
-            Self::Tool(kind) => kind.title_key(),
-            Self::Ask(ask) => ask.label_key(),
         }
     }
 
@@ -864,48 +821,6 @@ impl LocalAction {
             Self::TrimTrailing => &["whitespace", "trailing spaces", "clean"],
             Self::RemoveBlankLines => &["empty lines", "delete blanks"],
             Self::NumberLines => &["line numbers", "counter", "prefix"],
-            Self::Tool(ToolKind::Base64) => &["b64", "base 64", "encode", "decode"],
-            Self::Tool(ToolKind::Url) => &["uri", "percent", "escape", "encode", "decode"],
-            Self::Tool(ToolKind::Jwt) => &["json web token", "auth", "bearer", "token"],
-            Self::Tool(ToolKind::Json) => &["validate", "pretty", "minify", "lint", "format"],
-            Self::Tool(ToolKind::Regex) => &["regexp", "pattern", "test", "match"],
-            Self::Tool(ToolKind::Timestamp) => &["epoch", "unix", "time", "date", "convert"],
-            Self::Tool(ToolKind::Uuid) => &["guid", "id", "generator", "random"],
-            Self::Tool(ToolKind::Convert) => {
-                &["yaml", "toml", "json", "config", "converter", "format"]
-            }
-            Self::Tool(ToolKind::Converters) => &[
-                "hex",
-                "binary",
-                "decimal",
-                "octal",
-                "size",
-                "bytes",
-                "kib",
-                "color",
-                "rgb",
-                "hsl",
-                "hexadecimal",
-            ],
-            Self::Tool(ToolKind::Cron) => {
-                &["crontab", "schedule", "expression", "next run", "timer"]
-            }
-            Self::Ask(_) => &["ai", "agent", "prompt", "thread"],
-        }
-    }
-
-    /// Right-aligned hint: what the action operates on.
-    fn hint_key(self) -> Option<&'static str> {
-        match self {
-            Self::UpperCase | Self::LowerCase => Some("tools.row_hint_selection"),
-            Self::SortAsc | Self::SortDesc => Some("tools.row_hint_whole_file"),
-            Self::DedupeLines
-            | Self::ReverseLines
-            | Self::TrimTrailing
-            | Self::RemoveBlankLines
-            | Self::NumberLines => Some("tools.row_hint_selection_or_file"),
-            Self::Ask(_) => Some("tools.row_hint_selection"),
-            Self::Tool(_) => None,
         }
     }
 }
@@ -1774,6 +1689,9 @@ struct WorkspaceOverlays {
     resources: Option<resources::ResourcesState>,
     /// ⌘. quick-tool modal (Base64/URL/JSON/JWT/Regex/Timestamp; Some only while open).
     tool_modal: Option<Entity<ToolModal>>,
+    /// Centered quick-tools gallery — the one code-actions surface (⌘' / ⌘. / statusbar wrench; Some only while open).
+    /// The entity is `QuickTools` — the name `ToolsLauncher` belongs to the action.
+    tools_launcher: Option<Entity<QuickTools>>,
     /// Cleanup (end Tasks in bulk / delete worktrees, O22; Some only while open).
     cleanup: Option<cleanup::CleanupState>,
     /// Usage stats screen (palette "Usage: Open stats", O11).
@@ -2484,7 +2402,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|_, _: &Zoom, window, _| window.zoom_window()))
             .on_action(cx.listener(Self::open_thread_history))
             .on_action(cx.listener(Self::continue_in_new_session))
-            .on_action(cx.listener(Self::open_code_actions))
+            .on_action(cx.listener(Self::open_tools_launcher_action))
             .on_action(cx.listener(Self::find_references))
             .on_action(cx.listener(Self::open_diff_tab))
             .on_action(cx.listener(Self::open_review_tab))
@@ -2684,8 +2602,8 @@ impl Render for Workspace {
             .children(self.render_task_details(cx))
             .children(self.render_conflict_view(cx))
             .children(self.render_inline_edit(cx))
-            .children(self.render_code_actions(window, cx))
             .children(self.render_tool_modal(cx))
+            .children(self.render_tools_launcher(cx))
             .children(self.render_shortcut_sheet(cx))
             .children(self.render_about_modal(cx))
             .children(self.render_usage_popover(cx))

@@ -1503,6 +1503,28 @@ impl Workspace {
         self.open_tool_modal(kind, window, cx);
     }
 
+    /// Development: open the centered quick-tools launcher. If `query` is given, enter it into
+    /// the filter (`MYCODER_TOOLS_PROBE`, offscreen render verification of the tile grid).
+    #[cfg(debug_assertions)]
+    pub fn debug_open_tools_launcher(
+        &mut self,
+        query: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_tools_launcher(window, cx);
+        if let Some(query) = query {
+            let launcher = self.overlays.tools_launcher.clone();
+            if let Some(launcher) = launcher {
+                launcher.update(cx, |launcher, cx| {
+                    for character in query.chars() {
+                        launcher.push_query_char(&character.to_string(), cx);
+                    }
+                });
+            }
+        }
+    }
+
     /// Development: open the rail's "＋" launcher (open recent…). If `query` is given, enter it into the input to
     /// filter (`MYCODER_LAUNCHER_PROBE`, offscreen verification of the input and filtering).
     #[cfg(debug_assertions)]

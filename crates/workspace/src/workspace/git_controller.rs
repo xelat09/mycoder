@@ -1,8 +1,241 @@
 use crate::workspace::*;
 
+/// An intent from the Git workspace that needs a `Window` (or a full workspace
+/// context) to run. Panel events are window-less, so they are queued here and
+/// drained by `process_pending_shell_effects`.
+#[derive(Clone)]
+pub(crate) enum PendingGitAction {
+    Stage(PathBuf),
+    Unstage(PathBuf),
+    StageAll,
+    UnstageAll,
+    Discard {
+        path: PathBuf,
+        kind: StatusKind,
+        untracked: bool,
+    },
+    Commit,
+    CommitAndPush,
+    Amend,
+    Sync,
+    Push,
+    Pull,
+    PullStrategy(String),
+    PushForce,
+    Fetch,
+    ApplyHunk {
+        patch: String,
+        reverse: bool,
+    },
+    ResolveConflict {
+        path: PathBuf,
+        ours: bool,
+    },
+    CreateBranch(String),
+    NewBranch,
+    ShowBranches,
+    SwitchBranch(String),
+    DeleteBranch(String),
+    CheckoutTag(String),
+    DeleteTag(String),
+    MergeBranch(String),
+    RebaseBranch(String),
+    CherryPick(String),
+    CherryPickMany(Vec<String>),
+    RevertMany(Vec<String>),
+    ResetTo {
+        oid: String,
+        mode: String,
+    },
+    PushUpToCommit(String),
+    CreateTag {
+        name: String,
+        oid: String,
+    },
+    PushTag(String),
+    InteractiveRebase {
+        upstream: String,
+        todo: Vec<(String, String)>,
+    },
+    WorktreeSync {
+        target: PathBuf,
+        main_branch: String,
+        strategy: String,
+    },
+    ResolveConflictContent {
+        path: PathBuf,
+        content: String,
+    },
+    AbortOperation(String),
+    ContinueOperation(String),
+    StashPush(Option<String>),
+    StashApply(String),
+    StashPop(String),
+    StashDrop(String),
+    SaveShelf(Option<String>),
+    ApplyShelf {
+        name: String,
+        keep: bool,
+    },
+    DeleteShelf(String),
+    AddRemote {
+        name: String,
+        url: String,
+    },
+    SetRemoteUrl {
+        name: String,
+        url: String,
+    },
+    RemoveRemote(String),
+    AddWorktree {
+        path: PathBuf,
+        branch: String,
+        create: bool,
+    },
+    RemoveWorktree(PathBuf),
+    OpenPr,
+    CreatePr,
+    GenerateMessage,
+}
+
+impl PendingGitAction {
+    /// Map a panel event to an action, or `None` when the workspace handles it
+    /// immediately (reads, diff opening, toasts).
+    pub(crate) fn from_event(event: &git_ui::GitPanelEvent) -> Option<Self> {
+        use git_ui::GitPanelEvent as E;
+        Some(match event {
+            E::Stage(path) => Self::Stage(path.clone()),
+            E::Unstage(path) => Self::Unstage(path.clone()),
+            E::StageAll => Self::StageAll,
+            E::UnstageAll => Self::UnstageAll,
+            E::Discard {
+                path,
+                kind,
+                untracked,
+            } => Self::Discard {
+                path: path.clone(),
+                kind: *kind,
+                untracked: *untracked,
+            },
+            E::Commit => Self::Commit,
+            E::CommitAndPush => Self::CommitAndPush,
+            E::Amend => Self::Amend,
+            E::Sync => Self::Sync,
+            E::Push => Self::Push,
+            E::Pull => Self::Pull,
+            E::PullStrategy(strategy) => Self::PullStrategy(strategy.clone()),
+            E::PushForce => Self::PushForce,
+            E::Fetch => Self::Fetch,
+            E::CreateBranch(name) => Self::CreateBranch(name.clone()),
+            E::NewBranch => Self::NewBranch,
+            E::ShowBranches => Self::ShowBranches,
+            E::ApplyHunk { patch, reverse } => Self::ApplyHunk {
+                patch: patch.clone(),
+                reverse: *reverse,
+            },
+            E::ResolveConflict { path, ours } => Self::ResolveConflict {
+                path: path.clone(),
+                ours: *ours,
+            },
+            E::SwitchBranch(name) => Self::SwitchBranch(name.clone()),
+            E::DeleteBranch(name) => Self::DeleteBranch(name.clone()),
+            E::CheckoutTag(name) => Self::CheckoutTag(name.clone()),
+            E::DeleteTag(name) => Self::DeleteTag(name.clone()),
+            E::MergeBranch(name) => Self::MergeBranch(name.clone()),
+            E::RebaseBranch(name) => Self::RebaseBranch(name.clone()),
+            E::CherryPick(oid) => Self::CherryPick(oid.clone()),
+            E::CherryPickMany(oids) => Self::CherryPickMany(oids.clone()),
+            E::RevertMany(oids) => Self::RevertMany(oids.clone()),
+            E::ResetTo { oid, mode } => Self::ResetTo {
+                oid: oid.clone(),
+                mode: mode.clone(),
+            },
+            E::PushUpToCommit(oid) => Self::PushUpToCommit(oid.clone()),
+            E::CreateTag { name, oid } => Self::CreateTag {
+                name: name.clone(),
+                oid: oid.clone(),
+            },
+            E::PushTag(name) => Self::PushTag(name.clone()),
+            E::RunInteractiveRebase { upstream, todo } => Self::InteractiveRebase {
+                upstream: upstream.clone(),
+                todo: todo.clone(),
+            },
+            E::RunWorktreeSync {
+                target,
+                main_branch,
+                strategy,
+            } => Self::WorktreeSync {
+                target: target.clone(),
+                main_branch: main_branch.clone(),
+                strategy: strategy.clone(),
+            },
+            E::ResolveConflictContent { path, content } => Self::ResolveConflictContent {
+                path: path.clone(),
+                content: content.clone(),
+            },
+            E::AbortOperation(operation) => Self::AbortOperation(operation.clone()),
+            E::ContinueOperation(operation) => Self::ContinueOperation(operation.clone()),
+            E::StashPush(message) => Self::StashPush(message.clone()),
+            E::StashApply(selector) => Self::StashApply(selector.clone()),
+            E::StashPop(selector) => Self::StashPop(selector.clone()),
+            E::StashDrop(selector) => Self::StashDrop(selector.clone()),
+            E::SaveShelf(name) => Self::SaveShelf(name.clone()),
+            E::ApplyShelf { name, keep } => Self::ApplyShelf {
+                name: name.clone(),
+                keep: *keep,
+            },
+            E::DeleteShelf(name) => Self::DeleteShelf(name.clone()),
+            E::AddRemote { name, url } => Self::AddRemote {
+                name: name.clone(),
+                url: url.clone(),
+            },
+            E::SetRemoteUrl { name, url } => Self::SetRemoteUrl {
+                name: name.clone(),
+                url: url.clone(),
+            },
+            E::RemoveRemote(name) => Self::RemoveRemote(name.clone()),
+            E::AddWorktree {
+                path,
+                branch,
+                create,
+            } => Self::AddWorktree {
+                path: path.clone(),
+                branch: branch.clone(),
+                create: *create,
+            },
+            E::RemoveWorktree(path) => Self::RemoveWorktree(path.clone()),
+            E::OpenPr => Self::OpenPr,
+            E::CreatePr => Self::CreatePr,
+            E::GenerateMessage => Self::GenerateMessage,
+            E::Refresh
+            | E::ClearCommitSelection
+            | E::ToggleBlame
+            | E::ToggleFileHistory
+            | E::ToggleDiffFind
+            | E::MoreDiffContext
+            | E::OpenRebasePlan(_)
+            | E::PreparePushUp(_)
+            | E::PrepareWorktreeSync(_)
+            | E::CancelWorktreeSync
+            | E::OpenPathAt { .. }
+            | E::ToggleConflict
+            | E::OpenDiff(_)
+            | E::OpenWorktree { .. }
+            | E::Toast { .. } => return None,
+        })
+    }
+}
+
+/// A shelf write queued from the Git workspace.
+enum ShelfOp {
+    Save(Option<String>),
+    Apply { name: String, keep: bool },
+    Delete(String),
+}
+
 impl Workspace {
-    pub(crate) fn git_panel_open(&self, cx: &App) -> bool {
-        self.git_panel.read(cx).open
+    pub(crate) fn git_panel_open(&self, _cx: &App) -> bool {
+        self.chrome.show_git
     }
 
     pub(crate) fn git_is_busy(&self, cx: &App) -> bool {
@@ -19,11 +252,7 @@ impl Workspace {
         })
     }
 
-    pub(crate) fn toggle_branch_menu(
-        &mut self,
-        position: Point<gpui::Pixels>,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn toggle_branch_menu(&mut self, cx: &mut Context<Self>) {
         if self.close_branch_menu(cx) {
             return;
         }
@@ -45,9 +274,19 @@ impl Workspace {
                 })
                 .await;
             let _ = workspace.update(cx, |_workspace, cx| {
+                let worktrees = worktrees
+                    .into_iter()
+                    .map(|worktree| git_core::WorktreeEntry {
+                        path: worktree.path,
+                        head: None,
+                        branch: worktree.branch,
+                        bare: false,
+                        detached: false,
+                        prunable: None,
+                    })
+                    .collect();
                 git_panel.update(cx, |panel, cx| {
                     panel.branch_menu = Some(BranchMenuState {
-                        position,
                         current,
                         branches,
                         worktrees,
@@ -58,12 +297,6 @@ impl Workspace {
             });
         })
         .detach();
-    }
-
-    pub(crate) fn hide_branch_menu(&mut self, cx: &mut Context<Self>) {
-        if self.close_branch_menu(cx) {
-            cx.notify();
-        }
     }
 
     /// Switches the branch in place (git switch) → reloads the project. On failure due to dirty files, only logs.
@@ -198,21 +431,6 @@ impl Workspace {
         .detach();
     }
 
-    /// Opens a worktree path on this window's rail (the worktree row of the ⎇ menu).
-    pub(crate) fn open_worktree_window(
-        &mut self,
-        path: PathBuf,
-        branch: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        self.close_branch_menu(cx);
-        let host = match self.active_worktree() {
-            Some(worktree) => worktree.host().clone(),
-            None => host::LocalHost::shared(),
-        };
-        self.open_folder_in_rail(host, path, branch, cx);
-    }
-
     /// Reloads the active project after a branch switch etc. (rebuilds the tree, rereads open files, refreshes git).
     pub(crate) fn reload_active_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.refresh_active_explorer(cx);
@@ -226,38 +444,75 @@ impl Workspace {
 
     // ── git operations panel (M8: Source Control; commit / stage / push / pull / new branch) ──
 
-    /// Toggles the git operations panel with the explorer (⌃⇧G). When open, it occupies the left column and takes focus.
+    /// Toggles the full-width Git surface. It replaces the left dock and the editor
+    /// (the rail stays), so Git gets the whole width instead of a sidebar or a tab.
     pub(crate) fn toggle_git_panel(
         &mut self,
         _: &ToggleGitPanel,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let was_open = self.git_panel_open(cx);
-        self.git_panel
-            .update(cx, |panel, cx| panel.set_open(!was_open, cx));
-        if was_open {
-            // Closing → return focus to the editor if there is one.
+        if self.chat_mode() {
+            return;
+        }
+        if self.chrome.show_git {
+            self.chrome.show_git = false;
             if let Some(editor) = self.active_editor() {
                 let handle = editor.read(cx).focus_handle(cx);
                 window.focus(&handle, cx);
             }
-        } else {
-            self.chrome.show_left = true;
-            self.chrome.show_herd = false;
-            self.todo_panel
-                .update(cx, |panel, cx| panel.set_open(false, cx));
-            self.focus_git_input(window, cx);
-            self.refresh_git_status(cx);
+            cx.notify();
+            return;
         }
+        self.chrome.show_git = true;
+        self.chrome.show_settings = false;
+        self.chrome.fleet_mode = false;
+        self.exit_agent_full_screen(cx);
+        self.select_surface(SurfaceSelection::Editor);
+        let panel = self.git_panel.clone();
+        let target = self
+            .active_worktree()
+            .map(|worktree| (worktree.host().clone(), worktree.root().to_path_buf()));
+        panel.update(cx, |panel, cx| match target {
+            Some((host, root)) => panel.set_repository(host, root, cx),
+            None => panel.refresh(cx),
+        });
+        let handle = panel.read(cx).focus.clone();
+        window.focus(&handle, cx);
         cx.notify();
     }
 
-    /// Builds the Source Control panel. The commit message field is a flat `EditorView` (IME, ⌘V and undo work;
-    /// Enter inserts a newline, ⌘⏎ commits). The field grows with input (same auto-grow as the composer).
+    /// The full-width Git surface: the session's GitPanel with the whole center
+    /// (and the left dock's space) to itself. The bottom dock stays available so
+    /// Git commands can be run in a terminal without leaving the surface.
+    pub(crate) fn render_git_surface(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .child(
+                div().flex_1().min_h_0().flex().child(
+                    self.git_panel
+                        .clone()
+                        .cached(StyleRefinement::default().size_full()),
+                ),
+            )
+            .when(self.chrome.show_bottom, |element| {
+                element.child(self.render_bottom_dock(cx))
+            })
+            .into_any_element()
+    }
+
+    /// Builds the Git workspace view. The commit message field is a flat `EditorView`
+    /// (IME, ⌘V and undo work; Enter inserts a newline, ⌘⏎ commits).
     pub(crate) fn new_git_panel(
         theme: &Theme,
         accent: Hsla,
+        host: Option<Arc<dyn host::Host>>,
+        root: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) -> Entity<GitPanel> {
         let message = cx.new(|cx| EditorView::plain(theme.clone(), accent, false, cx));
@@ -270,7 +525,9 @@ impl Workspace {
             },
         )
         .detach();
-        cx.new(|cx| GitPanel::new(message, cx))
+        let service = cx.new(|_| git_service::GitService::default());
+        PanelRegistry::bind_git_service(&service, cx);
+        cx.new(|cx| GitPanel::new(message, service, theme.clone(), accent, host, root, cx))
     }
 
     /// Focuses the panel's input (the branch-name field if naming a branch, otherwise the commit message).
@@ -287,48 +544,12 @@ impl Workspace {
         window.focus(&focus, cx);
     }
 
-    /// Esc (`editor::Cancel` bubbled up from the input, or the panel itself has focus).
-    /// While naming a branch, collapse only the input; otherwise close the panel.
-    pub(crate) fn cancel_git_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let was_naming = self.git_panel.update(cx, |panel, cx| {
-            let was_naming = panel.branch_name.take().is_some();
-            if was_naming {
-                cx.notify();
-            }
-            was_naming
-        });
-        if was_naming {
-            self.focus_git_input(window, cx);
-            return;
-        }
-        self.toggle_git_panel(&ToggleGitPanel, window, cx);
-    }
-
     /// ⌘⏎ (`agent::SubmitPrompt`, bubbled from the input): create the branch if naming one, otherwise commit.
     pub(crate) fn submit_git_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.git_panel.read(cx).branch_name.is_some() {
             self.confirm_new_branch(window, cx);
         } else {
             self.git_commit(window, cx);
-        }
-    }
-
-    /// Keys not bound in the keymap (also arrive from inside the input). Esc cancels when the panel itself
-    /// has focus; ⌃⏎ commits as before (⌘⏎ arrives via the default keymap's
-    /// `agent::SubmitPrompt`; Windows Ctrl+Enter goes there too).
-    pub(crate) fn on_git_key_down(
-        &mut self,
-        event: &KeyDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event.keystroke.key.as_str() {
-            "escape" => self.cancel_git_input(window, cx),
-            "enter" if event.keystroke.modifiers.control => {
-                cx.stop_propagation();
-                self.submit_git_input(window, cx);
-            }
-            _ => {}
         }
     }
 
@@ -445,31 +666,6 @@ impl Workspace {
             });
         })
         .detach();
-    }
-
-    /// Commit button's ▾ menu (window coordinates; like the branch menu, rendered as a workspace overlay).
-    pub(crate) fn toggle_commit_menu(
-        &mut self,
-        position: Point<gpui::Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        self.git_panel.update(cx, |panel, cx| {
-            panel.commit_menu = match panel.commit_menu {
-                Some(_) => None,
-                None => Some(position),
-            };
-            cx.notify();
-        });
-        cx.notify();
-    }
-
-    pub(crate) fn hide_commit_menu(&mut self, cx: &mut Context<Self>) {
-        self.git_panel.update(cx, |panel, cx| {
-            if panel.commit_menu.take().is_some() {
-                cx.notify();
-            }
-        });
-        cx.notify();
     }
 
     /// Shared commit path. With `push`, chains `git push` after a successful commit; a push failure is
@@ -636,13 +832,6 @@ impl Workspace {
         );
     }
 
-    /// Arms / disarms the two-step discard confirm on an unstaged row (first click arms red, the
-    /// second one discards). The confirm state lives on the panel (`discard_pending`).
-    pub(crate) fn toggle_git_discard(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        self.git_panel
-            .update(cx, |panel, cx| panel.toggle_discard_pending(&path, cx));
-    }
-
     /// Discards one file's changes (unstaged rows; [`project::discard_path_on`] = restore to HEAD).
     /// Untracked files are never deleted here (an agent may have just created them) — a toast points
     /// to the explorer instead.
@@ -704,10 +893,101 @@ impl Workspace {
         self.run_git_remote(false, window, cx);
     }
 
-    /// Runs push/pull on the background executor and refreshes git state when done.
+    /// Push/pull with live progress streamed into the Git panel.
     pub(crate) fn run_git_remote(
         &mut self,
         is_push: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if is_push {
+            self.run_streaming_remote(
+                i18n::t!("git.push_failed"),
+                "git push",
+                false,
+                |host, root, cancel, live| {
+                    git_core::ops::push_live(host.as_ref(), &root, false, &cancel, &live)
+                },
+                window,
+                cx,
+            )
+        } else {
+            self.run_streaming_remote(
+                i18n::t!("git.pull_failed"),
+                "git pull",
+                true,
+                |host, root, cancel, live| {
+                    git_core::ops::pull_live(host.as_ref(), &root, None, &cancel, &live)
+                },
+                window,
+                cx,
+            )
+        }
+    }
+
+    /// Fetch with live progress (does not touch the working tree).
+    pub(crate) fn git_fetch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_streaming_remote(
+            i18n::t!("git.pull_failed"),
+            "git fetch",
+            false,
+            |host, root, cancel, live| {
+                git_core::ops::fetch_live(host.as_ref(), &root, &cancel, &live)
+            },
+            window,
+            cx,
+        )
+    }
+
+    /// Pull with an explicit integration strategy (`ff`, `merge`, `rebase`).
+    pub(crate) fn git_pull_with(
+        &mut self,
+        strategy: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_streaming_remote(
+            i18n::t!("git.pull_failed"),
+            "git pull",
+            true,
+            move |host, root, cancel, live| {
+                git_core::ops::pull_live(
+                    host.as_ref(),
+                    &root,
+                    Some(git_core::ops::PullStrategy::parse(&strategy)),
+                    &cancel,
+                    &live,
+                )
+            },
+            window,
+            cx,
+        )
+    }
+
+    /// Force push guarded by `--force-with-lease`.
+    pub(crate) fn git_push_force(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.run_streaming_remote(
+            i18n::t!("git.push_failed"),
+            "git push --force-with-lease",
+            false,
+            |host, root, cancel, live| {
+                git_core::ops::push_live(host.as_ref(), &root, true, &cancel, &live)
+            },
+            window,
+            cx,
+        )
+    }
+
+    /// Shared remote operation: busy indicator, background command, reload
+    /// when the operation can change files, failure toast.
+    fn run_remote_operation(
+        &mut self,
+        headline: String,
+        label: &'static str,
+        reload: bool,
+        operation: impl FnOnce(std::sync::Arc<dyn host::Host>, PathBuf) -> anyhow::Result<()>
+            + Send
+            + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -727,26 +1007,15 @@ impl Workspace {
         cx.spawn(async move |_workspace, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move {
-                    if is_push {
-                        project::push_on(host.as_ref(), &root)
-                    } else {
-                        project::pull_on(host.as_ref(), &root)
-                    }
-                })
+                .spawn(async move { operation(host, root) })
                 .await;
             let _ = handle.update(cx, |workspace, window, cx| {
                 git_panel.update(cx, |panel, cx| panel.set_busy(false, cx));
                 match result {
-                    Ok(()) if !is_push => workspace.reload_active_project(window, cx),
+                    Ok(()) if reload => workspace.reload_active_project(window, cx),
                     Ok(()) => workspace.refresh_git_status(cx),
                     Err(error) => {
-                        let (headline, command) = if is_push {
-                            (i18n::t!("git.push_failed"), "git push")
-                        } else {
-                            (i18n::t!("git.pull_failed"), "git pull")
-                        };
-                        workspace.toast_git_failure(headline, command, &error, cx);
+                        workspace.toast_git_failure(headline, label, &error, cx);
                         workspace.refresh_git_status(cx);
                     }
                 }
@@ -1012,7 +1281,607 @@ impl Workspace {
         .detach();
     }
 
-    // ── LSP (language servers, M7; extension → server registry) ──
+    /// Run one queued Git workspace intent now that a `Window` is available.
+    pub(crate) fn run_pending_git_action(
+        &mut self,
+        action: PendingGitAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            PendingGitAction::Stage(path) => self.git_stage(path, cx),
+            PendingGitAction::Unstage(path) => self.git_unstage(path, cx),
+            PendingGitAction::StageAll => self.git_stage_all(cx),
+            PendingGitAction::UnstageAll => self.run_git_operation(
+                i18n::t!("git.unstage_failed"),
+                "git restore --staged",
+                |host, root| git_core::ops::unstage_all(host, root),
+                cx,
+            ),
+            PendingGitAction::Discard {
+                path,
+                kind,
+                untracked,
+            } => {
+                if untracked {
+                    self.run_git_operation(
+                        i18n::t!("git.discard_failed"),
+                        "git clean",
+                        move |host, root| git_core::ops::discard(host, root, &path, true),
+                        cx,
+                    )
+                } else {
+                    self.git_discard(path, kind, cx)
+                }
+            }
+            PendingGitAction::ApplyHunk { patch, reverse } => {
+                let patch = patch.into_bytes();
+                self.run_git_operation(
+                    i18n::t!("git.stage_failed"),
+                    "git apply --cached",
+                    move |host, root| {
+                        if reverse {
+                            git_core::ops::apply_to_index_reverse(host, root, &patch)
+                        } else {
+                            git_core::ops::apply_to_index(host, root, &patch)
+                        }
+                    },
+                    cx,
+                )
+            }
+            PendingGitAction::ResolveConflict { path, ours } => self.run_git_operation(
+                i18n::t!("git.stage_failed"),
+                "git checkout --ours/--theirs",
+                move |host, root| {
+                    git_core::ops::checkout_side(host, root, &path, ours)?;
+                    git_core::ops::stage(host, root, std::slice::from_ref(&path))
+                },
+                cx,
+            ),
+            PendingGitAction::Commit => self.git_commit(window, cx),
+            PendingGitAction::CommitAndPush => self.git_commit_and_push(window, cx),
+            PendingGitAction::Amend => self.git_amend(window, cx),
+            PendingGitAction::Sync => self.git_sync(window, cx),
+            PendingGitAction::Push => self.git_push(window, cx),
+            PendingGitAction::Pull => self.git_pull(window, cx),
+            PendingGitAction::PullStrategy(strategy) => self.git_pull_with(strategy, window, cx),
+            PendingGitAction::PushForce => self.git_push_force(window, cx),
+            PendingGitAction::Fetch => self.git_fetch(window, cx),
+            PendingGitAction::CreateBranch(name) => self.run_git_operation(
+                i18n::t!("git.branch_create_failed"),
+                "git switch -c",
+                move |host, root| git_core::ops::create_and_switch_branch(host, root, &name),
+                cx,
+            ),
+            PendingGitAction::NewBranch => self.start_new_branch(window, cx),
+            PendingGitAction::ShowBranches => self.toggle_branch_menu(cx),
+            PendingGitAction::SwitchBranch(name) => self.switch_branch_to(name, window, cx),
+            PendingGitAction::DeleteBranch(name) => self.delete_git_branch(name, cx),
+            PendingGitAction::CheckoutTag(name) => self.run_git_operation(
+                i18n::t!("git.commit_failed"),
+                "git switch --detach",
+                move |host, root| git_core::ops::checkout_tag(host, root, &name),
+                cx,
+            ),
+            PendingGitAction::DeleteTag(name) => self.run_git_operation(
+                i18n::t!("git.commit_failed"),
+                "git tag -d",
+                move |host, root| git_core::ops::delete_tag(host, root, &name),
+                cx,
+            ),
+            PendingGitAction::MergeBranch(name) => self.run_git_operation(
+                i18n::t!("git.commit_failed"),
+                "git merge",
+                move |host, root| git_core::ops::merge(host, root, &name),
+                cx,
+            ),
+            PendingGitAction::RebaseBranch(name) => self.run_git_operation(
+                i18n::t!("git.commit_failed"),
+                "git rebase",
+                move |host, root| git_core::ops::rebase(host, root, &name),
+                cx,
+            ),
+            PendingGitAction::CherryPick(oid) => self.run_git_operation(
+                i18n::t!("git.commit_failed"),
+                "git cherry-pick",
+                move |host, root| git_core::ops::cherry_pick(host, root, &oid),
+                cx,
+            ),
+            PendingGitAction::CherryPickMany(oids) => self.run_git_operation(
+                i18n::t!("git.commit_failed"),
+                "git cherry-pick",
+                move |host, root| {
+                    for oid in &oids {
+                        git_core::ops::cherry_pick(host, root, oid)?;
+                    }
+                    Ok(())
+                },
+                cx,
+            ),
+            PendingGitAction::RevertMany(oids) => self.run_git_operation(
+                i18n::t!("git.commit_failed"),
+                "git revert",
+                move |host, root| {
+                    for oid in &oids {
+                        git_core::ops::revert(host, root, oid)?;
+                    }
+                    Ok(())
+                },
+                cx,
+            ),
+            PendingGitAction::ResetTo { oid, mode } => self.run_git_operation(
+                i18n::t!("git.commit_failed"),
+                "git reset",
+                move |host, root| {
+                    git_core::ops::reset(host, root, &oid, git_core::ops::ResetMode::parse(&mode))
+                },
+                cx,
+            ),
+            PendingGitAction::PushUpToCommit(oid) => self.run_remote_operation(
+                i18n::t!("git.push_failed"),
+                "git push <commit>:upstream",
+                false,
+                move |host, root| git_core::ops::push_up_to(host.as_ref(), &root, &oid),
+                window,
+                cx,
+            ),
+            PendingGitAction::CreateTag { name, oid } => self.run_ref_operation(
+                "git tag",
+                move |host, root| git_core::ops::create_tag(host, root, &name, &oid),
+                cx,
+            ),
+            PendingGitAction::PushTag(name) => self.run_remote_operation(
+                i18n::t!("git.push_failed"),
+                "git push <tag>",
+                false,
+                move |host, root| git_core::ops::push_tag(host.as_ref(), &root, &name),
+                window,
+                cx,
+            ),
+            PendingGitAction::InteractiveRebase { upstream, todo } => {
+                self.run_interactive_rebase(upstream, todo, window, cx)
+            }
+            PendingGitAction::WorktreeSync {
+                target,
+                main_branch,
+                strategy,
+            } => self.run_worktree_sync(target, main_branch, strategy, cx),
+            PendingGitAction::ResolveConflictContent { path, content } => self.run_git_operation(
+                i18n::t!("git.stage_failed"),
+                "write merged file + git add",
+                move |host, root| {
+                    host.write_file(&path, content.as_bytes(), host::WriteCondition::Any)?;
+                    git_core::ops::stage(host, root, std::slice::from_ref(&path))
+                },
+                cx,
+            ),
+            PendingGitAction::AbortOperation(operation) => self.run_git_operation(
+                i18n::t!("git.commit_failed"),
+                "git --abort",
+                move |host, root| git_core::ops::abort_operation(host, root, &operation),
+                cx,
+            ),
+            PendingGitAction::ContinueOperation(operation) => self.run_git_operation(
+                i18n::t!("git.commit_failed"),
+                "git --continue",
+                move |host, root| git_core::ops::continue_operation(host, root, &operation),
+                cx,
+            ),
+            PendingGitAction::StashPush(message) => self.run_git_operation(
+                i18n::t!("git.commit_failed"),
+                "git stash push",
+                move |host, root| git_core::ops::stash_push(host, root, message.as_deref()),
+                cx,
+            ),
+            PendingGitAction::StashApply(selector) => self.run_git_operation(
+                i18n::t!("git.commit_failed"),
+                "git stash apply",
+                move |host, root| git_core::ops::stash_apply(host, root, &selector),
+                cx,
+            ),
+            PendingGitAction::StashPop(selector) => self.run_git_operation(
+                i18n::t!("git.commit_failed"),
+                "git stash pop",
+                move |host, root| git_core::ops::stash_pop(host, root, &selector),
+                cx,
+            ),
+            PendingGitAction::StashDrop(selector) => self.run_git_operation(
+                i18n::t!("git.commit_failed"),
+                "git stash drop",
+                move |host, root| git_core::ops::stash_drop(host, root, &selector),
+                cx,
+            ),
+            PendingGitAction::SaveShelf(name) => self.run_shelf_op(ShelfOp::Save(name), cx),
+            PendingGitAction::ApplyShelf { name, keep } => {
+                self.run_shelf_op(ShelfOp::Apply { name, keep }, cx)
+            }
+            PendingGitAction::DeleteShelf(name) => self.run_shelf_op(ShelfOp::Delete(name), cx),
+            PendingGitAction::AddRemote { name, url } => self.run_ref_operation(
+                "git remote add",
+                move |host, root| git_core::remotes::add(host, root, &name, &url),
+                cx,
+            ),
+            PendingGitAction::SetRemoteUrl { name, url } => self.run_ref_operation(
+                "git remote set-url",
+                move |host, root| git_core::remotes::set_url(host, root, &name, &url),
+                cx,
+            ),
+            PendingGitAction::RemoveRemote(name) => self.run_ref_operation(
+                "git remote remove",
+                move |host, root| git_core::remotes::remove(host, root, &name),
+                cx,
+            ),
+            PendingGitAction::AddWorktree {
+                path,
+                branch,
+                create,
+            } => {
+                if create {
+                    self.run_git_operation(
+                        i18n::t!("git.branch_create_failed"),
+                        "git worktree add",
+                        move |host, root| {
+                            git_core::ops::worktree_add(host, root, &path, &branch, true)
+                        },
+                        cx,
+                    )
+                } else {
+                    self.open_branch_worktree(branch, cx)
+                }
+            }
+            PendingGitAction::RemoveWorktree(path) => self.run_git_operation(
+                i18n::t!("git.worktree_removed"),
+                "git worktree remove",
+                move |host, root| git_core::ops::worktree_remove(host, root, &path, false),
+                cx,
+            ),
+            PendingGitAction::OpenPr => self.github_action(false, window, cx),
+            PendingGitAction::CreatePr => self.github_action(true, window, cx),
+            PendingGitAction::GenerateMessage => self.generate_commit_message(window, cx),
+        }
+    }
+
+    /// Integrate the main worktree's branch into a linked worktree (runs in
+    /// the target directory, then reloads its metadata).
+    fn run_worktree_sync(
+        &mut self,
+        target: PathBuf,
+        main_branch: String,
+        strategy: String,
+        cx: &mut Context<Self>,
+    ) {
+        if self.git_is_busy(cx) {
+            return;
+        }
+        let Some(host) = self.active_host() else {
+            return;
+        };
+        let git_panel = self.git_panel.clone();
+        git_panel.update(cx, |panel, cx| panel.set_busy(true, cx));
+        cx.spawn(async move |workspace, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    git_core::worktrees::sync_apply(host.as_ref(), &target, &main_branch, &strategy)
+                })
+                .await;
+            let _ = workspace.update(cx, |workspace, cx| {
+                git_panel.update(cx, |panel, cx| panel.set_busy(false, cx));
+                match result {
+                    Ok(()) => workspace.push_toast(
+                        SharedString::from("Worktree synced"),
+                        workspace.accent(),
+                        cx,
+                    ),
+                    Err(error) => workspace.toast_git_failure(
+                        i18n::t!("git.pull_failed"),
+                        "git worktree sync",
+                        &error,
+                        cx,
+                    ),
+                }
+                workspace.refresh_git_status(cx);
+                git_panel.update(cx, |panel, cx| {
+                    panel.worktree_sync_target = None;
+                    if let (Some(host), Some(root)) = (panel.host.clone(), panel.root.clone()) {
+                        panel.service.update(cx, |service, cx| {
+                            service.reload_metadata(host, root, cx);
+                        });
+                    }
+                    cx.notify();
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Like [`Self::run_remote_operation`], but the command exposes a live output
+    /// tail that is polled into the panel while it runs (Git writes transfer
+    /// progress to stderr).
+    fn run_streaming_remote(
+        &mut self,
+        headline: String,
+        label: &'static str,
+        reload: bool,
+        operation: impl FnOnce(
+                std::sync::Arc<dyn host::Host>,
+                PathBuf,
+                std::sync::Arc<std::sync::atomic::AtomicBool>,
+                host::LiveOutput,
+            ) -> anyhow::Result<()>
+            + Send
+            + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        if self.git_is_busy(cx) {
+            return;
+        }
+        let Some(worktree) = self.active_worktree() else {
+            return;
+        };
+        let root = worktree.root().to_path_buf();
+        let host = worktree.host().clone();
+        let Some(handle) = window.window_handle().downcast::<Workspace>() else {
+            return;
+        };
+        let git_panel = self.git_panel.clone();
+        git_panel.update(cx, |panel, cx| {
+            panel.set_busy(true, cx);
+            panel.remote_progress = Some(label.to_string());
+            cx.notify();
+        });
+
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let live = host::LiveOutput::default();
+        let finished = std::sync::Arc::new(AtomicBool::new(false));
+
+        // Git writes progress from its pipe threads; read the shared tail here.
+        let poll_live = live.clone();
+        let poll_finished = finished.clone();
+        let poll_panel = git_panel.clone();
+        cx.spawn(async move |workspace, cx| loop {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(80))
+                .await;
+            let tail = poll_live.tail();
+            let done = poll_finished.load(Ordering::Acquire);
+            if done {
+                let _ = workspace.update(cx, |_workspace, cx| {
+                    poll_panel.update(cx, |panel, cx| {
+                        panel.remote_progress = None;
+                        cx.notify();
+                    });
+                });
+                break;
+            }
+            let text = progress_line(&tail);
+            let _ = workspace.update(cx, |_workspace, cx| {
+                poll_panel.update(cx, |panel, cx| {
+                    if let Some(text) = text {
+                        panel.remote_progress = Some(text);
+                    }
+                    cx.notify();
+                });
+            });
+        })
+        .detach();
+
+        cx.spawn(async move |_workspace, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let result = operation(host, root, cancel, live);
+                    finished.store(true, Ordering::Release);
+                    result
+                })
+                .await;
+            let _ = handle.update(cx, |workspace, window, cx| {
+                git_panel.update(cx, |panel, cx| {
+                    panel.set_busy(false, cx);
+                    panel.remote_progress = None;
+                    cx.notify();
+                });
+                match result {
+                    Ok(()) if reload => workspace.reload_active_project(window, cx),
+                    Ok(()) => workspace.refresh_git_status(cx),
+                    Err(error) => {
+                        workspace.toast_git_failure(headline, label, &error, cx);
+                        workspace.refresh_git_status(cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Ref-changing writes (tag creation, ...): run, refresh, reload metadata.
+    fn run_ref_operation(
+        &mut self,
+        label: &'static str,
+        operation: impl FnOnce(&dyn host::Host, &std::path::Path) -> anyhow::Result<()> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if self.git_is_busy(cx) {
+            return;
+        }
+        let Some(worktree) = self.active_worktree() else {
+            return;
+        };
+        let host = worktree.host().clone();
+        let root = worktree.root().to_path_buf();
+        let git_panel = self.git_panel.clone();
+        git_panel.update(cx, |panel, cx| panel.set_busy(true, cx));
+        cx.spawn(async move |workspace, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { operation(host.as_ref(), &root) })
+                .await;
+            let _ = workspace.update(cx, |workspace, cx| {
+                git_panel.update(cx, |panel, cx| panel.set_busy(false, cx));
+                if let Err(error) = result {
+                    workspace.toast_git_failure(i18n::t!("git.commit_failed"), label, &error, cx);
+                }
+                workspace.refresh_git_status(cx);
+                git_panel.update(cx, |panel, cx| {
+                    if let (Some(host), Some(root)) = (panel.host.clone(), panel.root.clone()) {
+                        panel.service.update(cx, |service, cx| {
+                            service.reload_metadata(host, root, cx);
+                        });
+                    }
+                    cx.notify();
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Shelf writes: save the current working patch, apply (keeping or dropping
+    /// the entry) or delete. The shelf lives under the git dir, so the metadata
+    /// cache is force-reloaded afterwards.
+    fn run_shelf_op(&mut self, op: ShelfOp, cx: &mut Context<Self>) {
+        if self.git_is_busy(cx) {
+            return;
+        }
+        let Some(worktree) = self.active_worktree() else {
+            return;
+        };
+        let host = worktree.host().clone();
+        let root = worktree.root().to_path_buf();
+        let git_panel = self.git_panel.clone();
+        git_panel.update(cx, |panel, cx| panel.set_busy(true, cx));
+        cx.spawn(async move |workspace, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    match op {
+                        ShelfOp::Save(name) => {
+                            let patch = git_core::diff::working_patch(host.as_ref(), &root)?;
+                            anyhow::ensure!(!patch.trim().is_empty(), "there is nothing to shelve");
+                            let name = name.unwrap_or_else(|| "shelf".to_string());
+                            git_core::shelf::save(host.as_ref(), &root, &name, &patch)?;
+                            Ok(())
+                        }
+                        ShelfOp::Apply { name, keep } => {
+                            git_core::shelf::apply(host.as_ref(), &root, &name, keep)
+                        }
+                        ShelfOp::Delete(name) => {
+                            git_core::shelf::delete(host.as_ref(), &root, &name)
+                        }
+                    }
+                })
+                .await;
+            let _ = workspace.update(cx, |workspace, cx| {
+                git_panel.update(cx, |panel, cx| panel.set_busy(false, cx));
+                if let Err(error) = result {
+                    workspace.toast_git_failure(
+                        i18n::t!("git.commit_failed"),
+                        "git shelf",
+                        &error,
+                        cx,
+                    );
+                }
+                workspace.refresh_git_status(cx);
+                git_panel.update(cx, |panel, cx| {
+                    if let (Some(host), Some(root)) = (panel.host.clone(), panel.root.clone()) {
+                        panel.service.update(cx, |service, cx| {
+                            service.reload_metadata(host, root, cx);
+                        });
+                    }
+                    cx.notify();
+                });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Interactive rebase: run the generated todo, then reload the project
+    /// (it rewrites files). Conflicts leave the operation banner in charge.
+    fn run_interactive_rebase(
+        &mut self,
+        upstream: String,
+        todo: Vec<(String, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.git_is_busy(cx) {
+            return;
+        }
+        let Some(worktree) = self.active_worktree() else {
+            return;
+        };
+        let host = worktree.host().clone();
+        let root = worktree.root().to_path_buf();
+        let Some(handle) = window.window_handle().downcast::<Workspace>() else {
+            return;
+        };
+        let git_panel = self.git_panel.clone();
+        git_panel.update(cx, |panel, cx| panel.set_busy(true, cx));
+        cx.spawn(async move |_workspace, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    git_core::ops::interactive_rebase(host.as_ref(), &root, &upstream, &todo)
+                })
+                .await;
+            let _ = handle.update(cx, |workspace, window, cx| {
+                git_panel.update(cx, |panel, cx| panel.set_busy(false, cx));
+                match result {
+                    Ok(()) => workspace.reload_active_project(window, cx),
+                    Err(error) => workspace.toast_git_failure(
+                        i18n::t!("git.commit_failed"),
+                        "git rebase -i",
+                        &error,
+                        cx,
+                    ),
+                }
+                workspace.refresh_git_status(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Shared background write: busy indicator, one Git command, failure toast,
+    /// then a Git refresh (and a project reload when the operation can change files).
+    fn run_git_operation(
+        &mut self,
+        failure: String,
+        label: &'static str,
+        operation: impl FnOnce(&dyn host::Host, &std::path::Path) -> anyhow::Result<()> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if self.git_is_busy(cx) {
+            return;
+        }
+        let Some(worktree) = self.active_worktree() else {
+            return;
+        };
+        let host = worktree.host().clone();
+        let root = worktree.root().to_path_buf();
+        let git_panel = self.git_panel.clone();
+        git_panel.update(cx, |panel, cx| panel.set_busy(true, cx));
+        cx.spawn(async move |workspace, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { operation(host.as_ref(), &root) })
+                .await;
+            let _ = workspace.update(cx, |workspace, cx| {
+                git_panel.update(cx, |panel, cx| panel.set_busy(false, cx));
+                if let Err(error) = result {
+                    workspace.toast_git_failure(failure, label, &error, cx);
+                }
+                workspace.refresh_git_status(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 
     // Starts a language server matching the active file's language (if needed).
     // Rebinds when moving to another project or language. Does nothing for extensions with no registered server
@@ -1021,6 +1890,39 @@ impl Workspace {
 
 /// Flattens an error chain into one short line for the inline ✨ error under the input
 /// (causes join with `·`; anything past 160 characters is cut).
+/// Last meaningful line of Git's live output, ANSI stripped and capped.
+fn progress_line(tail: &[u8]) -> Option<String> {
+    let text = String::from_utf8_lossy(tail);
+    let cleaned = strip_ansi(&text);
+    let line = cleaned
+        .split(['\r', '\n'])
+        .map(str::trim)
+        .rev()
+        .find(|line| !line.is_empty())?;
+    Some(line.chars().take(160).collect())
+}
+
+/// Drop ANSI CSI sequences (`ESC [ ... letter`) from terminal output.
+fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\u{1b}' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for next in chars.by_ref() {
+                    if next.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
 fn one_line_error(error: &anyhow::Error) -> String {
     let mut line = format!("{error:#}").replace(['\n', '\r'], " · ");
     line = line.trim().to_string();
@@ -1060,6 +1962,16 @@ fn failure_gist(output: &str) -> (String, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn progress_line_keeps_the_last_clean_line() {
+        let raw = b"Enumerating objects: 5\rReceiving objects: 42% (\x1b[32m3/7\x1b[0m)\r";
+        assert_eq!(
+            progress_line(raw).as_deref(),
+            Some("Receiving objects: 42% (3/7)")
+        );
+        assert_eq!(progress_line(b"\r\n"), None);
+    }
 
     #[test]
     fn failure_gist_keeps_short_output_whole() {
@@ -1167,24 +2079,83 @@ mod tests {
         });
         cx.run_until_parked();
 
-        // Click a change row → diff tab against HEAD.
+        // Click a change row → its diff is loaded into the detail pane.
         let row = cx
             .debug_bounds("git-unstaged-0")
-            .expect("Change rows are rendered in the Source Control panel");
+            .expect("Change rows are rendered in the Git workspace tab");
         cx.simulate_mouse_down(row.center(), MouseButton::Left, gpui::Modifiers::none());
         cx.run_until_parked();
         workspace.update_in(cx, |workspace, _window, cx| {
-            let tab = &workspace.tabs[workspace.active_tab];
-            assert_eq!(
-                tab.path.file_name().and_then(|name| name.to_str()),
-                Some("a.txt ⇄ HEAD")
+            let preview = workspace
+                .git_panel
+                .read(cx)
+                .snapshot(cx)
+                .and_then(|snapshot| snapshot.file_diff)
+                .expect("the selected change has a diff preview");
+            assert!(
+                preview.patch.contains("-one") && preview.patch.contains("+two"),
+                "{}",
+                preview.patch
             );
-            let text = tab
-                .editor()
-                .map(|editor| editor.read(cx).plain_text())
-                .unwrap_or_default();
-            assert!(text.contains("-one") && text.contains("+two"), "{text}");
         });
+
+        // Line selection: click a row, shift-click to extend, ⌘C copies the text.
+        let first = cx
+            .debug_bounds("diff-row-2")
+            .expect("diff rows are rendered");
+        cx.simulate_mouse_down(first.center(), MouseButton::Left, gpui::Modifiers::none());
+        let added = cx
+            .debug_bounds("diff-row-3")
+            .expect("the added row is rendered");
+        cx.simulate_mouse_down(
+            gpui::point(added.origin.x + gpui::px(110.), added.center().y),
+            MouseButton::Left,
+            gpui::Modifiers {
+                shift: true,
+                ..Default::default()
+            },
+        );
+        cx.simulate_keystrokes("cmd-c");
+        cx.run_until_parked();
+        let copied = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        assert!(
+            copied.starts_with("one\n") && "one\ntwo".starts_with(&copied),
+            "the selected rows are copied: {copied:?}"
+        );
+
+        // Character-level selection: copy only part of the added line.
+        // Set through the public state (the mouse mapping depends on real font
+        // metrics, which the headless test environment does not have).
+        workspace.update_in(cx, |workspace, _window, cx| {
+            let panel = workspace.git_panel.clone();
+            panel.update(cx, |panel, cx| {
+                panel.text_selection = Some(git_ui::TextSelection {
+                    anchor: git_ui::TextPosition {
+                        file: 0,
+                        hunk: 0,
+                        line: 1,
+                        offset: 0,
+                    },
+                    cursor: git_ui::TextPosition {
+                        file: 0,
+                        hunk: 0,
+                        line: 1,
+                        offset: 2,
+                    },
+                });
+                cx.notify();
+            });
+        });
+        cx.simulate_keystrokes("cmd-c");
+        cx.run_until_parked();
+        let partial = cx
+            .read_from_clipboard()
+            .and_then(|item| item.text())
+            .unwrap_or_default();
+        assert_eq!(partial, "tw", "partial line copy");
 
         // Commit field: ⌘V (test clipboard), typing (same input path as IME), ⌘Z.
         workspace.update_in(cx, |workspace, window, cx| {
@@ -1259,6 +2230,65 @@ mod tests {
             "1",
             "The hook blocked it, so no new commit"
         );
+
+        // ── scrolling a long diff: wheel, PageDown and Home ──
+        let long: String = (1..=200).map(|i| format!("line {i}\n")).collect();
+        std::fs::write(repo.join("long.txt"), &long).unwrap();
+        assert!(git(&["add", "long.txt"]) && git(&["commit", "-q", "--no-verify", "-m", "long"]));
+        let edited: String = (1..=200)
+            .map(|i| {
+                if (50..=150).contains(&i) {
+                    format!("line {i} changed\n")
+                } else {
+                    format!("line {i}\n")
+                }
+            })
+            .collect();
+        std::fs::write(repo.join("long.txt"), edited).unwrap();
+        workspace.update_in(cx, |workspace, _window, cx| {
+            workspace.refresh_git_status(cx);
+            let panel = workspace.git_panel.clone();
+            panel.update(cx, |panel, cx| {
+                panel.select_change(repo.join("long.txt"), false, false, cx);
+            });
+        });
+        cx.run_until_parked();
+
+        let y_of = |cx: &mut gpui::VisualTestContext| {
+            cx.debug_bounds("diff-row-2")
+                .map(|bounds| bounds.origin.y.as_f32())
+        };
+        // Click a row first: that focuses the Git panel, which owns the scroll keys.
+        let row = cx
+            .debug_bounds("diff-row-2")
+            .expect("diff rows are laid out");
+        cx.simulate_mouse_down(row.center(), MouseButton::Left, gpui::Modifiers::none());
+        cx.run_until_parked();
+        let start = y_of(cx).expect("diff rows are laid out");
+        cx.simulate_keystrokes("end");
+        cx.run_until_parked();
+        let after_end = y_of(cx);
+        assert!(
+            after_end.is_none() || after_end.unwrap() < start,
+            "End scrolls to the bottom: {after_end:?} vs {start}"
+        );
+        cx.simulate_keystrokes("home");
+        cx.run_until_parked();
+        assert!(
+            (y_of(cx).unwrap_or(0.0) - start).abs() <= 20.0,
+            "Home returns to the top: {:?} vs {start}",
+            y_of(cx)
+        );
+        for _ in 0..4 {
+            cx.simulate_keystrokes("pagedown");
+        }
+        cx.run_until_parked();
+        let after_page = y_of(cx);
+        assert!(
+            after_page.is_none() || after_page.unwrap() < start,
+            "PageDown scrolls: {after_page:?} vs {start}"
+        );
+
         let _ = std::fs::remove_dir_all(&root);
     }
 

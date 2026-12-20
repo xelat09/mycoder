@@ -135,10 +135,10 @@ pub fn artifacts_root_of(chats_root: &Path, path: &Path) -> Option<PathBuf> {
 /// Delete an empty chat folder. Returns `true` if deleted.
 ///
 /// "Empty" = `artifacts/` is empty or absent and there are no other files. Do not count
-/// `.DS_Store` (created merely by looking in Finder) or an `AGENTS.md` written by mycoder (marked only,
-/// [`crate::preset::is_managed_agents_md`]). OpenCode's Chat passes its etiquette in this
-/// file, so counting it would prevent any conversation-only chat folder from ever being deleted.
-/// **If even one file remains, do nothing** (do not create a path here to delete a user's artifacts.
+/// `.DS_Store` (created merely by looking in Finder) or a marked `AGENTS.md` written by an
+/// **older** mycoder ([`crate::preset::is_managed_agents_md`]; current Chat writes nothing into
+/// the folder, but folders from older versions may still carry one). **If even one file
+/// remains, do nothing** (do not create a path here to delete a user's artifacts.
 /// `remove_dir` fails on a non-empty directory, so a mistaken judgment still will not delete anything).
 pub fn remove_if_empty(chat_dir: &Path) -> bool {
     let artifacts = artifacts_dir(chat_dir);
@@ -149,13 +149,51 @@ pub fn remove_if_empty(chat_dir: &Path) -> bool {
 }
 
 /// Whether a name directly in a chat folder is "not counted as content": `.DS_Store` and a marked
-/// `AGENTS.md` from mycoder. A human-written `AGENTS.md` (unmarked) counts as content.
+/// `AGENTS.md` from an **older** mycoder (legacy; current Chat writes no `AGENTS.md`). A
+/// human-written `AGENTS.md` (unmarked) counts as content.
 pub fn is_litter(chat_dir: &Path, name: &std::ffi::OsStr) -> bool {
     if name == std::ffi::OsStr::new(".DS_Store") {
         return true;
     }
     name == std::ffi::OsStr::new(crate::preset::AGENTS_FILE)
         && crate::preset::is_managed_agents_md(&chat_dir.join(name))
+}
+
+/// Lexically normalized copy of `path`: `.` components dropped, `..` resolved against the
+/// components before it (beyond the root they are ignored). No filesystem access.
+fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if !normalized.pop() && normalized.as_os_str().is_empty() {
+                    normalized.push("..");
+                }
+            }
+            component => normalized.push(component.as_os_str()),
+        }
+    }
+    normalized
+}
+
+/// True when `path` is `base` itself or lies lexically inside `base`.
+///
+/// Both paths are normalized lexically (`.` / `..` collapsed; no symlink or filesystem
+/// resolution). The Chat guard uses this to reject a chat root inside the active project.
+pub fn is_within(path: &Path, base: &Path) -> bool {
+    lexical_normalize(path).starts_with(lexical_normalize(base))
+}
+
+/// True when `path` itself or any ancestor holds a `.git` entry — a directory in a normal clone,
+/// a file in a linked worktree, either way a repository boundary (covers submodules too).
+///
+/// Pure filesystem walk (no subprocess). The Chat guard uses this to keep chat folders out of
+/// any repository tree.
+pub fn in_git_worktree(path: &Path) -> bool {
+    lexical_normalize(path)
+        .ancestors()
+        .any(|ancestor| ancestor.join(".git").exists())
 }
 
 fn remove_dir_ignoring_litter(dir: &Path) -> bool {
@@ -299,6 +337,50 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// Containment for the Chat guard is lexical: `.` and `..` collapse before comparing, so a
+    /// path cannot smuggle itself out of (or into) the project via spelling.
+    #[test]
+    fn lexical_containment_handles_dot_and_dotdot() {
+        assert!(is_within(Path::new("/repo/chats"), Path::new("/repo")));
+        assert!(is_within(Path::new("/repo"), Path::new("/repo")));
+        assert!(!is_within(Path::new("/repository"), Path::new("/repo")));
+        assert!(is_within(
+            Path::new("/repo/sub/../chats"),
+            Path::new("/repo")
+        ));
+        assert!(is_within(
+            Path::new("/repo/./chats/x"),
+            Path::new("/repo/.")
+        ));
+        assert!(!is_within(
+            Path::new("/repo/../../elsewhere"),
+            Path::new("/repo")
+        ));
+    }
+
+    /// The guard walks ancestors for `.git` — a directory in a normal clone, a file in a linked
+    /// worktree — and stops at the boundary; a sibling outside the repository is not affected.
+    #[test]
+    fn a_path_under_a_git_ancestor_is_detected() {
+        let root = scratch("git_walk");
+        let repo = root.join("repo");
+        std::fs::create_dir_all(repo.join(".git")).expect("repository");
+        let nested = repo.join("deep").join("deeper");
+        std::fs::create_dir_all(&nested).expect("nested");
+        assert!(in_git_worktree(&nested));
+        assert!(in_git_worktree(&repo));
+        let outside = root.join("outside").join("chats");
+        std::fs::create_dir_all(&outside).expect("outside");
+        assert!(!in_git_worktree(&outside));
+
+        // A linked worktree marks the boundary with a `.git` file, not a directory.
+        let worktree = root.join("worktree");
+        std::fs::create_dir_all(&worktree).expect("worktree");
+        std::fs::write(worktree.join(".git"), "gitdir: /elsewhere\n").expect("git file");
+        assert!(in_git_worktree(&worktree.join("src")));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     #[test]
     fn an_empty_chat_folder_is_removed_but_one_with_files_is_kept() {
         let root = scratch("empty");
@@ -321,8 +403,8 @@ mod tests {
         assert!(!remove_if_empty(&exported));
         assert!(exported.join("chat.md").exists());
 
-        // Treat a folder with only a marked AGENTS.md as empty (OpenCode's Chat etiquette file,
-        // so that conversation-only chats do not leave folders behind).
+        // Treat a folder with only a marked AGENTS.md as empty (legacy etiquette file written by
+        // an older mycoder, so old conversation-only chats do not leave folders behind).
         let managed = reserve(&root, "managed").expect("created");
         std::fs::write(
             managed.join(crate::preset::AGENTS_FILE),

@@ -1631,6 +1631,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "diff_view"
+version = "0.1.40"
+dependencies = [
+ "unicode-width 0.1.14",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2445,12 +2452,44 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2b83c778dfa203a4d6e56e6669997027f9ff599f84068cb77b1384f4f2a6628b"
 
 [[package]]
+name = "git_core"
+version = "0.1.40"
+dependencies = [
+ "anyhow",
+ "host",
+ "tempfile",
+]
+
+[[package]]
+name = "git_service"
+version = "0.1.40"
+dependencies = [
+ "anyhow",
+ "git_core",
+ "gpui-fast",
+ "host",
+]
+
+[[package]]
 name = "git_ui"
 version = "0.1.40"
 dependencies = [
+ "agent_panel",
+ "diff_view",
  "editor_view",
+ "git_core",
+ "git_service",
  "gpui-fast",
- "project",
+ "host",
+ "i18n",
+ "keymap_core",
+ "lang",
+ "paths",
+ "serde",
+ "serde_json",
+ "theme_core",
+ "ui",
+ "unicode-width 0.1.14",
 ]
 
 [[package]]
@@ -5280,6 +5319,7 @@ version = "0.1.40"
 dependencies = [
  "anyhow",
  "child_process",
+ "git_core",
  "host",
  "ignore",
  "imara-diff",
@@ -8161,6 +8201,8 @@ dependencies = [
  "editor_view",
  "explorer",
  "futures",
+ "git_core",
+ "git_service",
  "git_ui",
  "gpui-fast",
  "host",

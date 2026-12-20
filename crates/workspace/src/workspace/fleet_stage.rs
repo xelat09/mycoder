@@ -1082,8 +1082,8 @@ impl Workspace {
     /// Fallback Changes pane: files this Task changed relative to its base (status char + path + `+N −M`).
     /// Click opens that file's diff in the Editor (compared with the Task's base, O1). The normal Changes pane is the change review
     /// (O6); this is shown only for sessions without a review.
-    /// The `GitPanel` entity has no rendering of its own (`render_git_panel` draws only the active session),
-    /// so per-card lists are built here — the cause of empty "Changes" panes since F2 (2026-09-20).
+    /// Per-card lists are built here (the full Git workspace is a center tab, not a
+    /// card surface) — the cause of empty "Changes" panes since F2 (2026-09-20).
     pub(super) fn render_stage_changes(
         &self,
         session: usize,

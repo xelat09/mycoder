@@ -143,39 +143,40 @@ pub fn codex_session_preset(
     }
 }
 
-/// Pass the manner of Chat to OpenCode in **folder `AGENTS.md`**. OpenCode is in the working folder
-/// Automatically load AGENTS.md (`docs/INSTRUCTIONS`·2026-11-20 Check on actual machine `opencode acp` 2.2.5:
-/// `_meta` in `session/new` does not interpret OpenCode, so `systemPrompt` override in Claude
-/// Both Codex and `CODEX_CONFIG` cannot be used. The standard `mcpServers` passes). `session/new` and
-/// The same environment works for both `session/load` because AGENTS.md remains in the folder (when restarting, the folder is
-/// If not, rewrite mycoder with the same path and rewrite it (`agent_panel::ensure_chat_dir`).
+/// Legacy file name: older mycoder versions passed OpenCode's Chat etiquette via a folder
+/// `AGENTS.md`. Current Chat writes nothing into the chat folder; the constant stays only for
+/// the marker-based cleanup below.
 pub const AGENTS_FILE: &str = "AGENTS.md";
 
-/// Mark of `AGENTS.md` written by mycoder (first line). Only clean empty folders with this mark.
-/// Treat as mycoder's belongings — Do not erase AGENTS.md that someone has placed themselves.
+/// First-line mark of the `AGENTS.md` written by **older** mycoder versions. Only a folder whose
+/// `AGENTS.md` carries this mark is treated as mycoder-owned during empty-folder cleanup — a
+/// human-written file is never touched
 /// ([`crate::folder::remove_if_empty`]·[`crate::preset::is_managed_agents_md`]).
 pub const AGENTS_MD_MARKER: &str =
     "<!-- Managed by mycoder Chat mode. mycoder rewrites this file on every send. -->";
 
-/// `path` is `AGENTS.md` written by mycoder (judged by the mark on the first line. If it is missing or cannot be read, it is "someone's thing").
+/// `path` is an `AGENTS.md` written by an older mycoder (judged by the mark on the first line.
+/// If it is missing or cannot be read, it is "someone's thing").
 pub fn is_managed_agents_md(path: &Path) -> bool {
     std::fs::read_to_string(path)
         .map(|content| content.starts_with(AGENTS_MD_MARKER))
         .unwrap_or(false)
 }
 
-/// OpenCode's Chat manners (contents of `AGENTS.md`). The same rule as [`system_prompt`] of Claude,
-/// Change the name of the tool to match OpenCode (`read` / `glob` / `grep` / `write` / `edit` / shell),
-/// Write in the style of **append, not replace** — The system prompt for OpenCode cannot be replaced, so
-/// This means "adding Chat etiquette to the behavior of the coding agent."
-/// There is no connector section for claude.ai because the connector is not included in OpenCode as a normal MCP tool in ACP.
-/// (The tool itself has an explanation of the name).
-pub fn opencode_agents_md(chat_dir: &Path, today: Date, custom_instructions: &str) -> String {
+/// OpenCode's Chat instructions, passed as the generic [`SessionPreset::system_prompt`].
+/// `acp_client` turns this standalone prompt into the `system` of a dedicated `mycoder-chat`
+/// agent in `OPENCODE_CONFIG_CONTENT` and turns instruction discovery off, so no project or
+/// ancestor `AGENTS.md` sneaks in (the resolved **global** `AGENTS.md`, if any, is appended by
+/// the adapter in OpenCode's `Instructions from:` format). Same rules as [`system_prompt`] of
+/// Claude, with OpenCode's tool names (`read` / `glob` / `grep` / `write` / `edit` / shell).
+/// There is no claude.ai connector section because OpenCode does not carry those connectors as
+/// normal MCP tools (the tool names carry their own explanations).
+pub fn opencode_system_prompt(chat_dir: &Path, today: Date, custom_instructions: &str) -> String {
     let chat_dir_text = chat_dir.display();
     let artifacts = chat_dir.join(ARTIFACTS_DIR);
     let artifacts_text = artifacts.display();
-    let mut document = format!(
-        "{AGENTS_MD_MARKER}\n# mycoder Chat mode\n\n\
+    let mut prompt = format!(
+        "# mycoder Chat mode\n\n\
 You are the assistant in the Chat mode of mycoder, a desktop editor. In this folder you are a \
 general-purpose conversational assistant, like a chat app. You are NOT acting as a coding agent. \
 These rules apply to every conversation in this folder.
@@ -228,11 +229,11 @@ You can run shell commands on the user's computer. The user approves every comma
     );
     let custom_instructions = custom_instructions.trim();
     if !custom_instructions.is_empty() {
-        document.push_str("\n# Instructions from the user (apply to every conversation)\n");
-        document.push_str(custom_instructions);
-        document.push('\n');
+        prompt.push_str("\n# Instructions from the user (apply to every conversation)\n");
+        prompt.push_str(custom_instructions);
+        prompt.push('\n');
     }
-    document
+    prompt
 }
 
 /// System prompt for Chat. Since we will completely replace the adapter default (`claude_code` preset),
@@ -480,38 +481,41 @@ mod opencode_tests {
         day: 18,
     };
 
-    /// The manner of Chat of OpenCode is passed in the folder AGENTS.md (`_meta` does not interpret OpenCode).
+    /// OpenCode's Chat manners travel as the generic system prompt (`SessionPreset.system_prompt`);
+    /// `acp_client` packs it into the `mycoder-chat` agent. No folder `AGENTS.md` is involved.
     #[test]
-    fn the_opencode_agents_md_carries_the_chat_rules() {
+    fn the_opencode_system_prompt_carries_the_chat_rules() {
         let chat_dir = PathBuf::from("/Users/test/Documents/mycoder/2026-11-20 timer");
-        let document = opencode_agents_md(&chat_dir, DAY, "");
+        let prompt = opencode_system_prompt(&chat_dir, DAY, "");
         let artifacts = chat_dir.join(ARTIFACTS_DIR).display().to_string();
         assert!(
-            document.starts_with(AGENTS_MD_MARKER),
-            "The cleaning mark is on the first line."
+            prompt.starts_with("# mycoder Chat mode\n\n"),
+            "standalone prompt without the managed marker"
         );
-        assert!(document.contains(&artifacts), "{artifacts}");
-        assert!(document.contains("Today's date: 2026-09-18"));
-        assert!(document.contains("EDIT THE SAME FILE"));
-        assert!(document.contains("NOT acting as a coding agent"));
-        assert!(document.contains("The user approves every command"));
-        assert!(!document.contains("Instructions from the user"));
+        assert!(!prompt.contains(AGENTS_MD_MARKER));
+        assert!(prompt.contains(&artifacts), "{artifacts}");
+        assert!(prompt.contains("Today's date: 2026-09-18"));
+        assert!(prompt.contains("EDIT THE SAME FILE"));
+        assert!(prompt.contains("NOT acting as a coding agent"));
+        assert!(prompt.contains("The user approves every command"));
+        assert!(!prompt.contains("Instructions from the user"));
         // Claude-specific items (words `_meta`, connectors claude.ai, tool names SDK) will not be posted.
-        assert!(!document.contains("settingSources"));
-        assert!(!document.contains("claude_ai_"));
-        assert!(!document.contains("WebSearch"));
+        assert!(!prompt.contains("settingSources"));
+        assert!(!prompt.contains("claude_ai_"));
+        assert!(!prompt.contains("WebSearch"));
         // Custom instructions are at the end in the same clause form as Claude.
-        let with_instructions = opencode_agents_md(&chat_dir, DAY, "Don't use honorifics");
+        let with_instructions = opencode_system_prompt(&chat_dir, DAY, "Don't use honorifics");
         assert!(with_instructions.ends_with(
             "# Instructions from the user (apply to every conversation)\nDon't use honorifics\n"
         ));
     }
 
-    /// Only the marked AGENTS.md is in mycoder's inventory (you can erase it by cleaning). Don't erase people's things.
+    /// Only the marked AGENTS.md (legacy, written by older mycoder versions) is in mycoder's
+    /// inventory (cleanup may erase it). Don't erase people's things.
     #[test]
     fn only_the_marked_agents_md_is_recognized_as_mycoders() {
         let chat_dir = std::env::temp_dir().join(format!(
-            "mycoder_opencode_agents_md_{}_{}",
+            "mycoder_managed_agents_md_{}_{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

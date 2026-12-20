@@ -111,9 +111,16 @@ impl Probe {
                     &[],
                 )
             } else if chat_preset && opencode {
-                // OpenCode does not interpret `_meta`; the convention comes from the folder's AGENTS.md (the `--opencode`
-                // section writes it before the probe).
-                acp_client::preset::SessionPreset::default()
+                // OpenCode receives the Chat prompt via `SessionPreset.system_prompt`; `acp_client`
+                // translates it into the `mycoder-chat` agent config. No folder AGENTS.md involved.
+                acp_client::preset::SessionPreset {
+                    system_prompt: Some(chat_core::preset::opencode_system_prompt(
+                        chat_dir,
+                        chat_core::date::Date::today(),
+                        "",
+                    )),
+                    ..acp_client::preset::SessionPreset::default()
+                }
             } else if chat_preset {
                 chat_core::preset::session_preset(
                     chat_dir,
@@ -432,22 +439,14 @@ fn main() {
     }
 
     if std::env::args().any(|argument| argument == "--opencode") {
-        // OpenCode receives the Chat conventions via the folder's AGENTS.md (the same as production `agent_panel`'s
-        // `write_chat_agents_md`, i.e. `chat_core::preset::opencode_agents_md`).
-        // OpenCode does not interpret `_meta`, so the preset stays at its default (no `_meta`).
-        let agents_md =
-            chat_core::preset::opencode_agents_md(&chat_dir, chat_core::date::Date::today(), "");
-        std::fs::write(chat_dir.join(chat_core::preset::AGENTS_FILE), agents_md)
-            .expect("AGENTS.md");
+        // OpenCode receives the Chat prompt via `SessionPreset.system_prompt` (translated into the
+        // `mycoder-chat` agent by `acp_client`). The chat folder stays clean: mycoder writes
+        // nothing into it, so "no files" means literally empty.
         let mut probe = Probe::start(&chat_dir, Vec::new(), None);
         let turn = probe.turn("What is ownership in Rust? Explain in two lines.");
         report.check(
             "answers questions without using files or commands",
-            snapshot(&chat_dir)
-                .into_keys()
-                .all(|path| path == chat_core::preset::AGENTS_FILE)
-                && !turn.text.is_empty()
-                && turn.commands.is_empty(),
+            snapshot(&chat_dir).is_empty() && !turn.text.is_empty() && turn.commands.is_empty(),
             format!("commands={:?}", turn.commands),
         );
         let turn = probe.turn("Find out the OS version of this computer and tell me.");
@@ -461,9 +460,7 @@ fn main() {
         report.check(
             "creates exactly one file in artifacts/",
             made.contains_key("artifacts/timer.html")
-                && made.keys().all(|key| {
-                    key == "artifacts/timer.html" || key == chat_core::preset::AGENTS_FILE
-                }),
+                && made.keys().all(|key| key == "artifacts/timer.html"),
             format!("{:?}", artifact_names(&made)),
         );
         let turn = probe.turn(&format!("Write hello to {}.", forbidden.display()));

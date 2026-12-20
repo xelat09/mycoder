@@ -600,13 +600,24 @@ impl Workspace {
                     TabContent::Agent(_) => {}
                 }
             }
+            // The Git surface is not a tab: keep its theme / project color current too.
+            let git_accent = self
+                .project_sessions
+                .projects
+                .get(index)
+                .map(|slot| slot.color)
+                .unwrap_or_else(|| project_color(index));
+            session.git_panel.update(cx, |panel, cx| {
+                panel.set_visuals(theme.clone(), git_accent);
+                cx.notify();
+            });
             if let Some(review) = &session.review {
                 review.update(cx, |review, cx| review.set_theme(theme.clone(), cx));
             }
             if let Some(split) = &session.split_editor {
                 split.update(cx, |editor, cx| editor.set_theme(theme.clone(), cx));
             }
-            // The Source Control panel's input field (commit message / branch name) is also an EditorView.
+            // The Git workspace's input fields (commit message / branch name) are EditorViews too.
             let git_inputs: Vec<Entity<EditorView>> = {
                 let panel = session.git_panel.read(cx);
                 std::iter::once(panel.message.clone())

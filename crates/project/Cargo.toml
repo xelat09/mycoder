@@ -12,6 +12,7 @@ path = "src/project.rs"
 child_process.workspace = true
 paths.workspace = true
 anyhow.workspace = true
+git_core.workspace = true
 ignore.workspace = true
 imara-diff.workspace = true
 host.workspace = true

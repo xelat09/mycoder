@@ -1,0 +1,9 @@
+[package]
+name = "diff_view"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+unicode-width.workspace = true

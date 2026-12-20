@@ -848,11 +848,13 @@ impl AgentPanel {
     /// Prepare the working directory just before launch. A chat folder is cleaned up when the agent stops if empty
     /// (`tidy_chat_dir`), so recreate it at **the same path**. The send path already recreated it via `ensure_chat_dir`,
     /// but the wake-on-typing, prewarm, and resume paths skipped this, spawning with a missing cwd and getting ENOENT,
-    /// which looked like "node not found" (2026-11-12).
+    /// which looked like "node not found" (2026-11-12). Chat paths are first checked against the
+    /// project/worktree guard (`check_chat_location`).
     pub(crate) fn prepare_session_cwd(&self, cwd: &Path) -> Result<(), String> {
         if !self.chat_mode {
             return Ok(());
         }
+        self.check_chat_location(cwd)?;
         chat_core::folder::ensure(cwd)
             .map_err(|error| i18n::t!("chat.err_folder", "message" => &error.to_string()))
     }

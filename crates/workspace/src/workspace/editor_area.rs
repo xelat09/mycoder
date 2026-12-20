@@ -110,6 +110,8 @@ pub struct EditorArea {
     pub(crate) pending_close_clean_tabs: bool,
     pub(crate) pending_open_git_diff: Option<PathBuf>,
     pub(crate) pending_stage_hunk: Option<project::DiffHunk>,
+    /// Intent from the Git workspace that needs a `Window` (commit, push, stash, ...).
+    pub(crate) pending_git_action: Option<crate::workspace::git_controller::PendingGitAction>,
     pub(crate) blame_gen: u32,
     pub(crate) last_blame_target: Option<(PathBuf, usize)>,
     pub(crate) nav_back: Vec<(PathBuf, usize)>,
@@ -185,6 +187,7 @@ impl EditorArea {
             pending_close_clean_tabs: false,
             pending_open_git_diff: None,
             pending_stage_hunk: None,
+            pending_git_action: None,
             blame_gen: 0,
             last_blame_target: None,
             nav_back: Vec::new(),

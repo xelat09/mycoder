@@ -133,9 +133,9 @@ impl Workspace {
         }
         if self.chrome.fleet_mode {
             self.seed_fleet_cells(cx);
-            // Default left column of formation is herd. After that, you can switch using the rail explorer/git/Todo.
+            // Default left column of formation is herd. After that, you can switch using the rail explorer/Todo.
             self.chrome.show_left = true;
-            if !self.todo_panel.read(cx).open && !self.git_panel_open(cx) {
+            if !self.todo_panel.read(cx).open {
                 self.chrome.show_herd = true;
             }
             self.ensure_fleet_clock(cx); // Prevent relative time (start/input) from becoming obsolete
@@ -1387,7 +1387,7 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// Left column of the formation. todo / git / If Explorer is open, it is, otherwise herd (default for formation).
+    /// Left column of the formation. todo / If Explorer is open, it is, otherwise herd (default for formation).
     /// solo has the same priority as `render_center`, so the rail icon has the same meaning in both modes.
     fn render_fleet_left_column(
         &self,
@@ -1396,8 +1396,6 @@ impl Workspace {
     ) -> gpui::AnyElement {
         if self.todo_panel.read(cx).open {
             self.render_todo_board(cx)
-        } else if self.git_panel_open(cx) {
-            self.render_git_panel(cx)
         } else if !self.chrome.show_herd {
             self.render_explorer(window, cx).into_any_element()
         } else {

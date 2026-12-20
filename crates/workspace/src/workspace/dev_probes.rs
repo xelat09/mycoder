@@ -918,17 +918,16 @@ impl Workspace {
             }
             "row" => {
                 let index = argument.parse::<usize>().unwrap_or(0);
-                let path = self
-                    .git_panel
-                    .read(cx)
-                    .snapshot()
-                    .changes
-                    .iter()
-                    .filter(|change| change.unstaged.is_some())
-                    .nth(index)
-                    .map(|change| change.path.clone());
+                let path = self.git_panel.read(cx).snapshot(cx).and_then(|snapshot| {
+                    snapshot
+                        .changes
+                        .iter()
+                        .filter(|change| change.unstaged.is_some())
+                        .nth(index)
+                        .map(|change| change.path.clone())
+                });
                 match path {
-                    Some(path) => self.request_git_diff(path, cx),
+                    Some(path) => self.pending_open_git_diff = Some(path),
                     None => eprintln!("GIT_PROBE: no change row {index}"),
                 }
             }
@@ -938,6 +937,158 @@ impl Workspace {
                 editor.update(cx, |editor, cx| editor.insert_text(argument, cx));
             }
             "commit" => self.submit_git_input(window, cx),
+            "select-lines" => self.git_panel.update(cx, |panel, cx| {
+                panel.diff_selection = Some((2, 4));
+                cx.notify();
+            }),
+            "text-select" => self.git_panel.update(cx, |panel, cx| {
+                panel.text_selection = Some(git_ui::TextSelection {
+                    anchor: git_ui::TextPosition {
+                        file: 0,
+                        hunk: 0,
+                        line: 0,
+                        offset: 3,
+                    },
+                    cursor: git_ui::TextPosition {
+                        file: 0,
+                        hunk: 0,
+                        line: 1,
+                        offset: 5,
+                    },
+                });
+                cx.notify();
+            }),
+            "image-blend" => self.git_panel.update(cx, |panel, cx| {
+                panel.image_blend = true;
+                cx.notify();
+            }),
+            "find" => self.git_panel.update(cx, |panel, cx| {
+                panel.diff_find_open = true;
+                panel.diff_find = argument.to_string();
+                panel.recompute_diff_matches(cx);
+                cx.notify();
+            }),
+            "split" => self.git_panel.update(cx, |panel, cx| {
+                panel.split_diff = true;
+                cx.notify();
+            }),
+            "remote" => self.git_panel.update(cx, |panel, cx| {
+                panel.remote_menu = true;
+                cx.notify();
+            }),
+            "shelf" => {
+                let first =
+                    self.git_panel.read(cx).snapshot(cx).and_then(|snapshot| {
+                        snapshot.shelf.first().map(|entry| entry.name.clone())
+                    });
+                self.git_panel.update(cx, |panel, cx| {
+                    panel.stash_view = git_ui::StashView::Shelf;
+                    panel.selected_shelf = first.clone();
+                    if let (Some(name), Some(host), Some(root)) =
+                        (first, panel.host.clone(), panel.root.clone())
+                    {
+                        panel.service.update(cx, |service, cx| {
+                            service.load_shelf_patch(host, root, name, cx);
+                        });
+                    }
+                    cx.notify();
+                });
+            }
+            "rebase" => self.git_panel.update(cx, |panel, cx| {
+                panel.start_interactive_rebase(argument.to_string(), cx)
+            }),
+            "menu" => self.git_panel.update(cx, |panel, cx| {
+                let path = panel.selected_change.clone().unwrap_or_default();
+                panel.change_menu = Some(git_ui::ChangeContextMenu {
+                    position: gpui::point(gpui::px(500.), gpui::px(420.)),
+                    path,
+                    staged: false,
+                    untracked: false,
+                    kind: StatusKind::Modified,
+                });
+                cx.notify();
+            }),
+            "worktree-sync" => {
+                let target =
+                    self.git_panel.read(cx).snapshot(cx).and_then(|snapshot| {
+                        snapshot.worktrees.get(1).map(|entry| entry.path.clone())
+                    });
+                if let Some(target) = target {
+                    self.git_panel.update(cx, |panel, cx| {
+                        panel.selected_worktree = Some(target.clone());
+                        panel.start_worktree_sync(target, cx);
+                    });
+                }
+            }
+            "file-history" => self
+                .git_panel
+                .update(cx, |panel, cx| panel.toggle_file_history(cx)),
+            "pin" => {
+                let name = self.git_panel.read(cx).snapshot(cx).and_then(|snapshot| {
+                    snapshot.branches.first().map(|branch| branch.name.clone())
+                });
+                if let Some(name) = name {
+                    self.git_panel
+                        .update(cx, |panel, cx| panel.toggle_favorite(name, cx));
+                }
+            }
+            "tag" => {
+                let oid =
+                    self.git_panel.read(cx).snapshot(cx).and_then(|snapshot| {
+                        snapshot.history.first().map(|commit| commit.oid.clone())
+                    });
+                if let Some(oid) = oid {
+                    self.git_panel
+                        .update(cx, |panel, cx| panel.start_tag(oid, window, cx));
+                }
+            }
+            "resolve" => self
+                .git_panel
+                .update(cx, |panel, cx| panel.toggle_conflict(cx)),
+            "blame" => self
+                .git_panel
+                .update(cx, |panel, cx| panel.toggle_blame(cx)),
+            "dock" => self.git_panel.update(cx, |panel, cx| {
+                panel.detail_below = argument == "below";
+                cx.notify();
+            }),
+            "multi" => {
+                let oids: Vec<String> = self
+                    .git_panel
+                    .read(cx)
+                    .snapshot(cx)
+                    .map(|snapshot| {
+                        snapshot
+                            .history
+                            .iter()
+                            .take(3)
+                            .map(|commit| commit.oid.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                self.git_panel.update(cx, |panel, cx| {
+                    panel.selected_commits = oids.clone();
+                    panel.selected_commit = None;
+                    if let (Some(host), Some(root)) = (panel.host.clone(), panel.root.clone()) {
+                        panel.service.update(cx, |service, cx| {
+                            service.load_batch_patch(host, root, oids, cx);
+                        });
+                    }
+                    cx.notify();
+                });
+            }
+            "section" => {
+                let section = match argument {
+                    "history" => git_ui::GitSection::History,
+                    "branches" => git_ui::GitSection::Branches,
+                    "worktrees" => git_ui::GitSection::Worktrees,
+                    "stashes" => git_ui::GitSection::Stashes,
+                    "remotes" => git_ui::GitSection::Remotes,
+                    _ => git_ui::GitSection::Changes,
+                };
+                self.git_panel
+                    .update(cx, |panel, cx| panel.set_section(section, cx));
+            }
             "details" => self.debug_open_last_toast_details(window, cx),
             other => eprintln!("GIT_PROBE: unknown command {other}"),
         }

@@ -397,6 +397,7 @@ impl AgentPanel {
             .and_then(|chat| chat.dir.clone());
         let dir = match existing {
             Some(dir) => {
+                self.check_chat_location(&dir)?;
                 chat_core::folder::ensure(&dir).map_err(
                     |error| i18n::t!("chat.err_folder", "message" => &error.to_string()),
                 )?;
@@ -406,6 +407,9 @@ impl AgentPanel {
                 let configured = settings::get(cx).chat.directory;
                 let root = chat_core::folder::chats_root(Some(&configured))
                     .ok_or_else(|| i18n::t!("chat.err_no_documents"))?;
+                // A chat root must live outside any project/worktree; reject **before** creating
+                // anything (`docs/CHAT.md` §2.1).
+                self.check_chat_location(&root)?;
                 let (today, hour, minute) = chat_core::date::local_now();
                 let name = chat_core::folder::folder_name(today, hour, minute, first_message);
                 chat_core::folder::reserve(&root, &name)
@@ -415,41 +419,22 @@ impl AgentPanel {
         if let Some(thread) = self.threads.get_mut(thread_index) {
             thread.chat.get_or_insert_with(ChatThreadState::default).dir = Some(dir.clone());
         }
-        self.write_chat_agents_md(thread_index, &dir, cx);
         self.persist_chat_state(thread_index);
         Ok(dir)
     }
 
-    /// OpenCode's Chat etiquette is passed via the folder's `AGENTS.md` (OpenCode reads it automatically;
-    /// `chat_core::preset::opencode_agents_md`). Rewrite it on change (changing `chat.instructions` takes effect
-    /// from the next send; it is also written when the folder is recreated on resume. Only marked files count as empty
-    /// during cleanup, so folders of conversation-only chats do not remain).
-    ///
-    /// Call from **both** `ensure_chat_dir` (the send path) and `start_session` (waking on input start, the prewarm path.
-    /// `prepare_session_cwd` only creates the folder and knows nothing about its contents) — a prewarmed session starts in
-    /// a folder without AGENTS.md, so write it before starting the session.
-    pub(crate) fn write_chat_agents_md(&self, thread_index: usize, dir: &Path, cx: &App) {
-        if !self
-            .threads
-            .get(thread_index)
-            .is_some_and(|thread| thread.agent.as_ref() == "OpenCode")
-        {
-            return;
+    /// Reject Chat paths inside the active project or beneath any `.git` boundary (repository,
+    /// linked worktree, submodule). The agent's cwd must live outside a project tree — otherwise
+    /// ambient project instructions (OpenCode's lazy `AGENTS.md` read) would leak into Chat.
+    pub(crate) fn check_chat_location(&self, path: &Path) -> Result<(), String> {
+        let inside_project = self
+            .dest_cwd
+            .as_deref()
+            .is_some_and(|project| chat_core::folder::is_within(path, project));
+        if inside_project || chat_core::folder::in_git_worktree(path) {
+            return Err(i18n::t!("chat.err_in_project"));
         }
-        let agents_md = chat_core::preset::opencode_agents_md(
-            dir,
-            chat_core::date::Date::today(),
-            &settings::get(cx).chat.instructions,
-        );
-        let path = dir.join(chat_core::preset::AGENTS_FILE);
-        let changed = std::fs::read_to_string(&path)
-            .map(|existing| existing != agents_md)
-            .unwrap_or(true);
-        if changed {
-            if let Err(error) = std::fs::write(&path, agents_md) {
-                eprintln!("Could not write AGENTS.md: {error:#}");
-            }
-        }
+        Ok(())
     }
 
     /// Persist folder, attachments and write permissions to the DB (so the same judgement survives restart).
@@ -488,6 +473,8 @@ impl AgentPanel {
     ///   does not ask, so the writable-scope judgement has no effect (same as the editor; only when the user chose it — `docs/CHAT.md` §3.2)
     /// - MCP is passed only when the settings "Connectors" switch is on
     /// - The preset applies to both `session/new` and `session/load` (acp_client's responsibility)
+    /// - OpenCode gets the generic `SessionPreset.system_prompt` (translated by `acp_client` into
+    ///   the `mycoder-chat` agent) and no legacy build/plan `mode` is forwarded
     pub(crate) fn chat_session_preferences(
         &self,
         thread_index: usize,
@@ -518,17 +505,20 @@ impl AgentPanel {
             preferences.mcp_servers = Vec::new();
         }
         if self.threads[thread_index].agent.as_ref() == "OpenCode" {
-            // OpenCode does not advertise ACP modes (`session/new` config option
-            // `mode`, build/plan; verified on real hardware 2026-11-20). `session/set_mode` only flies, so do not send it;
-            // match a remembered mode via config option instead (do not send if not advertised — acp_client).
+            // Chat carries no ACP mode: `set_mode` is not sent and a remembered build/plan choice
+            // is discarded (session.rs maps it to the config option only for editor threads).
             preferences.mode = None;
-            if let Some(mode) = chosen {
-                preferences.options.push(("mode".to_string(), mode));
-            }
-            // Chat etiquette is passed via the folder's AGENTS.md (OpenCode reads it automatically; `write_chat_agents_md`
-            // writes it before send and session start). `_meta` is not interpreted by OpenCode, so do not include it.
-            // The standard `mcpServers` (mycoder_chat's read tools and MCP enabled in settings) pass through unchanged.
-            preferences.preset = acp_client::preset::SessionPreset::default();
+            // The generic Chat prompt: `acp_client` translates `system_prompt` into the dedicated
+            // `mycoder-chat` agent in `OPENCODE_CONFIG_CONTENT` (build/plan disabled, instruction
+            // discovery off, the resolved global AGENTS.md appended). The folder stays clean.
+            preferences.preset = acp_client::preset::SessionPreset {
+                system_prompt: Some(chat_core::preset::opencode_system_prompt(
+                    dir,
+                    chat_core::date::Date::today(),
+                    &settings.chat.instructions,
+                )),
+                ..acp_client::preset::SessionPreset::default()
+            };
             return preferences;
         }
         if self.threads[thread_index].agent.as_ref() == "Codex" {
@@ -1429,10 +1419,11 @@ mod tests {
         drop(fixture);
     }
 
-    /// OpenCode is also selectable in Chat (`docs/CHAT.md` §4, 2026-11-20). It does not advertise ACP modes, so mode is empty
-    /// (= not sent), etiquette is the folder's AGENTS.md, and `_meta` is not included.
+    /// OpenCode is also selectable in Chat (`docs/CHAT.md` §4, 2026-11-20). It has no ACP modes and legacy
+    /// build/plan choices are not forwarded; the Chat prompt travels via `SessionPreset.system_prompt`
+    /// (translated by `acp_client`) and the folder stays clean — mycoder writes nothing into it.
     #[gpui::test]
-    fn opencode_chat_starts_without_a_mode_and_carries_the_folder_agents_md(
+    fn opencode_chat_uses_a_system_prompt_and_leaves_the_folder_clean(
         cx: &mut gpui::TestAppContext,
     ) {
         let fixture = Fixture::new(cx, "opencode_chat");
@@ -1442,10 +1433,9 @@ mod tests {
             // A fresh chat presets OpenCode (no `chat.agent` saved yet); selecting it below is a no-op
             // that only records the choice.
             assert_eq!(panel.threads[panel.active].agent.as_ref(), "OpenCode");
-            // OpenCode can be selected in the pill (passes both filter and select guard).
+            // OpenCode passes the Chat pill filter and select guard (selecting it is a no-op here).
             panel.select_option(Selector::Agent, "OpenCode".into(), cx);
-            assert_eq!(panel.threads[panel.active].agent.as_ref(), "OpenCode");
-            // Default mode is empty (= leave it to the agent; `set_mode` only flies, so do not send it).
+            // Default mode is empty (= leave it to the agent; Chat does not send a mode).
             assert_eq!(panel.threads[panel.active].permission_mode.as_ref(), "");
             // The chosen AI is remembered as `chat.agent` and stays the same for the next chat.
             assert_eq!(settings::get(cx).chat.agent.as_str(), "OpenCode");
@@ -1453,8 +1443,8 @@ mod tests {
             assert_eq!(next.agent.as_ref(), "OpenCode");
             assert_eq!(next.permission_mode.as_ref(), "");
 
-            // Session creation: no `_meta` (OpenCode does not interpret it). If a mode was remembered,
-            // match it via config option (`mode`).
+            // Session creation: the generic Chat prompt (acp_client translates it), no `set_mode`
+            // and no legacy `mode` config option, whatever arrived or was remembered.
             let dir = panel
                 .ensure_chat_dir(panel.active, "OpenCode conversation", cx)
                 .expect("folder");
@@ -1467,29 +1457,70 @@ mod tests {
                 cx,
             );
             assert_eq!(preferences.mode, None, "do not send set_mode");
-            assert!(preferences.options.is_empty());
-            assert_eq!(
-                preferences.preset,
-                acp_client::preset::SessionPreset::default(),
-                "do not include Claude's meta"
-            );
-            panel.threads[panel.active].permission_mode = "plan".into();
-            let with_mode = panel.chat_session_preferences(panel.active, Default::default(), cx);
-            assert_eq!(with_mode.mode, None);
-            assert_eq!(
-                with_mode.options,
-                vec![("mode".to_string(), "plan".to_string())],
-                "match a remembered mode via config option"
-            );
-
-            // The folder gets an etiquette AGENTS.md and **that alone counts as empty** (cleaned up when stopped).
-            assert!(chat_core::preset::is_managed_agents_md(
-                &dir.join(chat_core::preset::AGENTS_FILE)
-            ));
-            panel.tidy_chat_dir(panel.active);
+            let prompt = preferences
+                .preset
+                .system_prompt
+                .expect("OpenCode Chat prompt");
+            assert!(prompt.contains(&dir.join("artifacts").display().to_string()));
             assert!(
-                !dir.exists(),
-                "with only AGENTS.md, clean up as a conversation-only chat"
+                prompt.ends_with("Do not use honorifics\n"),
+                "the custom instruction from settings is appended at the end"
+            );
+            // Everything else stays at the preset defaults (no Claude-only narrowing).
+
+            panel.threads[panel.active].permission_mode = "plan".into();
+            let remembered = panel.chat_session_preferences(panel.active, Default::default(), cx);
+            assert_eq!(remembered.mode, None, "legacy build/plan is not forwarded");
+
+            // The folder holds nothing of mycoder's: no AGENTS.md, so it still counts as a
+            // conversation-only chat and is cleaned up when the agent stops.
+            assert!(!dir.join(chat_core::preset::AGENTS_FILE).exists());
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+            panel.tidy_chat_dir(panel.active);
+            assert!(!dir.exists());
+        });
+        drop(fixture);
+    }
+
+    /// A chat root inside the active project would put the agent into a project tree (ambient
+    /// instructions, OpenCode's lazy `AGENTS.md` read); it is rejected before anything is created.
+    #[gpui::test]
+    fn a_chat_root_inside_the_active_project_is_rejected(cx: &mut gpui::TestAppContext) {
+        let fixture = Fixture::new(cx, "guard_project");
+        let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new_chat(Theme::dark(), cx));
+        panel.update(cx, |panel, cx| {
+            panel.dest_cwd = Some(fixture.root.clone());
+            let error = panel
+                .ensure_chat_dir(panel.active, "chat", cx)
+                .expect_err("inside the project");
+            assert_eq!(error, i18n::t!("chat.err_in_project"));
+            assert!(!fixture.chats().exists(), "nothing was created");
+            let nested = fixture.chats().join("folder");
+            assert_eq!(
+                panel.prepare_session_cwd(&nested),
+                Err(i18n::t!("chat.err_in_project"))
+            );
+            assert!(!nested.exists());
+        });
+        drop(fixture);
+    }
+
+    /// Same rejection for a root beneath any repository/worktree boundary (`.git` ancestor), even
+    /// without the project destination involved.
+    #[gpui::test]
+    fn a_chat_root_under_a_git_ancestor_is_rejected(cx: &mut gpui::TestAppContext) {
+        let fixture = Fixture::new(cx, "guard_git");
+        std::fs::create_dir_all(fixture.root.join(".git")).expect("fake repository");
+        let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new_chat(Theme::dark(), cx));
+        panel.update(cx, |panel, cx| {
+            let error = panel
+                .ensure_chat_dir(panel.active, "chat", cx)
+                .expect_err("inside a repository");
+            assert_eq!(error, i18n::t!("chat.err_in_project"));
+            assert!(!fixture.chats().exists());
+            assert_eq!(
+                panel.prepare_session_cwd(&fixture.chats()),
+                Err(i18n::t!("chat.err_in_project"))
             );
         });
         drop(fixture);

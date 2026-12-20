@@ -321,7 +321,6 @@ impl Workspace {
                         if self.chrome.show_left
                             && !self.chrome.show_herd
                             && !self.todo_panel.read(cx).open
-                            && !self.git_panel_open(cx)
                         {
                             accent
                         } else {
@@ -332,16 +331,11 @@ impl Workspace {
                         MouseButton::Left,
                         cx.listener(|this, _, _window, cx| {
                             // Explorer (file browser) is the rail's default view.
-                            // If Todo/git is showing, **clear it** and return to Explorer
-                            // (previously only toggled show_left, leaving Todo stuck — the "opens to Todo" problem).
+                            // If Git or Todo is showing, **clear it** and return to Explorer.
                             // If already on Explorer, toggle visibility as before.
-                            if this.todo_panel.read(cx).open
-                                || this.git_panel_open(cx)
-                                || this.chrome.show_herd
-                            {
+                            if this.chrome.show_git || this.todo_panel.read(cx).open || this.chrome.show_herd {
+                                this.chrome.show_git = false;
                                 this.todo_panel
-                                    .update(cx, |panel, cx| panel.set_open(false, cx));
-                                this.git_panel
                                     .update(cx, |panel, cx| panel.set_open(false, cx));
                                 this.chrome.show_herd = false;
                                 this.chrome.show_left = true;
@@ -515,6 +509,7 @@ impl Workspace {
                     cx.listener(|this, _, window, cx| {
                         this.chrome.show_settings = !this.chrome.show_settings;
                         if this.chrome.show_settings {
+                            this.chrome.show_git = false;
                             this.exit_agent_full_screen(cx); // settings do not appear while fullscreen
                             this.refresh_settings_view(cx);
                             this.focus_settings_view(window, cx);

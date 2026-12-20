@@ -215,7 +215,19 @@ impl Workspace {
             TerminalDock::new(Self::terminal_launch_for(slot), theme.clone()).with_accent(accent)
         });
         let explorer = cx.new(|_| Explorer::new(explorer_view));
-        let git_panel = Self::new_git_panel(&theme, accent, cx);
+        let git_target = slot.map(|slot| {
+            (
+                slot.worktree.host().clone(),
+                slot.worktree.root().to_path_buf(),
+            )
+        });
+        let git_panel = Self::new_git_panel(
+            &theme,
+            accent,
+            git_target.as_ref().map(|(host, _)| host.clone()),
+            git_target.map(|(_, root)| root),
+            cx,
+        );
         let todo_panel = cx.new(|_| TodoPanel::new(theme.clone(), accent));
         let review = slot.map(|_| {
             let review = cx.new(|cx| ReviewView::new(theme.clone(), cx));
@@ -688,7 +700,19 @@ impl Workspace {
                 .with_accent(accent)
             });
             let explorer = cx.new(|_| Explorer::new(explorer_view));
-            let git_panel = Self::new_git_panel(&theme, accent, cx);
+            let git_target = projects.get(index).map(|slot| {
+                (
+                    slot.worktree.host().clone(),
+                    slot.worktree.root().to_path_buf(),
+                )
+            });
+            let git_panel = Self::new_git_panel(
+                &theme,
+                accent,
+                git_target.as_ref().map(|(host, _)| host.clone()),
+                git_target.map(|(_, root)| root),
+                cx,
+            );
             let todo_panel = cx.new(|_| TodoPanel::new(theme.clone(), accent));
             PanelRegistry::bind_session(
                 &agent_panel,
@@ -866,6 +890,7 @@ impl Workspace {
                     || (!settings::get(cx).onboarded
                         && !(cfg!(debug_assertions)
                             && std::env::var_os("MYCODER_SCREENSHOT").is_some())),
+                show_git: std::env::var_os("MYCODER_GIT_PANEL").is_some(),
                 settings_view,
                 pending_settings_command: None,
                 pending_open_settings_json: false,
@@ -965,16 +990,9 @@ impl Workspace {
             window_handle: None,
         };
         workspace.refresh_all_git_status(cx); // git coloring of tree/tabs + branch of each herd space (M14 ①)
-                                              // Development: MYCODER_GIT_PANEL=1 screenshots with the git operations panel (source control) open.
-        if std::env::var_os("MYCODER_GIT_PANEL").is_some() {
-            workspace
-                .git_panel
-                .update(cx, |panel, cx| panel.set_open(true, cx));
-            workspace.refresh_git_status(cx);
-        }
-        // Development: MYCODER_BRANCH_MENU=1 screenshots with the branch/worktree menu open.
+                                              // Development: MYCODER_BRANCH_MENU=1 screenshots with the branch/worktree menu open.
         if std::env::var_os("MYCODER_BRANCH_MENU").is_some() {
-            workspace.toggle_branch_menu(point(px(90.), px(44.)), cx);
+            workspace.toggle_branch_menu(cx);
         }
         // Development: MYCODER_TERMINAL=1 screenshots with the bottom-dock terminal open.
         if std::env::var_os("MYCODER_TERMINAL").is_some() {
@@ -1415,8 +1433,6 @@ impl Workspace {
         else {
             if let Some(session) = self.project_sessions.sessions.get_mut(session_index) {
                 session.repository.status.clear();
-                let git_panel = session.git_panel.clone();
-                git_panel.update(cx, |panel, cx| panel.clear_snapshot(cx));
             }
             return;
         };
@@ -1427,90 +1443,89 @@ impl Workspace {
             .base_oid
             .clone()
             .unwrap_or_else(|| "HEAD".to_string());
+        // The base diff only feeds the fleet cards / review counts; don't pay for it
+        // while the formation is closed.
+        let want_task_files = self.chrome.fleet_mode;
         let Some(session) = self.project_sessions.sessions.get_mut(session_index) else {
             return;
         };
+
+        // Branch / changes / ahead-behind for the Git tab and the tree colors come from
+        // one consolidated `git status` read in the Git service (the subscription in
+        // `on_git_service_event` copies it into the session).
+        let git_panel = session.git_panel.clone();
+        git_panel.update(cx, |panel, cx| {
+            panel.set_repository(host.clone(), root.clone(), cx)
+        });
+
+        // The task file list (`+N −M` in the fleet card and the review counts) is a
+        // different question: base..worktree, including untracked files.
         session.repository.refresh_generation =
             session.repository.refresh_generation.wrapping_add(1);
         let generation = session.repository.refresh_generation;
         cx.spawn(async move |workspace, cx| {
-            let snapshot = cx
+            let (task_files, linked, repository_id) = cx
                 .background_executor()
-                .spawn(async move {
-                    let status = project::git_status_on(host.as_ref(), &root);
-                    let branch = project::git_current_branch_on(host.as_ref(), &root);
-                    let changes = project::git_changes_on(host.as_ref(), &root);
-                    let history = project::git_log_graph_on(host.as_ref(), &root, 30);
-                    let slug = project::github_slug_on(host.as_ref(), &root);
-                    let remote =
-                        project::worktree_status_on(host.as_ref(), &root).unwrap_or_default();
-                    let mut task_files =
-                        project::git_diff_files_on(host.as_ref(), &root, &base).unwrap_or_default();
-                    // Untracked files do not appear in git diff. Do not drop files the agent just created.
-                    // Count lines with the same rules as change review (otherwise the heading toggle and sidebar `+N −M`
-                    // showed fewer than the review heading). Read at most UNTRACKED_COUNT_BYTES per update.
-                    let mut count_budget = UNTRACKED_COUNT_BYTES;
-                    // A project with build output outside gitignore can report tens of
-                    // thousands of untracked files. A linear scan here made every git
-                    // refresh O(status × task_files) on a background thread.
-                    let task_file_paths: std::collections::HashSet<_> =
-                        task_files.iter().map(|file| file.path.clone()).collect();
-                    for (path, kind) in &status {
-                        if *kind == StatusKind::Untracked && !task_file_paths.contains(path) {
-                            let size = host
-                                .metadata(path)
-                                .map_or(u64::MAX, |metadata| metadata.len);
-                            let added = if size <= project::review::MAX_TEXT_BYTES as u64
-                                && size <= count_budget
-                            {
-                                count_budget -= size;
-                                host.read_file(path).map_or(0, |content| {
-                                    project::review::untracked_line_count(&content.bytes)
+                .spawn({
+                    let host = host.clone();
+                    let root = root.clone();
+                    async move {
+                        let task_files = if want_task_files {
+                            let mut task_files =
+                                project::git_diff_files_on(host.as_ref(), &root, &base)
+                                    .unwrap_or_default();
+                            // Untracked files do not appear in git diff. Do not drop files the agent just created.
+                            let status = project::git_status_on(host.as_ref(), &root);
+                            let mut count_budget = UNTRACKED_COUNT_BYTES;
+                            let task_file_paths: std::collections::HashSet<_> =
+                                task_files.iter().map(|file| file.path.clone()).collect();
+                            for (path, kind) in &status {
+                                if *kind == StatusKind::Untracked && !task_file_paths.contains(path)
+                                {
+                                    let size = host
+                                        .metadata(path)
+                                        .map_or(u64::MAX, |metadata| metadata.len);
+                                    let added = if size <= project::review::MAX_TEXT_BYTES as u64
+                                        && size <= count_budget
+                                    {
+                                        count_budget -= size;
+                                        host.read_file(path).map_or(0, |content| {
+                                            project::review::untracked_line_count(&content.bytes)
+                                        })
+                                    } else {
+                                        0
+                                    };
+                                    task_files.push(project::DiffFile {
+                                        path: path.clone(),
+                                        kind: *kind,
+                                        added,
+                                        deleted: 0,
+                                    });
+                                }
+                            }
+                            Some(task_files)
+                        } else {
+                            None
+                        };
+                        // Ask git whether this is a linked worktree (i.e. a removable worktree).
+                        let linked = {
+                            let worktrees = project::git_worktrees_on(host.as_ref(), &root);
+                            let canonical =
+                                paths::canonicalize(&root).unwrap_or_else(|_| root.clone());
+                            worktrees
+                                .iter()
+                                .skip(1)
+                                .find(|worktree| {
+                                    let path = paths::canonicalize(&worktree.path)
+                                        .unwrap_or_else(|_| worktree.path.clone());
+                                    path == canonical
                                 })
-                            } else {
-                                0
-                            };
-                            task_files.push(project::DiffFile {
-                                path: path.clone(),
-                                kind: *kind,
-                                added,
-                                deleted: 0,
-                            });
-                        }
+                                .map(|worktree| worktree.branch.clone())
+                        };
+                        // A folder that got `git init` after opening needs its id re-read.
+                        let repository_id = project::git_repository_id_on(host.as_ref(), &root);
+                        (task_files, linked, repository_id)
                     }
-                    // **Ask git** whether this is a linked worktree (i.e. a removable worktree) (2026-07-27).
-                    // Previously the only basis was whether it was opened as a worktree in this session, so after a restart
-                    // a linked worktree lost its delete menu and there was no way to remove it.
-                    // First in the list is the main worktree; if we are in any other, it is linked.
-                    let linked = {
-                        let worktrees = project::git_worktrees_on(host.as_ref(), &root);
-                        let canonical = paths::canonicalize(&root).unwrap_or_else(|_| root.clone());
-                        worktrees
-                            .iter()
-                            .skip(1)
-                            .find(|worktree| {
-                                let path = paths::canonicalize(&worktree.path)
-                                    .unwrap_or_else(|_| worktree.path.clone());
-                                path == canonical
-                            })
-                            .map(|worktree| worktree.branch.clone())
-                    };
-                    // For a folder that got `git init` after opening, the repository id recorded at open time (root stand-in)
-                    // disagrees with git's value. Without a reread, a Task cut later is treated as another repo and falls out
-                    // of the lineage (user report 2026-10-03, engineer_education_tool).
-                    // Do not reread non-git folders (keep the value from open time).
-                    let repository_id = project::git_repository_id_on(host.as_ref(), &root);
-                    (
-                        status,
-                        branch,
-                        changes,
-                        history,
-                        slug,
-                        remote,
-                        linked,
-                        task_files,
-                        repository_id,
-                    )
                 })
                 .await;
             let _ = workspace.update(cx, |workspace, cx| {
@@ -1519,41 +1534,14 @@ impl Workspace {
                     return;
                 };
                 if session.repository.refresh_generation != generation {
-                    return; // stale result (another refresh ran after it)
+                    return;
                 }
-                let (
-                    status,
-                    branch,
-                    changes,
-                    history,
-                    slug,
-                    remote,
-                    linked,
-                    task_files,
-                    repository_id,
-                ) = snapshot;
-                session.repository.status = status.into_iter().collect();
-                session.repository.task_files = task_files;
-                let git_panel = session.git_panel.clone();
-                git_panel.update(cx, |panel, cx| {
-                    panel.set_snapshot(
-                        RepositorySnapshot {
-                            changes,
-                            history,
-                            github_slug: slug,
-                            ahead: remote.ahead,
-                            behind: remote.behind,
-                            dirty: remote.dirty,
-                        },
-                        cx,
-                    );
-                });
+                if let Some(task_files) = task_files {
+                    session.repository.task_files = task_files;
+                }
                 if let Some(slot) = workspace.project_sessions.projects.get_mut(session_index) {
-                    slot.branch = branch.clone();
-                    // If git says "linked worktree", that is always right (regardless of launch path).
-                    // If it was the main worktree, return to None — do not create a path to delete main.
-                    slot.worktree_branch =
-                        linked.map(|linked| linked.or(branch).unwrap_or_default());
+                    slot.worktree_branch = linked
+                        .map(|linked| linked.or_else(|| slot.branch.clone()).unwrap_or_default());
                 }
                 if let Some(repository_id) = repository_id {
                     workspace.update_repository_id(session_index, repository_id, cx);

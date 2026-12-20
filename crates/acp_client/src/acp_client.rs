@@ -1049,24 +1049,28 @@ impl AgentCommand {
         AGENTS.first()?.command(cwd)
     }
 
-    /// Is it a command to wake up claude-agent-acp (any of mycoder location, npx, overwriting settings)?
-    fn is_claude_adapter(&self) -> bool {
-        let mentions = |text: &str| text.contains("claude-agent-acp");
+    /// Does any part of the command (mycoder location, npx, overwriting settings) mention `needle`?
+    fn mentions_adapter(&self, needle: &str) -> bool {
         self.managed_npm
             .as_ref()
-            .is_some_and(|(package, binary)| mentions(package) || mentions(binary))
-            || mentions(&self.path.to_string_lossy())
-            || self.args.iter().any(|arg| mentions(arg))
+            .is_some_and(|(package, binary)| package.contains(needle) || binary.contains(needle))
+            || self.path.to_string_lossy().contains(needle)
+            || self.args.iter().any(|arg| arg.contains(needle))
+    }
+
+    /// Is it a command to wake up claude-agent-acp (any of mycoder location, npx, overwriting settings)?
+    fn is_claude_adapter(&self) -> bool {
+        self.mentions_adapter("claude-agent-acp")
     }
 
     /// Is it a command to wake up codex-acp (any of mycoder location, npx, overwriting settings)?
     fn is_codex_adapter(&self) -> bool {
-        let mentions = |text: &str| text.contains("codex-acp");
-        self.managed_npm
-            .as_ref()
-            .is_some_and(|(package, binary)| mentions(package) || mentions(binary))
-            || mentions(&self.path.to_string_lossy())
-            || self.args.iter().any(|arg| mentions(arg))
+        self.mentions_adapter("codex-acp")
+    }
+
+    /// Is it a command to wake up `opencode acp` (any of mycoder location, npx, overwriting settings)?
+    fn is_opencode_adapter(&self) -> bool {
+        self.mentions_adapter("opencode")
     }
 
     /// Assemble without env (shortened form of existing route/testing other crates will cause fake agent).
@@ -2806,6 +2810,200 @@ fn apply_codex_launch_model(
     Ok(())
 }
 
+/// Id of the dedicated Chat agent injected into OpenCode's config (`agents.mycoder-chat`).
+const OPENCODE_CHAT_AGENT: &str = "mycoder-chat";
+
+/// Env override carrying OpenCode config; stronger than the repo's `opencode.json`. Connections,
+/// presets, and `agent_servers` can each set one — Chat merges the layers instead of letting the
+/// last one win.
+const OPENCODE_CONFIG_CONTENT_ENV: &str = "OPENCODE_CONFIG_CONTENT";
+
+/// Instruction discovery is a plugin; plugins are **ordered add/remove operations**, so appending
+/// the removal `-opencode.config.instruction` after any earlier layers' entries turns discovery
+/// off without losing the user's other plugin entries.
+const OPENCODE_DISABLE_INSTRUCTIONS: &str = "-opencode.config.instruction";
+
+/// Resolve OpenCode's global config directory from the values the child process will see.
+///
+/// Same resolution as OpenCode itself: a non-empty `OPENCODE_CONFIG_DIR` wins, then a non-empty
+/// `XDG_CONFIG_HOME` + `opencode`, then `HOME` + `.config/opencode`; an empty value falls
+/// through to the next rule.
+fn opencode_global_config_dir_from(
+    config_dir: Option<&str>,
+    xdg_config_home: Option<&str>,
+    home: Option<&str>,
+) -> Option<PathBuf> {
+    if let Some(dir) = config_dir.filter(|value| !value.is_empty()) {
+        return Some(PathBuf::from(dir));
+    }
+    if let Some(xdg) = xdg_config_home.filter(|value| !value.is_empty()) {
+        return Some(Path::new(xdg).join("opencode"));
+    }
+    home.filter(|value| !value.is_empty())
+        .map(|home| Path::new(home).join(".config").join("opencode"))
+}
+
+/// Value of `name` as the child sees it: an explicit spec override (even an empty one — it beats
+/// the parent's value) or, when the spec does not mention the key, the parent environment.
+fn effective_child_env(spec: &CommandSpec, name: &str) -> Option<String> {
+    match spec.env.get(name) {
+        Some(value) => Some(value.clone()),
+        None => std::env::var(name).ok(),
+    }
+}
+
+fn opencode_global_config_dir(spec: &CommandSpec) -> Option<PathBuf> {
+    let value = |name: &str| effective_child_env(spec, name);
+    opencode_global_config_dir_from(
+        value("OPENCODE_CONFIG_DIR").as_deref(),
+        value("XDG_CONFIG_HOME").as_deref(),
+        value("HOME").as_deref(),
+    )
+}
+
+/// Append the resolved **global** `AGENTS.md` to the standalone prompt, in OpenCode's own
+/// instruction format. OpenCode would normally read this file itself, but instruction discovery
+/// is turned off for Chat, so the adapter passes the one ambient instruction file worth keeping
+/// (`Instructions from: <path>` joined with a blank line, like OpenCode renders it). A missing
+/// file is the normal "no global instructions" case; other read failures only warn.
+fn append_global_opencode_instructions(prompt: &str, spec: &CommandSpec) -> String {
+    let Some(path) = opencode_global_config_dir(spec).map(|dir| dir.join("AGENTS.md")) else {
+        return prompt.to_string();
+    };
+    match std::fs::read_to_string(&path) {
+        Ok(content) => format!(
+            "{}\n\nInstructions from: {}\n{}",
+            prompt.trim_end_matches('\n'),
+            path.display(),
+            content
+        ),
+        Err(error) => {
+            if error.kind() != std::io::ErrorKind::NotFound {
+                eprintln!(
+                    "Could not read OpenCode's global AGENTS.md ({}): {error}",
+                    path.display()
+                );
+            }
+            prompt.to_string()
+        }
+    }
+}
+
+/// Deep-merge OpenCode config objects in layer order. Objects merge recursively; `plugins`
+/// arrays concatenate (their entries are ordered add/remove operations); everything else is
+/// overwritten by the later layer.
+fn merge_opencode_config(
+    base: &mut serde_json::Map<String, serde_json::Value>,
+    incoming: serde_json::Map<String, serde_json::Value>,
+) {
+    for (key, value) in incoming {
+        match (base.get_mut(&key), value) {
+            (Some(serde_json::Value::Object(existing)), serde_json::Value::Object(object))
+                if key != "plugins" =>
+            {
+                merge_opencode_config(existing, object);
+            }
+            (Some(serde_json::Value::Array(existing)), serde_json::Value::Array(mut incoming))
+                if key == "plugins" =>
+            {
+                existing.append(&mut incoming);
+            }
+            (_, value) => {
+                base.insert(key, value);
+            }
+        }
+    }
+}
+
+/// Chat preset → OpenCode launch config (`docs/CHAT.md` §5).
+///
+/// OpenCode ignores `_meta`, so the Chat prompt travels as the generic
+/// [`preset::SessionPreset::system_prompt`]: it becomes the `system` of a dedicated
+/// `mycoder-chat` primary agent and the built-in `build` / `plan` agents are disabled, so the
+/// agent starts as a conversational assistant instead of a coding agent. The layers'
+/// `OPENCODE_CONFIG_CONTENT` values (`.mycoder/task.env`, `agent_servers`, preset, connection)
+/// are merged instead of overwritten, so the connection's `enabled_providers` and any other
+/// user config survive. The Chat and security keys (`default_agent`, the chat agent, disabled
+/// agents, the plugin removal, and the isolation variables) are forced last: settings cannot
+/// weaken them. Applied only to the OpenCode adapter with a Chat prompt; other sessions keep
+/// the plain layering.
+fn apply_opencode_chat(
+    command: &AgentCommand,
+    preferences: &SessionPreferences,
+    config_layers: &[String],
+    spec: &mut CommandSpec,
+) -> Result<()> {
+    if !command.is_opencode_adapter() {
+        return Ok(());
+    }
+    let Some(prompt) = preferences.preset.system_prompt.as_deref() else {
+        return Ok(());
+    };
+    // Parse every layer first: a malformed value fails the launch without echoing the contents,
+    // and `spec` stays untouched.
+    let mut config = serde_json::Map::new();
+    for raw in config_layers {
+        let object: serde_json::Map<String, serde_json::Value> = serde_json::from_str(raw)
+            .map_err(|_| {
+                anyhow::anyhow!(
+                    "Please specify {OPENCODE_CONFIG_CONTENT_ENV} for OpenCode using a JSON object."
+                )
+            })?;
+        merge_opencode_config(&mut config, object);
+    }
+    config.insert(
+        "default_agent".to_string(),
+        serde_json::json!(OPENCODE_CHAT_AGENT),
+    );
+    if !config.get("agents").is_some_and(|value| value.is_object()) {
+        config.insert("agents".to_string(), serde_json::json!({}));
+    }
+    let agents = config
+        .get_mut("agents")
+        .and_then(serde_json::Value::as_object_mut)
+        .expect("agents was just ensured to be an object");
+    agents.insert(
+        OPENCODE_CHAT_AGENT.to_string(),
+        serde_json::json!({
+            "description": "Chat",
+            "mode": "primary",
+            "system": append_global_opencode_instructions(prompt, spec),
+        }),
+    );
+    for name in ["build", "plan"] {
+        match agents.get_mut(name) {
+            Some(serde_json::Value::Object(agent)) => {
+                agent.insert("disabled".to_string(), serde_json::Value::Bool(true));
+            }
+            _ => {
+                agents.insert(name.to_string(), serde_json::json!({ "disabled": true }));
+            }
+        }
+    }
+    match config
+        .entry("plugins")
+        .or_insert_with(|| serde_json::json!([]))
+    {
+        serde_json::Value::Array(entries) => {
+            entries.push(serde_json::json!(OPENCODE_DISABLE_INSTRUCTIONS))
+        }
+        other => *other = serde_json::json!([OPENCODE_DISABLE_INSTRUCTIONS]),
+    }
+    spec.env.insert(
+        OPENCODE_CONFIG_CONTENT_ENV.to_string(),
+        serde_json::Value::Object(config).to_string(),
+    );
+    // Isolation switches win over every earlier layer: no project config (instructions included)
+    // and no Claude Code import for a Chat session.
+    spec.env.insert(
+        "OPENCODE_DISABLE_PROJECT_CONFIG".to_string(),
+        "1".to_string(),
+    );
+    spec.env
+        .insert("OPENCODE_DISABLE_CLAUDE_CODE".to_string(), "1".to_string());
+    Ok(())
+}
+
 /// What to bring in one boot (continued from [`Attempt::Restart`]).
 struct AttemptStart {
     /// The first instructions to play when opening a session (resend instructions and configuration changes that arrived during the previous startup turn).
@@ -2832,10 +3030,24 @@ async fn run_session_attempt(
         .filter(|_| route == ConnectionRoute::Env)
         .map(|connection| connection.env.clone())
         .unwrap_or_default();
+    let launch_env = launch_model_env(command, preferences);
+    // OpenCode Chat merges the layers' `OPENCODE_CONFIG_CONTENT` (last-write-wins would drop the
+    // connection's `enabled_providers`), so extract the values **before** the spec moves the maps.
+    let opencode_config_layers = [
+        launch_env.get(OPENCODE_CONFIG_CONTENT_ENV),
+        task_env.get(OPENCODE_CONFIG_CONTENT_ENV),
+        command.env.get(OPENCODE_CONFIG_CONTENT_ENV),
+        preferences.preset.env.get(OPENCODE_CONFIG_CONTENT_ENV),
+        connection_env.get(OPENCODE_CONFIG_CONTENT_ENV),
+    ]
+    .into_iter()
+    .flatten()
+    .cloned()
+    .collect::<Vec<String>>();
     let mut spec = CommandSpec::new(command.path.to_string_lossy(), &command.cwd)
         .args(command.args.clone())
         // Weakest layer (can be overwritten by any of task.env, agent_servers, presets, and connections).
-        .envs(launch_model_env(command, preferences))
+        .envs(launch_env)
         .envs(task_env.clone())
         .envs(command.env.clone())
         // Preset environment variables take precedence over the user's agent_servers settings (Chat import blocking cannot be removed through settings).
@@ -2843,6 +3055,9 @@ async fn run_session_attempt(
         // Connection variables are the last (do not overwrite any of task.env, agent_servers, or presets).
         .envs(connection_env);
     apply_codex_launch_model(command, preferences, &mut spec)?;
+    // OpenCode Chat: merge the layers' `OPENCODE_CONFIG_CONTENT`, then force the Chat agent and
+    // the isolation switches (only when the adapter is OpenCode and a Chat prompt is present).
+    apply_opencode_chat(command, preferences, &opencode_config_layers, &mut spec)?;
     // Value to hide from stderr when it crashes immediately after startup (in addition to env, `providers/set` header = key).
     let mut secret_env = spec.env.clone();
     if let Some(provider) = preferences
@@ -4608,6 +4823,208 @@ for line in sys.stdin:
             assert!(!format!("{error:#}").contains("private-config-value"));
             assert_eq!(spec.env["CODEX_CONFIG"], invalid);
         }
+    }
+
+    /// Chat brings its own config, but the layers' values (model, user plugins, the connection's
+    /// `enabled_providers`, other agents) survive the merge; only the Chat/security keys are forced.
+    #[test]
+    fn opencode_chat_merges_config_layers_and_forces_only_the_chat_keys() {
+        let command = AgentCommand::new("opencode".into(), vec!["acp".into()], "/tmp".into());
+        let preferences = SessionPreferences {
+            preset: preset::SessionPreset {
+                system_prompt: Some("You are the Chat assistant.".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let task_config = serde_json::json!({
+            "model": "openai/gpt-5",
+            "theme": "dark",
+            "plugins": ["plugin-a"],
+            "agents": {
+                "mycoder-chat": { "description": "Old" },
+                "build": { "model": "x" },
+                "reviewer": { "description": "Reviews" }
+            },
+            "mcp": { "docs": { "type": "remote" } },
+        })
+        .to_string();
+        let preset_config =
+            serde_json::json!({ "plugins": ["plugin-b"], "share": "disabled" }).to_string();
+        let connection_config =
+            serde_json::json!({ "enabled_providers": ["zai-coding-plan"] }).to_string();
+        let global = tempfile::tempdir().expect("temp dir");
+        let mut spec = CommandSpec::new("opencode", "/tmp").envs([
+            // Security switches from an earlier layer must lose to the forced ones.
+            ("OPENCODE_DISABLE_PROJECT_CONFIG", "0"),
+            ("OPENCODE_DISABLE_CLAUDE_CODE", "0"),
+        ]);
+        // Keep the resolution deterministic: no global AGENTS.md in this test.
+        spec.env.insert(
+            "OPENCODE_CONFIG_DIR".to_string(),
+            global.path().display().to_string(),
+        );
+        super::apply_opencode_chat(
+            &command,
+            &preferences,
+            &[task_config, preset_config, connection_config],
+            &mut spec,
+        )
+        .expect("applies");
+        let config: serde_json::Value =
+            serde_json::from_str(&spec.env["OPENCODE_CONFIG_CONTENT"]).expect("JSON");
+        assert_eq!(config["model"], "openai/gpt-5");
+        assert_eq!(config["theme"], "dark");
+        assert_eq!(config["share"], "disabled");
+        assert_eq!(config["mcp"]["docs"]["type"], "remote");
+        assert_eq!(
+            config["enabled_providers"],
+            serde_json::json!(["zai-coding-plan"]),
+            "the connection's provider config survives the merge"
+        );
+        assert_eq!(config["default_agent"], "mycoder-chat");
+        assert_eq!(config["agents"]["reviewer"]["description"], "Reviews");
+        assert_eq!(
+            config["agents"]["mycoder-chat"],
+            serde_json::json!({
+                "description": "Chat",
+                "mode": "primary",
+                "system": "You are the Chat assistant.",
+            }),
+            "the Chat agent replaces any earlier definition"
+        );
+        assert_eq!(config["agents"]["build"]["model"], "x");
+        assert_eq!(config["agents"]["build"]["disabled"], true);
+        assert_eq!(
+            config["agents"]["plan"],
+            serde_json::json!({ "disabled": true })
+        );
+        assert_eq!(
+            config["plugins"],
+            serde_json::json!(["plugin-a", "plugin-b", "-opencode.config.instruction"]),
+            "plugins concatenate in layer order, with the removal last"
+        );
+        assert_eq!(spec.env["OPENCODE_DISABLE_PROJECT_CONFIG"], "1");
+        assert_eq!(spec.env["OPENCODE_DISABLE_CLAUDE_CODE"], "1");
+    }
+
+    /// The resolved global `AGENTS.md` is the one ambient instruction file Chat keeps, appended in
+    /// OpenCode's own `Instructions from:` format; a missing file leaves the prompt as-is.
+    #[test]
+    fn opencode_chat_appends_the_global_agents_md_when_present() {
+        let command = AgentCommand::new("opencode".into(), Vec::new(), "/tmp".into());
+        let preferences = SessionPreferences {
+            preset: preset::SessionPreset {
+                system_prompt: Some("You are Chat.\n".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let global = tempfile::tempdir().expect("temp dir");
+        std::fs::write(global.path().join("AGENTS.md"), "Global rules.\n").expect("AGENTS.md");
+        let mut spec = CommandSpec::new("opencode", "/tmp");
+        spec.env.insert(
+            "OPENCODE_CONFIG_DIR".to_string(),
+            global.path().display().to_string(),
+        );
+        super::apply_opencode_chat(&command, &preferences, &[], &mut spec).expect("applies");
+        let config: serde_json::Value =
+            serde_json::from_str(&spec.env["OPENCODE_CONFIG_CONTENT"]).expect("JSON");
+        let path = global.path().join("AGENTS.md");
+        assert_eq!(
+            config["agents"]["mycoder-chat"]["system"],
+            format!(
+                "You are Chat.\n\nInstructions from: {}\nGlobal rules.\n",
+                path.display()
+            )
+        );
+
+        // Without the file, the standalone prompt is passed through unchanged.
+        let empty = tempfile::tempdir().expect("temp dir");
+        let mut spec = CommandSpec::new("opencode", "/tmp");
+        spec.env.insert(
+            "OPENCODE_CONFIG_DIR".to_string(),
+            empty.path().display().to_string(),
+        );
+        super::apply_opencode_chat(&command, &preferences, &[], &mut spec).expect("applies");
+        let config: serde_json::Value =
+            serde_json::from_str(&spec.env["OPENCODE_CONFIG_CONTENT"]).expect("JSON");
+        assert_eq!(
+            config["agents"]["mycoder-chat"]["system"],
+            "You are Chat.\n"
+        );
+    }
+
+    /// A malformed layer fails the launch without echoing the value; non-Chat (or non-OpenCode)
+    /// sessions never parse it, keeping the plain layering.
+    #[test]
+    fn opencode_chat_rejects_a_malformed_config_and_non_chat_launches_are_untouched() {
+        let opencode = AgentCommand::new("opencode".into(), Vec::new(), "/tmp".into());
+        let chat = SessionPreferences {
+            preset: preset::SessionPreset {
+                system_prompt: Some("Chat".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for invalid in ["not json", "[]", "null", "\"private-config-value\""] {
+            let layer = vec![invalid.to_string()];
+            let mut spec = CommandSpec::new("opencode", "/tmp");
+            let error = super::apply_opencode_chat(&opencode, &chat, &layer, &mut spec)
+                .expect_err("malformed OPENCODE_CONFIG_CONTENT fails the launch");
+            assert!(!format!("{error:#}").contains("private-config-value"));
+            assert!(spec.env.is_empty(), "spec stays untouched on failure");
+        }
+        // Not a Chat session (no system prompt): the malformed layer is not parsed, nothing added.
+        let layer = vec!["not json".to_string()];
+        let mut spec =
+            CommandSpec::new("opencode", "/tmp").envs([("OPENCODE_CONFIG_CONTENT", "not json")]);
+        super::apply_opencode_chat(&opencode, &SessionPreferences::default(), &layer, &mut spec)
+            .expect("chat transform does not apply");
+        assert_eq!(spec.env["OPENCODE_CONFIG_CONTENT"], "not json");
+        assert!(!spec.env.contains_key("OPENCODE_DISABLE_PROJECT_CONFIG"));
+        // A Chat preset on another adapter is untouched (Claude reads `_meta` instead).
+        let claude = AgentCommand::new("claude-agent-acp".into(), Vec::new(), "/tmp".into());
+        let mut spec = CommandSpec::new("claude-agent-acp", "/tmp");
+        super::apply_opencode_chat(&claude, &chat, &layer, &mut spec)
+            .expect("not the OpenCode adapter");
+        assert!(spec.env.is_empty());
+    }
+
+    /// OpenCode's own resolution: the override wins, then XDG, then `HOME`; empty values fall
+    /// through. The spec's explicit values beat the parent environment.
+    #[test]
+    fn the_global_config_dir_prefers_the_override_then_xdg_then_home() {
+        assert_eq!(
+            super::opencode_global_config_dir_from(Some("/custom"), Some("/xdg"), Some("/home")),
+            Some(PathBuf::from("/custom"))
+        );
+        assert_eq!(
+            super::opencode_global_config_dir_from(Some(""), Some("/xdg"), Some("/home")),
+            Some(PathBuf::from("/xdg/opencode"))
+        );
+        assert_eq!(
+            super::opencode_global_config_dir_from(None, Some(""), Some("/home")),
+            Some(PathBuf::from("/home/.config/opencode"))
+        );
+        assert_eq!(
+            super::opencode_global_config_dir_from(None, None, None),
+            None
+        );
+        // An empty spec override beats the parent's value and falls through within the child env.
+        let mut spec = CommandSpec::new("opencode", "/tmp");
+        spec.env
+            .insert("XDG_CONFIG_HOME".to_string(), "/xdg".to_string());
+        assert_eq!(
+            super::opencode_global_config_dir(&spec),
+            Some(PathBuf::from("/xdg/opencode"))
+        );
+        spec.env
+            .insert("OPENCODE_CONFIG_DIR".to_string(), String::new());
+        assert_eq!(
+            super::opencode_global_config_dir(&spec),
+            Some(PathBuf::from("/xdg/opencode"))
+        );
     }
 
     /// Switching after load is slow. When another process receives session/load, the selection model is

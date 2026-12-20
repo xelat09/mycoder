@@ -147,6 +147,9 @@ i18n = { path = "crates/i18n" }
 editor_core = { path = "crates/editor_core" }
 editor_view = { path = "crates/editor_view" }
 explorer = { path = "crates/explorer" }
+diff_view = { path = "crates/diff_view" }
+git_core = { path = "crates/git_core" }
+git_service = { path = "crates/git_service" }
 git_ui = { path = "crates/git_ui" }
 settings_core = { path = "crates/settings_core" }
 settings = { path = "crates/settings" }
@@ -180,6 +183,48 @@ debug = "limited"
 split-debuginfo = "unpacked"
 codegen-units = 16
 debug = "limited"
+
+# Hot dependencies stay optimized in dev builds (2026-12-18, after the pattern in athas).
+# These crates run once per frame, or once per character of a frame: unoptimized, they are what
+# makes a `cargo run` build stutter while scrolling. They are dependencies, so editing `crates/`
+# never rebuilds them and the iteration loop stays as fast as it was; only the first build after
+# this change is longer. Release builds are untouched.
+[profile.dev.package]
+# Dependencies carry no debug info (line tables of our own crates still make backtraces
+# readable), which keeps target/ smaller and linking quicker.
+"*" = { debug = false }
+# Text shaping and layout, per frame and per glyph.
+cosmic-text = { opt-level = 3 }
+harfrust = { opt-level = 3 }
+swash = { opt-level = 3 }
+zeno = { opt-level = 3 }
+ttf-parser = { opt-level = 3 }
+taffy = { opt-level = 3 }
+etagere = { opt-level = 3 }
+lyon_path = { opt-level = 3 }
+lyon_geom = { opt-level = 3 }
+# The retained renderer and the GPU backend (shader compilation, draw encoding).
+gpui-fast = { opt-level = 3 }
+naga = { opt-level = 3 }
+wgpu-core = { opt-level = 3 }
+wgpu-hal = { opt-level = 3 }
+# Text buffers, highlighting, diffs and the terminal grid.
+ropey = { opt-level = 3 }
+tree-sitter = { opt-level = 3 }
+tree-sitter-highlight = { opt-level = 3 }
+unicode-segmentation = { opt-level = 3 }
+unicode-width = { opt-level = 3 }
+alacritty_terminal = { opt-level = 3 }
+imara-diff = { opt-level = 3 }
+# Markdown (chat bodies) and JSON (every persisted row, every protocol message).
+pulldown-cmark = { opt-level = 3 }
+serde_json = { opt-level = 3 }
+# Image decoding for screenshots and pasted images.
+image = { opt-level = 3 }
+png = { opt-level = 3 }
+gif = { opt-level = 3 }
+color_quant = { opt-level = 3 }
+weezl = { opt-level = 3 }
 
 # Named dbg because "debug" is reserved by cargo. For full debugging: cargo run --profile dbg -p mycoder
 [profile.dbg]

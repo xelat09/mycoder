@@ -1,3 +1,4 @@
+use crate::workspace::git_controller::PendingGitAction;
 use crate::workspace::*;
 
 impl Workspace {
@@ -162,6 +163,11 @@ impl Workspace {
             } else {
                 self.render_project_pill(cx).into_any_element()
             })
+            // In the Git surface the titlebar is the Git header: sync state,
+            // remote actions and layout toggles live here instead of a second bar.
+            .when(self.chrome.show_git, |bar| {
+                bar.child(self.render_git_titlebar_controls(cx))
+            })
             // Mode switch (FLEET §3.0): put "which surface am I on" next to "which project".
             .child(self.render_mode_switch(cx))
             // Empty space = drag region. On mac / Linux the whole titlebar handles it; on Windows
@@ -186,6 +192,245 @@ impl Workspace {
             // Windows / Linux caption buttons. **Flush against the right edge**, so place them
             // outside the `.pr_2()` above (as the last child). Empty on mac.
             .child(self.render_window_controls(cx))
+    }
+
+    /// Git controls embedded in the titlebar while the Git surface is open:
+    /// sync counters, remote actions, PR and layout toggles. This is what lets
+    /// the surface drop its own second toolbar.
+    pub(crate) fn render_git_titlebar_controls(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let theme = self.theme.clone();
+        let accent = self.accent();
+        let busy = self.git_is_busy(cx);
+        let (ahead, behind, slug, detail_below, split_diff) = {
+            let panel = self.git_panel.read(cx);
+            let snapshot = panel.snapshot(cx);
+            (
+                snapshot
+                    .as_ref()
+                    .map(|snapshot| snapshot.branch.ahead)
+                    .unwrap_or(0),
+                snapshot
+                    .as_ref()
+                    .map(|snapshot| snapshot.branch.behind)
+                    .unwrap_or(0),
+                snapshot
+                    .as_ref()
+                    .and_then(|snapshot| snapshot.github_slug.clone()),
+                panel.detail_below,
+                panel.split_diff,
+            )
+        };
+
+        let text_button = |id: &'static str, label: &'static str, theme: &Theme| {
+            div()
+                .id(id)
+                .h(px(22.))
+                .px(px(7.))
+                .rounded(px(4.))
+                .flex()
+                .items_center()
+                .text_size(px(10.5))
+                .text_color(theme.fg1)
+                .cursor_pointer()
+                .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                .child(SharedString::from(label))
+        };
+
+        let mut bar = div()
+            .flex()
+            .items_center()
+            .gap(px(4.))
+            .pl(px(4.))
+            .child(div().w(px(1.)).h(px(18.)).bg(theme.border));
+
+        for (id, icon, count, is_push) in [
+            ("git-title-ahead", "icons/arrow-up-to-line.svg", ahead, true),
+            (
+                "git-title-behind",
+                "icons/arrow-down-to-line.svg",
+                behind,
+                false,
+            ),
+        ] {
+            let actionable = count > 0 && !busy;
+            bar = bar.child(
+                div()
+                    .id(id)
+                    .flex()
+                    .items_center()
+                    .gap(px(1.))
+                    .text_size(px(10.))
+                    .text_color(if actionable { accent } else { theme.fg2 })
+                    .when(actionable, |chip| {
+                        chip.cursor_pointer().on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, window, cx| {
+                                if is_push {
+                                    this.git_push(window, cx)
+                                } else {
+                                    this.git_pull(window, cx)
+                                }
+                            }),
+                        )
+                    })
+                    .child(
+                        svg()
+                            .path(icon)
+                            .size(px(10.))
+                            .flex_none()
+                            .text_color(if actionable { accent } else { theme.fg2 }),
+                    )
+                    .when(count > 0, |chip| {
+                        chip.child(SharedString::from(count.to_string()))
+                    }),
+            );
+        }
+
+        let dock_icon = if detail_below {
+            "icons/panel-left.svg"
+        } else {
+            "icons/panel-bottom.svg"
+        };
+        let split_icon = if split_diff {
+            "icons/columns-2.svg"
+        } else {
+            "icons/rows-2.svg"
+        };
+        let panel_for_dock = self.git_panel.clone();
+        let panel_for_split = self.git_panel.clone();
+
+        bar = bar
+            .child(
+                text_button("git-title-fetch", "Fetch", &theme).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        this.run_pending_git_action(PendingGitAction::Fetch, window, cx)
+                    }),
+                ),
+            )
+            .child(text_button("git-title-pull", "Pull", &theme).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.git_pull(window, cx)),
+            ))
+            .child(text_button("git-title-push", "Push", &theme).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.git_push(window, cx)),
+            ))
+            .when(slug.is_some(), |bar| {
+                bar.child(
+                    div()
+                        .id("git-title-pr")
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size(px(22.))
+                        .rounded(px(4.))
+                        .cursor_pointer()
+                        .text_color(theme.fg2)
+                        .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                        .child(
+                            svg()
+                                .path("icons/git-pull-request.svg")
+                                .size(px(12.))
+                                .flex_none()
+                                .text_color(theme.fg2),
+                        )
+                        .tooltip(Tooltip::text(i18n::t!("git.pr_open_tip"), theme.clone()))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, window, cx| {
+                                this.github_action(false, window, cx)
+                            }),
+                        ),
+                )
+            })
+            .child(
+                div()
+                    .id("git-title-refresh")
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(22.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .text_color(theme.fg2)
+                    .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                    .child(
+                        svg()
+                            .path("icons/refresh-cw.svg")
+                            .size(px(12.))
+                            .flex_none()
+                            .text_color(theme.fg2),
+                    )
+                    .tooltip(Tooltip::text(
+                        i18n::t!("explorer.refresh_tip"),
+                        theme.clone(),
+                    ))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _window, cx| this.refresh_git_status(cx)),
+                    ),
+            )
+            .child(
+                div()
+                    .id("git-title-dock")
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(22.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .text_color(if detail_below { accent } else { theme.fg2 })
+                    .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                    .child(
+                        svg()
+                            .path(dock_icon)
+                            .size(px(12.))
+                            .flex_none()
+                            .text_color(if detail_below { accent } else { theme.fg2 }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |_this, _, _window, cx| {
+                            panel_for_dock.update(cx, |panel, cx| {
+                                panel.detail_below = !panel.detail_below;
+                                panel.save_layout();
+                                cx.notify();
+                            });
+                        }),
+                    ),
+            )
+            .child(
+                div()
+                    .id("git-title-split")
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .size(px(22.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .text_color(if split_diff { accent } else { theme.fg2 })
+                    .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                    .child(
+                        svg()
+                            .path(split_icon)
+                            .size(px(12.))
+                            .flex_none()
+                            .text_color(if split_diff { accent } else { theme.fg2 }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |_this, _, _window, cx| {
+                            panel_for_split.update(cx, |panel, cx| {
+                                panel.split_diff = !panel.split_diff;
+                                panel.diff_selection = None;
+                                panel.save_layout();
+                                cx.notify();
+                            });
+                        }),
+                    ),
+            );
+        bar.into_any_element()
     }
 
     /// Windows / Linux caption buttons (minimize, maximize, close).
@@ -451,9 +696,14 @@ impl Workspace {
                     ))
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, event: &MouseDownEvent, _window, cx| {
+                        cx.listener(|this, _event: &MouseDownEvent, window, cx| {
                             cx.stop_propagation(); // don't trigger the whole pill (⌘O)
-                            this.toggle_branch_menu(event.position, cx)
+                                                   // The branch menu lives inside the Git surface, so make
+                                                   // sure that surface is visible before opening it.
+                            if !this.git_panel_open(cx) {
+                                this.toggle_git_panel(&ToggleGitPanel, window, cx);
+                            }
+                            this.toggle_branch_menu(cx)
                         }),
                     ),
             );
@@ -2521,6 +2771,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.chrome.show_settings = true;
+        self.chrome.show_git = false;
         self.exit_agent_full_screen(cx); // in full screen the center is the Agent, so settings wouldn't show
         self.refresh_settings_view(cx);
         self.focus_settings_view(window, cx);

@@ -1,4 +1,6 @@
+use crate::workspace::git_controller::PendingGitAction;
 use crate::workspace::*;
+use git_service::{GitService, GitServiceEvent};
 
 /// The single registration point that wires child panels' typed events to the Workspace shell.
 pub(crate) struct PanelRegistry;
@@ -28,6 +30,11 @@ impl PanelRegistry {
         cx.subscribe(review, Workspace::on_review_event).detach();
     }
 
+    pub(crate) fn bind_git_service(service: &Entity<GitService>, cx: &mut Context<Workspace>) {
+        cx.subscribe(service, Workspace::on_git_service_event)
+            .detach();
+    }
+
     pub(crate) fn bind_search(panel: &Entity<SearchPanel>, cx: &mut Context<Workspace>) {
         cx.subscribe(panel, Workspace::on_search_panel_event)
             .detach();
@@ -43,6 +50,53 @@ impl PanelRegistry {
 }
 
 impl Workspace {
+    /// One repository snapshot arrived from the Git service: copy the cheap derived
+    /// values (tree/tab colors, rail branch) into the session and repaint.
+    pub(crate) fn on_git_service_event(
+        &mut self,
+        service: Entity<GitService>,
+        _event: &GitServiceEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session_index) = self
+            .project_sessions
+            .sessions
+            .iter()
+            .position(|session| session.git_panel.read(cx).service == service)
+        else {
+            return;
+        };
+        let Some(root) = self.project_sessions.sessions[session_index]
+            .git_panel
+            .read(cx)
+            .root
+            .clone()
+        else {
+            return;
+        };
+        let Some(snapshot) = service.read(cx).snapshot_at(&root).cloned() else {
+            return;
+        };
+        let session = &mut self.project_sessions.sessions[session_index];
+        session.repository.status = snapshot
+            .changes
+            .iter()
+            .map(|change| {
+                (
+                    change.path.clone(),
+                    change
+                        .staged
+                        .or(change.unstaged)
+                        .unwrap_or(StatusKind::Modified),
+                )
+            })
+            .collect();
+        if let Some(slot) = self.project_sessions.projects.get_mut(session_index) {
+            slot.branch = snapshot.branch.head.clone();
+        }
+        cx.notify();
+    }
+
     pub(crate) fn on_explorer_event(
         &mut self,
         explorer: Entity<Explorer>,
@@ -89,12 +143,12 @@ impl Workspace {
             return;
         };
         match event {
-            git_ui::GitPanelEvent::RepositoryChanged => {
-                self.refresh_git_status_for(session_index, cx)
-            }
+            git_ui::GitPanelEvent::Refresh => self.refresh_git_status_for(session_index, cx),
             git_ui::GitPanelEvent::OpenDiff(path) => {
                 self.project_sessions.sessions[session_index].pending_open_git_diff =
                     Some(path.clone());
+                // The Git surface covers the editor: step out of it so the diff is visible.
+                self.chrome.show_git = false;
             }
             git_ui::GitPanelEvent::OpenWorktree { path, branch } => {
                 let host = self
@@ -114,9 +168,59 @@ impl Workspace {
                     .unwrap_or_else(|| project_color(0));
                 self.push_toast(message.clone(), color, cx);
             }
-            git_ui::GitPanelEvent::StageHunk(hunk) => {
-                self.project_sessions.sessions[session_index].pending_stage_hunk =
-                    Some(hunk.clone());
+            git_ui::GitPanelEvent::ClearCommitSelection => {
+                self.git_panel
+                    .update(cx, |panel, cx| panel.clear_commit_selection(cx));
+            }
+            git_ui::GitPanelEvent::ToggleBlame => {
+                self.git_panel
+                    .update(cx, |panel, cx| panel.toggle_blame(cx));
+            }
+            git_ui::GitPanelEvent::ToggleFileHistory => {
+                self.git_panel
+                    .update(cx, |panel, cx| panel.toggle_file_history(cx));
+            }
+            git_ui::GitPanelEvent::ToggleDiffFind => {
+                self.git_panel
+                    .update(cx, |panel, cx| panel.toggle_diff_find(cx));
+            }
+            git_ui::GitPanelEvent::MoreDiffContext => {
+                self.git_panel
+                    .update(cx, |panel, cx| panel.more_diff_context(cx));
+            }
+            git_ui::GitPanelEvent::OpenRebasePlan(name) => {
+                self.git_panel.update(cx, |panel, cx| {
+                    panel.start_interactive_rebase(name.clone(), cx)
+                });
+            }
+            git_ui::GitPanelEvent::PreparePushUp(oid) => {
+                self.git_panel.update(cx, |panel, cx| {
+                    panel.push_up_confirm = Some(oid.clone());
+                    cx.notify();
+                });
+            }
+            git_ui::GitPanelEvent::ToggleConflict => {
+                self.git_panel
+                    .update(cx, |panel, cx| panel.toggle_conflict(cx));
+            }
+            git_ui::GitPanelEvent::OpenPathAt { path, line } => {
+                self.project_sessions.sessions[session_index].pending_navigation =
+                    Some((path.clone(), line.saturating_sub(1), 0));
+                // The Git surface covers the editor: step out of it so the file is visible.
+                self.chrome.show_git = false;
+            }
+            git_ui::GitPanelEvent::PrepareWorktreeSync(path) => {
+                self.git_panel
+                    .update(cx, |panel, cx| panel.start_worktree_sync(path.clone(), cx));
+            }
+            git_ui::GitPanelEvent::CancelWorktreeSync => {
+                self.git_panel
+                    .update(cx, |panel, cx| panel.cancel_worktree_sync(cx));
+            }
+            other => {
+                if let Some(action) = PendingGitAction::from_event(other) {
+                    self.project_sessions.sessions[session_index].pending_git_action = Some(action);
+                }
             }
         }
         cx.notify();

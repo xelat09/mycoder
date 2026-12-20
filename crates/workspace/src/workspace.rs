@@ -20,7 +20,7 @@ pub(crate) use explorer::{
     NamingKind, TreeRow, ViewMode as ExplorerView,
 };
 pub(crate) use futures::StreamExt as _; // `.next()` for the LSP notification pump
-pub(crate) use git_ui::{BranchMenu as BranchMenuState, GitPanel, RepositorySnapshot};
+pub(crate) use git_ui::{BranchMenu as BranchMenuState, GitPanel};
 pub(crate) use gpui::{
     actions, div, point, prelude::*, px, size, svg, Animation, AnimationExt, App, Bounds,
     ClickEvent, ClipboardItem, Context, CursorStyle, Div, Entity, EventEmitter, ExternalPaths,
@@ -33,7 +33,7 @@ pub(crate) use lang::lsp::{
     apply_text_edits_to_string, language_server_for, parse_definition, parse_hover_lines,
     parse_text_edits, parse_workspace_edit,
 };
-pub(crate) use project::{GraphCommit, ProjectSource, StatusKind, Worktree};
+pub(crate) use project::{ProjectSource, StatusKind, Worktree};
 pub(crate) use review_view::{ReviewContext, ReviewEvent, ReviewView};
 pub(crate) use search_ui::{SearchPanel, SearchPanelEvent};
 pub(crate) use std::collections::HashMap;
@@ -69,7 +69,6 @@ mod conflicts;
 mod editor_manners;
 mod font_settings;
 mod git_controller;
-mod git_view;
 mod herd_view;
 mod history_view;
 mod inbox;
@@ -1413,6 +1412,8 @@ struct ChromeState {
     show_left: bool,
     show_bottom: bool,
     show_settings: bool,
+    /// Full-width Git surface (replaces the left dock + center; the rail stays).
+    show_git: bool,
     /// Whether the left dock is switched to the herd sidebar (fleet / status list, M14). Exclusive with todo/git (explorer is default).
     show_herd: bool,
     /// Fleet mode (full screen = herd + lineage graph + grid + news, M14). Replaces the normal view.
@@ -2099,6 +2100,7 @@ impl Workspace {
             || self.pending_close_clean_tabs
             || self.pending_open_git_diff.is_some()
             || self.pending_stage_hunk.is_some()
+            || self.pending_git_action.is_some()
             || self.chrome.focus_next_frame.is_some()
             || self.conflict_view_is_stale()
             || self.chrome.pending_font_picker.is_some()
@@ -2211,6 +2213,9 @@ impl Workspace {
         }
         if let Some(hunk) = self.pending_stage_hunk.take() {
             self.stage_hunk(hunk, cx);
+        }
+        if let Some(action) = self.pending_git_action.take() {
+            self.run_pending_git_action(action, window, cx);
         }
     }
 
@@ -2541,23 +2546,32 @@ impl Render for Workspace {
                     .flex_1()
                     .min_h_0()
                     .child(self.render_rail(cx))
-                    .when(self.chrome.show_left, |element| {
-                        // The left column switches between herd / Todo board / git panel / explorer (mutually exclusive).
-                        let column = if self.chrome.show_herd {
-                            self.render_herd_sidebar(window, cx)
-                        } else if self.todo_panel.read(cx).open {
-                            self.render_todo_board(cx)
-                        } else if self.git_panel_open(cx) {
-                            self.render_git_panel(cx)
-                        } else {
-                            self.render_explorer(window, cx).into_any_element()
-                        };
-                        element.child(column)
-                    })
-                    .child(if self.chrome.agent_full_screen {
-                        self.render_agent_full_center(cx).into_any_element()
+                    .child(if self.chrome.show_git {
+                        // Full-width Git surface: the left dock and the editor are both replaced.
+                        self.render_git_surface(cx)
                     } else {
-                        self.render_center(cx).into_any_element()
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_h_0()
+                            .min_w_0()
+                            .when(self.chrome.show_left, |element| {
+                                // The left column switches between herd / Todo board / explorer (mutually exclusive).
+                                let column = if self.chrome.show_herd {
+                                    self.render_herd_sidebar(window, cx)
+                                } else if self.todo_panel.read(cx).open {
+                                    self.render_todo_board(cx)
+                                } else {
+                                    self.render_explorer(window, cx).into_any_element()
+                                };
+                                element.child(column)
+                            })
+                            .child(if self.chrome.agent_full_screen {
+                                self.render_agent_full_center(cx).into_any_element()
+                            } else {
+                                self.render_center(cx).into_any_element()
+                            })
+                            .into_any_element()
                     })
                     .into_any_element()
             })
@@ -2621,8 +2635,6 @@ impl Render for Workspace {
             .children(self.render_fleet_cell_menu(cx))
             .children(self.render_worktree_delete_dialog(cx))
             .children(self.render_quit_confirm(cx))
-            .children(self.render_branch_menu(cx))
-            .children(self.render_commit_menu(cx))
             .children(self.render_tab_menu(cx))
             .children(self.render_chat_menu(cx))
             .children(self.render_chat_delete_confirm(cx))

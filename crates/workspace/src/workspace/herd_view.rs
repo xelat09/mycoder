@@ -57,16 +57,15 @@ impl Workspace {
 
     /// Icon in the rail's thread list. Toggles the left column to/from herd. In Editor it shows threads from all
     /// workspaces; in Fleet the same frame becomes the Fleet sidebar (also the way back after switching to the
-    /// explorer). Mutually exclusive with Todo / git; pressing again returns to the explorer (same gesture as the git / Todo toggles).
+    /// explorer). Mutually exclusive with Todo; pressing again returns to the explorer.
     pub(crate) fn toggle_herd_sidebar(&mut self, cx: &mut Context<Self>) {
         if self.herd_column_visible(cx) {
             self.chrome.show_herd = false;
         } else {
             self.chrome.show_herd = true;
             self.chrome.show_left = true;
+            self.chrome.show_git = false;
             self.todo_panel
-                .update(cx, |panel, cx| panel.set_open(false, cx));
-            self.git_panel
                 .update(cx, |panel, cx| panel.set_open(false, cx));
             self.ensure_fleet_clock(cx); // keep relative times (started / last input) from going stale
         }
@@ -91,8 +90,7 @@ impl Workspace {
     pub(crate) fn herd_column_visible(&self, cx: &App) -> bool {
         self.chrome.show_left
             && self.chrome.show_herd
-            && (!self.chrome.fleet_mode
-                || (!self.todo_panel.read(cx).open && !self.git_panel_open(cx)))
+            && (!self.chrome.fleet_mode || !self.todo_panel.read(cx).open)
     }
 
     /// The thread list itself (UI-SPEC §8 "needs attention"). Shows threads from all workspaces, separated by frames

@@ -231,7 +231,9 @@ mod tests {
                 session._watch_pump = None;
             }
             for file in files {
-                workspace.open_file(project.join(file), window, cx);
+                // Synchronous open keeps the tab order deterministic; the test
+                // relies on "the last opened file is at the front".
+                workspace.open_file_sync(project.join(file), window, cx);
             }
         });
         // The test window isn't frontmost (a background window doesn't get focus in/out events).

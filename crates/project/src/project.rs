@@ -445,16 +445,12 @@ impl Worktree {
 // ── git status / gutter diff（M8） ──
 // Standalone implementation using the public Git CLI and imara-diff (pure Rust).
 // Design rationale: docs/research/git-terminal-lsp-design-notes.md.
+//
+// `StatusKind` lives in `git_core` (the Git domain layer) and is re-exported here so
+// every existing `project::StatusKind` caller keeps working; the Git service and the
+// Git workspace share the exact same type.
 
-/// A file's git status (for coloring the tree/tabs). Color is consolidated for identity (UI-SPEC §1.3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StatusKind {
-    Added,
-    Modified,
-    Deleted,
-    Untracked,
-    Conflicted,
-}
+pub use git_core::StatusKind;
 
 /// Path for invoking git. This is where we decide **whether hooks may run** (callers choose by function name).
 ///

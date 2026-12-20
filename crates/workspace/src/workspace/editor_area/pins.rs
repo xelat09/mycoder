@@ -141,7 +141,9 @@ mod tests {
                 session._watch_pump = None;
             }
             for file in files {
-                workspace.open_file(project.join(file), window, cx);
+                // Synchronous open keeps the tab order deterministic (the async
+                // path completes in read order, which the executor may reorder).
+                workspace.open_file_sync(project.join(file), window, cx);
             }
         });
         cx.run_until_parked();

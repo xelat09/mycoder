@@ -528,9 +528,6 @@ impl AgentPanel {
             .unwrap_or_default();
         let host = self.dest_host.clone();
         self.prepare_session_cwd(&cwd)?;
-        // OpenCode's Chat gets its instructions from the folder's AGENTS.md. Put it in place before the session on the
-        // prewarm and wake paths too (the send path writes it via `ensure_chat_dir`, `chat::write_chat_agents_md`).
-        self.write_chat_agents_md(thread_index, &cwd, cx);
         // Both built-in and settings-added agents (H1) are looked up in the current settings list.
         let agent = settings::agent_by_label(cx, &agent_label)
             .ok_or_else(|| i18n::t!("agent.err_no_acp"))?;
@@ -645,8 +642,10 @@ impl AgentPanel {
                         bypass_mode_among(&stock.modes).map(|mode| mode.to_string())
                     });
                 // OpenCode does not advertise ACP modes. `build` / `plan` are the config option `mode`,
-                // so align via config before the first prompt instead of `set_mode`.
-                if thread.agent.as_ref() == "OpenCode" {
+                // so align via config before the first prompt instead of `set_mode`. Chat threads are
+                // excluded: their preferences carry no mode and a remembered build/plan is not
+                // forwarded (`chat_session_preferences`).
+                if thread.agent.as_ref() == "OpenCode" && thread.chat.is_none() {
                     let chosen_mode = thread.permission_mode.to_string();
                     if !chosen_mode.is_empty() {
                         let value = chosen_mode;

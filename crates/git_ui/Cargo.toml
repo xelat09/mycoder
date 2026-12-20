@@ -6,6 +6,22 @@ license.workspace = true
 publish = false
 
 [dependencies]
+agent_panel.workspace = true
+diff_view.workspace = true
 editor_view.workspace = true
+git_core.workspace = true
+git_service.workspace = true
 gpui.workspace = true
-project.workspace = true
+host.workspace = true
+i18n.workspace = true
+keymap_core.workspace = true
+lang.workspace = true
+paths.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+theme_core.workspace = true
+unicode-width.workspace = true
+ui.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

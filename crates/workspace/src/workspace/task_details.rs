@@ -40,8 +40,7 @@ impl Workspace {
         let space = &slot.task_space;
         let statuses = self
             .project_sessions
-            .sessions
-            .get(index)
+            .session(index)
             .map(|session| session.agent_statuses(cx))
             .unwrap_or_default();
         let dash = || "—".to_string();
@@ -323,7 +322,7 @@ mod tests {
             Workspace::new(vec![root.clone()], Theme::dark(), None, cx)
         });
         workspace.update_in(cx, |workspace, _window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }

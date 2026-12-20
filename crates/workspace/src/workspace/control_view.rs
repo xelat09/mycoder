@@ -128,7 +128,9 @@ impl Workspace {
                     == active_repository
             });
             if let Some(head) = head {
-                self.project_sessions.sessions[head.session_index].agent_panel = head.panel;
+                self.project_sessions.projects[head.session_index]
+                    .session
+                    .agent_panel = head.panel;
                 self.immerse_from_control(head.session_index, head.thread_index, window, cx);
                 return;
             }
@@ -151,7 +153,9 @@ impl Workspace {
                 if self.chat_mode() {
                     self.set_chat_mode(false, window, cx);
                 }
-                self.project_sessions.sessions[session_index].agent_panel = panel;
+                self.project_sessions.projects[session_index]
+                    .session
+                    .agent_panel = panel;
                 self.jump_to_thread(session_index, thread_index, window, cx);
             }
             AttentionTarget::Chat { panel, thread_id } => {
@@ -206,7 +210,10 @@ impl Workspace {
             } => {
                 !self.chat_mode()
                     && self.project_sessions.active == *session_index
-                    && self.project_sessions.sessions[*session_index].agent_panel == *panel
+                    && self.project_sessions.projects[*session_index]
+                        .session
+                        .agent_panel
+                        == *panel
                     && panel.read(cx).active_thread() == *thread_index
             }
             AttentionTarget::Chat { panel, thread_id } => {
@@ -346,7 +353,7 @@ impl Workspace {
         let mut review = Vec::new();
         let mut done = Vec::new();
         for (index, slot) in self.project_sessions.projects.iter().enumerate() {
-            let Some(session) = self.project_sessions.sessions.get(index) else {
+            let Some(session) = self.project_sessions.session(index) else {
                 continue;
             };
             let statuses = session.agent_statuses(cx);
@@ -491,7 +498,7 @@ impl Workspace {
         session_index: usize,
         cx: &App,
     ) -> Option<(Entity<AgentPanel>, usize)> {
-        let session = self.project_sessions.sessions.get(session_index)?;
+        let session = self.project_sessions.session(session_index)?;
         let mut question = None;
         for panel in &session.fleet_agents {
             let reader = panel.read(cx);
@@ -521,8 +528,7 @@ impl Workspace {
             }
             let Some(panel) = self
                 .project_sessions
-                .sessions
-                .get(index)
+                .session(index)
                 .and_then(|session| session.fleet_agents.first())
                 .cloned()
             else {
@@ -571,7 +577,7 @@ impl Workspace {
                 }
             }
         }
-        for session in &self.project_sessions.sessions {
+        for session in self.project_sessions.sessions() {
             for (_, _, status) in session.agent_statuses(cx) {
                 if status.activity == agent_panel::ThreadActivity::Working {
                     stats.working += 1;
@@ -660,7 +666,7 @@ impl Workspace {
         let mut card = div()
             .id(("control-card", position))
             .capture_any_mouse_down(cx.listener(move |this, _, _, _| {
-                this.project_sessions.sessions[session_index].agent_panel = focus_panel.clone();
+                this.project_sessions.projects[session_index].session.agent_panel = focus_panel.clone();
             }))
             .flex_none()
             .flex()
@@ -1151,7 +1157,10 @@ mod tests {
         );
 
         workspace.update_in(cx, |workspace, _window, cx| {
-            let panel = workspace.project_sessions.sessions[0].agent_panel.clone();
+            let panel = workspace.project_sessions.projects[0]
+                .session
+                .agent_panel
+                .clone();
             panel.update(cx, |panel, cx| panel.debug_ask_question(cx));
         });
         cx.run_until_parked();
@@ -1168,7 +1177,7 @@ mod tests {
                 "question card appears at the top of the needs-attention queue"
             );
             assert!(
-                workspace.project_sessions.sessions[0].waiting_thread.is_some(),
+                workspace.project_sessions.projects[0].session.waiting_thread.is_some(),
                 "status bar waiting indicator"
             );
             let waiting = i18n::t!("agent.waiting_question");

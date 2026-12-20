@@ -199,14 +199,15 @@ impl Workspace {
         }
         let Some(session_index) = self
             .project_sessions
-            .sessions
-            .iter()
+            .sessions()
             .position(|session| session.fleet_agents.contains(&panel))
         else {
             return;
         };
         // Agents added in Fleet may not be the session's current operation target.
-        self.project_sessions.sessions[session_index].agent_panel = panel;
+        self.project_sessions.projects[session_index]
+            .session
+            .agent_panel = panel;
         self.jump_to_thread(session_index, thread_index, window, cx);
     }
 }
@@ -282,7 +283,10 @@ mod tests {
         });
         cx.run_until_parked();
         let panel = workspace.read_with(cx, |workspace, _| {
-            workspace.project_sessions.sessions[0].agent_panel.clone()
+            workspace.project_sessions.projects[0]
+                .session
+                .agent_panel
+                .clone()
         });
         // Use two threads and leave the first one frontmost (the notification comes from the second).
         panel.update(cx, |panel, cx| {

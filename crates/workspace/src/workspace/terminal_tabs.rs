@@ -46,6 +46,7 @@ impl Workspace {
         }
         let session = self.allocate_terminal_id();
         let view = self
+            .active_session_mut()
             .terminal_dock
             .update(cx, |dock, cx| dock.start_session(session, cx));
         self.push_terminal_tab(view, session, window, cx);
@@ -64,10 +65,13 @@ impl Workspace {
             return;
         }
         let session = self.allocate_terminal_id();
-        let (view, dock_has_tabs) = self.terminal_dock.update(cx, |dock, cx| {
-            let view = dock.detach_active(session, cx);
-            (view, dock.has_tabs())
-        });
+        let (view, dock_has_tabs) =
+            self.active_session_mut()
+                .terminal_dock
+                .update(cx, |dock, cx| {
+                    let view = dock.detach_active(session, cx);
+                    (view, dock.has_tabs())
+                });
         if !dock_has_tabs {
             self.chrome.show_bottom = false;
         }
@@ -82,12 +86,19 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some((_, session)) = self.tabs.get(index).and_then(EditorTab::terminal) else {
+        let Some((_, session)) = self
+            .active_session_mut()
+            .editor_area
+            .tabs
+            .get(index)
+            .and_then(EditorTab::terminal)
+        else {
             return;
         };
         // Return it to the dock first (leaving `detached`) so closing the tab doesn't stop the
         // terminal.
-        self.terminal_dock
+        self.active_session_mut()
+            .terminal_dock
             .update(cx, |dock, cx| dock.attach_session(session, window, cx));
         self.close_tab_now(index, window, cx);
         self.chrome.show_bottom = true;
@@ -98,13 +109,19 @@ impl Workspace {
     /// Terminal tab label: user-given name → shell title (OSC 0 / 2) → "Terminal N"
     /// (N is the position among editor-area terminal tabs).
     pub(crate) fn terminal_tab_label(&self, index: usize, cx: &App) -> String {
-        let Some((view, _)) = self.tabs.get(index).and_then(EditorTab::terminal) else {
+        let Some((view, _)) = self
+            .active_session()
+            .editor_area
+            .tabs
+            .get(index)
+            .and_then(EditorTab::terminal)
+        else {
             return String::new();
         };
         if let Some(title) = view.read(cx).display_title() {
             return truncate_label(title, TAB_LABEL_MAX_CHARS);
         }
-        let number = self.tabs[..index]
+        let number = self.active_session().editor_area.tabs[..index]
             .iter()
             .filter(|tab| tab.is_terminal())
             .count()
@@ -127,7 +144,7 @@ impl Workspace {
         let mut busy: Vec<(u64, String)> = Vec::new();
         // Close from the back so indices of earlier tabs (and terminal numbers) stay stable.
         for index in indices.into_iter().rev() {
-            let Some(tab) = self.tabs.get(index) else {
+            let Some(tab) = self.active_session_mut().editor_area.tabs.get(index) else {
                 continue;
             };
             match tab.terminal() {
@@ -177,8 +194,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        for index in (0..self.tabs.len()).rev() {
-            if self.tabs[index]
+        for index in (0..self.active_session_mut().editor_area.tabs.len()).rev() {
+            if self.active_session_mut().editor_area.tabs[index]
                 .terminal()
                 .is_some_and(|(_, session)| sessions.contains(&session))
             {
@@ -226,7 +243,7 @@ impl Workspace {
                 cx.notify();
             }
         });
-        self.tabs.push(EditorTab {
+        self.active_session_mut().editor_area.tabs.push(EditorTab {
             path: terminal_tab_key(session),
             content: TabContent::Terminal {
                 view: view.clone(),
@@ -237,7 +254,8 @@ impl Workspace {
             pinned: false,
             preview: false,
         });
-        self.active_tab = self.tabs.len() - 1;
+        self.active_session_mut().editor_area.active_tab =
+            self.active_session_mut().editor_area.tabs.len() - 1;
         self.select_surface(SurfaceSelection::Editor);
         let handle = view.read(cx).focus_handle();
         window.focus(&handle, cx);
@@ -278,11 +296,12 @@ mod tests {
             Workspace::new(vec![root.clone()], Theme::dark(), None, cx)
         });
         workspace.update_in(cx, |workspace, window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
             workspace
+                .active_session_mut()
                 .terminal_dock
                 .update(cx, |dock, _cx| dock.use_test_terminals());
             workspace.open_file_sync(a.clone(), window, cx);
@@ -291,8 +310,13 @@ mod tests {
                 workspace.new_terminal_tab(&NewTerminalTab, window, cx);
                 // After reopening, terminal tabs come first and files follow ([terminals..., a, b]).
                 workspace.open_slot_files(window, cx);
-                assert_eq!(workspace.tabs.len(), terminals + 2);
+                assert_eq!(
+                    workspace.active_session_mut().editor_area.tabs.len(),
+                    terminals + 2
+                );
                 let position_of_a = workspace
+                    .active_session_mut()
+                    .editor_area
                     .tabs
                     .iter()
                     .position(|tab| tab.path == a)
@@ -304,8 +328,10 @@ mod tests {
                     "position within the file order"
                 );
                 workspace.open_slot_files(window, cx);
+                let active_tab = workspace.active_session().editor_area.active_tab;
                 assert_eq!(
-                    workspace.tabs[workspace.active_tab].path, a,
+                    workspace.active_session().editor_area.tabs[active_tab].path,
+                    a,
                     "returns to a even with {terminals} terminals"
                 );
                 workspace.sync_active_slot();
@@ -337,18 +363,23 @@ mod tests {
         });
         let notes = root.join("notes.txt");
         let (terminal, session) = workspace.update_in(cx, |workspace, window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
             workspace
+                .active_session_mut()
                 .terminal_dock
                 .update(cx, |dock, _cx| dock.use_test_terminals());
             workspace.open_file_sync(notes.clone(), window, cx);
             workspace.new_terminal_tab(&NewTerminalTab, window, cx);
-            assert_eq!(workspace.tabs.len(), 2, "sits alongside the file tab");
-            assert_eq!(workspace.active_tab, 1);
-            let (terminal, session) = workspace.tabs[1]
+            assert_eq!(
+                workspace.active_session_mut().editor_area.tabs.len(),
+                2,
+                "sits alongside the file tab"
+            );
+            assert_eq!(workspace.active_session_mut().editor_area.active_tab, 1);
+            let (terminal, session) = workspace.active_session_mut().editor_area.tabs[1]
                 .terminal()
                 .map(|(view, session)| (view.clone(), session))
                 .expect("terminal tab");
@@ -358,6 +389,7 @@ mod tests {
             );
             assert_eq!(
                 workspace
+                    .active_session_mut()
                     .terminal_dock
                     .read(cx)
                     .session(session)
@@ -391,13 +423,17 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.dispatch_action(terminal_view::actions::NewTab);
         let second = workspace.update_in(cx, |workspace, _window, cx| {
-            assert_eq!(workspace.tabs.len(), 3);
-            assert!(!workspace.terminal_dock.read(cx).has_tabs());
+            assert_eq!(workspace.active_session_mut().editor_area.tabs.len(), 3);
+            assert!(!workspace
+                .active_session_mut()
+                .terminal_dock
+                .read(cx)
+                .has_tabs());
             assert_eq!(
                 workspace.terminal_tab_label(2, cx),
                 i18n::t!("terminal.tab_title", "n" => 2)
             );
-            workspace.tabs[2]
+            workspace.active_session_mut().editor_area.tabs[2]
                 .terminal()
                 .map(|(_, id)| id)
                 .expect("terminal")
@@ -410,12 +446,17 @@ mod tests {
         cx.run_until_parked();
         workspace.update_in(cx, |workspace, window, cx| {
             assert_eq!(
-                workspace.tabs.len(),
+                workspace.active_session_mut().editor_area.tabs.len(),
                 2,
                 "closes with ⌘W (no prompt if nothing is running)"
             );
             assert!(
-                workspace.terminal_dock.read(cx).session(second).is_none(),
+                workspace
+                    .active_session_mut()
+                    .terminal_dock
+                    .read(cx)
+                    .session(second)
+                    .is_none(),
                 "the terminal also ends"
             );
             assert!(workspace
@@ -426,9 +467,9 @@ mod tests {
 
             // Move to the bottom dock = into a dock tab without stopping.
             workspace.move_terminal_tab_to_dock(1, window, cx);
-            assert_eq!(workspace.tabs.len(), 1);
+            assert_eq!(workspace.active_session_mut().editor_area.tabs.len(), 1);
             assert!(workspace.chrome.show_bottom);
-            let dock = workspace.terminal_dock.read(cx);
+            let dock = workspace.active_session_mut().terminal_dock.read(cx);
             assert_eq!(
                 dock.active_terminal().map(|view| view.entity_id()),
                 Some(terminal.entity_id()),
@@ -439,25 +480,39 @@ mod tests {
             // Move the front terminal from the dock into the editor area. Collapse the dock if it
             // was the last one.
             workspace.move_terminal_to_editor(&MoveTerminalToEditor, window, cx);
-            assert_eq!(workspace.tabs.len(), 2);
+            assert_eq!(workspace.active_session_mut().editor_area.tabs.len(), 2);
             assert_eq!(
-                workspace.tabs[1]
+                workspace.active_session_mut().editor_area.tabs[1]
                     .terminal()
                     .map(|(view, _)| view.entity_id()),
                 Some(terminal.entity_id()),
                 "the same terminal comes back"
             );
-            assert!(!workspace.terminal_dock.read(cx).has_tabs());
+            assert!(!workspace
+                .active_session_mut()
+                .terminal_dock
+                .read(cx)
+                .has_tabs());
             assert!(!workspace.chrome.show_bottom);
 
             // Terminal tabs survive reopening file tabs (switching branches).
             workspace.open_slot_files(window, cx);
-            assert_eq!(workspace.tabs.len(), 2);
-            assert!(workspace.tabs.iter().any(|tab| {
-                tab.terminal()
-                    .is_some_and(|(view, _)| view.entity_id() == terminal.entity_id())
-            }));
-            assert!(workspace.tabs.iter().any(|tab| tab.path == notes));
+            assert_eq!(workspace.active_session_mut().editor_area.tabs.len(), 2);
+            assert!(workspace
+                .active_session_mut()
+                .editor_area
+                .tabs
+                .iter()
+                .any(|tab| {
+                    tab.terminal()
+                        .is_some_and(|(view, _)| view.entity_id() == terminal.entity_id())
+                }));
+            assert!(workspace
+                .active_session_mut()
+                .editor_area
+                .tabs
+                .iter()
+                .any(|tab| tab.path == notes));
         });
         let _ = std::fs::remove_dir_all(&root);
     }

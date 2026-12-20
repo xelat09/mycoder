@@ -98,20 +98,6 @@ pub struct EditorArea {
     pub(crate) rename_input: Option<(String, FocusHandle)>,
     pub(crate) inline_edit: Option<InlineEditState>,
     pub(crate) hunk_menu: Option<(project::DiffHunk, Point<gpui::Pixels>)>,
-    pub(crate) pending_transient_tab: Option<(PathBuf, Buffer)>,
-    pub(crate) pending_navigation: Option<(PathBuf, usize, usize)>,
-    /// Queue of opened items for which to show the **formatted preview** (an `.html` link in the transcript, `▣ Preview`,
-    /// Chat artifacts). HTML or Markdown is determined by the extension.
-    /// For jumps with line numbers, I want to see source, so leave it as `pending_navigation`.
-    pub(crate) pending_preview: Option<PathBuf>,
-    /// Whether to return focus to the conversation composer after opening the item (when showing an agent-written artifact).
-    pub(crate) pending_preview_keeps_focus: bool,
-    /// Pending request to close all tabs without unsaved edits (when the viewed chat changes in Chat mode).
-    pub(crate) pending_close_clean_tabs: bool,
-    pub(crate) pending_open_git_diff: Option<PathBuf>,
-    pub(crate) pending_stage_hunk: Option<project::DiffHunk>,
-    /// Intent from the Git workspace that needs a `Window` (commit, push, stash, ...).
-    pub(crate) pending_git_action: Option<crate::workspace::git_controller::PendingGitAction>,
     pub(crate) blame_gen: u32,
     pub(crate) last_blame_target: Option<(PathBuf, usize)>,
     pub(crate) nav_back: Vec<(PathBuf, usize)>,
@@ -180,14 +166,6 @@ impl EditorArea {
             rename_input: None,
             inline_edit: None,
             hunk_menu: None,
-            pending_transient_tab: None,
-            pending_navigation: None,
-            pending_preview: None,
-            pending_preview_keeps_focus: false,
-            pending_close_clean_tabs: false,
-            pending_open_git_diff: None,
-            pending_stage_hunk: None,
-            pending_git_action: None,
             blame_gen: 0,
             last_blame_target: None,
             nav_back: Vec::new(),
@@ -198,19 +176,5 @@ impl EditorArea {
             pending_preview_tab: None,
             shell_paint_key: None,
         }
-    }
-}
-
-impl Deref for ProjectSession {
-    type Target = EditorArea;
-
-    fn deref(&self) -> &Self::Target {
-        &self.editor_area
-    }
-}
-
-impl DerefMut for ProjectSession {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.editor_area
     }
 }

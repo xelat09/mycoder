@@ -1001,7 +1001,7 @@ impl Workspace {
             .iter()
             .position(|slot| slot.worktree.root() == root)
         {
-            self.overlays.pending_project_switch = Some(index);
+            self.queue_shell_effect(ShellEffect::SwitchProject(index));
             cx.notify();
             return Some(index);
         }
@@ -1093,8 +1093,7 @@ impl Workspace {
     ) -> bool {
         let Some(panel) = self
             .project_sessions
-            .sessions
-            .get(index)
+            .session(index)
             .and_then(|session| session.fleet_agents.first())
             .cloned()
         else {
@@ -1116,16 +1115,12 @@ impl Workspace {
         prompt: &str,
         cx: &mut Context<Self>,
     ) -> bool {
-        let delivered = self
-            .project_sessions
-            .sessions
-            .get(index)
-            .is_some_and(|session| {
-                session
-                    .fleet_agents
-                    .iter()
-                    .any(|panel| has_human_message(panel.read(cx)))
-            });
+        let delivered = self.project_sessions.session(index).is_some_and(|session| {
+            session
+                .fleet_agents
+                .iter()
+                .any(|panel| has_human_message(panel.read(cx)))
+        });
         if delivered {
             return false;
         }
@@ -2296,7 +2291,7 @@ mod tests {
         });
         settle(cx);
         workspace.update(cx, |workspace, _| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -2430,7 +2425,8 @@ mod tests {
             let Some(index) = workspace.slot_for_task_id(task_id) else {
                 return 0;
             };
-            workspace.project_sessions.sessions[index]
+            workspace.project_sessions.projects[index]
+                .session
                 .fleet_agents
                 .iter()
                 .map(|panel| {

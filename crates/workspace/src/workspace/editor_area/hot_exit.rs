@@ -17,8 +17,12 @@ impl Workspace {
             }
             return;
         };
-        self.hot_exit_gen = self.hot_exit_gen.wrapping_add(1);
-        let generation = self.hot_exit_gen;
+        self.active_session_mut().editor_area.hot_exit_gen = self
+            .active_session_mut()
+            .editor_area
+            .hot_exit_gen
+            .wrapping_add(1);
+        let generation = self.active_session_mut().editor_area.hot_exit_gen;
         if debug {
             eprintln!("hotexit: scheduled gen={generation}");
         }
@@ -29,15 +33,22 @@ impl Workspace {
             // scope = identifier of the active host. Keeps identical absolute paths on different hosts separate.
             let (scope, snapshot): (String, Vec<(PathBuf, String, bool)>) =
                 match workspace.update(cx, |workspace, cx| {
-                    if workspace.hot_exit_gen != generation {
+                    if workspace.active_session_mut().editor_area.hot_exit_gen != generation {
                         return (String::new(), Vec::new()); // A later edit is pending — leave it to that one
                     }
-                    if workspace.hot_exit_pending.is_some() {
+                    if workspace
+                        .active_session_mut()
+                        .editor_area
+                        .hot_exit_pending
+                        .is_some()
+                    {
                         // While restore/discard is undecided, neither write nor delete (would erase the candidate row).
                         return (String::new(), Vec::new());
                     }
                     let scope = workspace.active_hot_exit_scope();
                     let snapshot = workspace
+                        .active_session_mut()
+                        .editor_area
                         .tabs
                         .iter()
                         .filter_map(|tab| {
@@ -115,7 +126,7 @@ impl Workspace {
                         mine.len()
                     );
                 }
-                workspace.hot_exit_pending = Some(mine);
+                workspace.active_session_mut().editor_area.hot_exit_pending = Some(mine);
                 cx.notify();
             });
         })
@@ -125,15 +136,28 @@ impl Workspace {
     /// "Restore" on the bar: pours the snapshot into each buffer (opening files if needed).
     /// The replacement is a single transaction, so undo returns to the pre-restore state. After restore the buffer is dirty = resnapshotted on the next tick.
     pub(crate) fn restore_hot_exit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(rows) = self.hot_exit_pending.take() else {
+        let Some(rows) = self
+            .active_session_mut()
+            .editor_area
+            .hot_exit_pending
+            .take()
+        else {
             return;
         };
         for (path, content) in rows {
             // Open synchronously so tab order matches restore order.
-            if !self.tabs.iter().any(|tab| tab.path == path) {
+            if !self
+                .active_session_mut()
+                .editor_area
+                .tabs
+                .iter()
+                .any(|tab| tab.path == path)
+            {
                 self.open_file_sync(path.clone(), window, cx);
             }
             if let Some(editor) = self
+                .active_session_mut()
+                .editor_area
                 .tabs
                 .iter()
                 .find(|tab| tab.path == path)
@@ -152,7 +176,7 @@ impl Workspace {
 
     /// "Discard" on the bar: deletes the snapshot and closes the bar.
     pub(crate) fn discard_hot_exit(&mut self, cx: &mut Context<Self>) {
-        self.hot_exit_pending = None;
+        self.active_session_mut().editor_area.hot_exit_pending = None;
         if let Some(storage) = self.persistence.storage.clone() {
             cx.background_executor()
                 .spawn(async move {
@@ -188,12 +212,18 @@ impl Workspace {
         }
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        self.goto_line = Some((String::new(), focus));
+        self.active_session_mut().editor_area.goto_line = Some((String::new(), focus));
         cx.notify();
     }
 
     pub(crate) fn close_goto_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.goto_line.take().is_some() {
+        if self
+            .active_session_mut()
+            .editor_area
+            .goto_line
+            .take()
+            .is_some()
+        {
             if let Some(editor) = self.active_editor() {
                 let handle = editor.read(cx).focus_handle(cx);
                 window.focus(&handle, cx);
@@ -212,6 +242,8 @@ impl Workspace {
             "escape" => self.close_goto_line(window, cx),
             "enter" => {
                 let line = self
+                    .active_session_mut()
+                    .editor_area
                     .goto_line
                     .as_ref()
                     .and_then(|(value, _)| value.trim().parse::<usize>().ok());
@@ -224,7 +256,7 @@ impl Workspace {
                 }
             }
             "backspace" => {
-                if let Some((value, _)) = self.goto_line.as_mut() {
+                if let Some((value, _)) = self.active_session_mut().editor_area.goto_line.as_mut() {
                     value.pop();
                     cx.notify();
                 }
@@ -234,7 +266,9 @@ impl Workspace {
                     return;
                 };
                 if text.chars().all(|c| c.is_ascii_digit()) && !text.is_empty() {
-                    if let Some((value, _)) = self.goto_line.as_mut() {
+                    if let Some((value, _)) =
+                        self.active_session_mut().editor_area.goto_line.as_mut()
+                    {
                         if value.len() < 9 {
                             value.push_str(text);
                             cx.notify();
@@ -247,7 +281,7 @@ impl Workspace {
 
     /// ⌃G mini input (small box at the top center).
     pub(crate) fn render_goto_line(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let (value, focus) = self.goto_line.as_ref()?;
+        let (value, focus) = self.active_session().editor_area.goto_line.as_ref()?;
         let theme = self.theme.clone();
         let accent = self.accent();
         let display: SharedString = if value.is_empty() {
@@ -325,14 +359,17 @@ impl Workspace {
         let Some(position) = self.current_nav_position(cx) else {
             return;
         };
-        if self.nav_back.last() == Some(&position) {
+        if self.active_session_mut().editor_area.nav_back.last() == Some(&position) {
             return; // don't push consecutive identical positions
         }
-        self.nav_back.push(position);
-        if self.nav_back.len() > 100 {
-            self.nav_back.remove(0);
+        self.active_session_mut()
+            .editor_area
+            .nav_back
+            .push(position);
+        if self.active_session_mut().editor_area.nav_back.len() > 100 {
+            self.active_session_mut().editor_area.nav_back.remove(0);
         }
-        self.nav_forward.clear();
+        self.active_session_mut().editor_area.nav_forward.clear();
     }
 
     pub(crate) fn navigate_back(
@@ -341,11 +378,14 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(target) = self.nav_back.pop() else {
+        let Some(target) = self.active_session_mut().editor_area.nav_back.pop() else {
             return;
         };
         if let Some(current) = self.current_nav_position(cx) {
-            self.nav_forward.push(current);
+            self.active_session_mut()
+                .editor_area
+                .nav_forward
+                .push(current);
         }
         self.navigate_to(target, window, cx);
     }
@@ -356,11 +396,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(target) = self.nav_forward.pop() else {
+        let Some(target) = self.active_session_mut().editor_area.nav_forward.pop() else {
             return;
         };
         if let Some(current) = self.current_nav_position(cx) {
-            self.nav_back.push(current);
+            self.active_session_mut().editor_area.nav_back.push(current);
         }
         self.navigate_to(target, window, cx);
     }
@@ -381,7 +421,13 @@ impl Workspace {
         }
         // Different file: open it (or just switch if already open), then land. open_file loads in the background, so
         // join it ourselves so we can reveal after completion.
-        if let Some(index) = self.tabs.iter().position(|tab| tab.path == path) {
+        if let Some(index) = self
+            .active_session_mut()
+            .editor_area
+            .tabs
+            .iter()
+            .position(|tab| tab.path == path)
+        {
             self.select_tab(index, window, cx);
             if let Some(editor) = self.active_editor() {
                 editor.update(cx, |view, cx| view.select_byte_range(offset..offset, cx));

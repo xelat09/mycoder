@@ -99,7 +99,7 @@ impl Workspace {
         self.report_settings_save(result, cx);
         self.persist_project_color(project_index);
         // The frame and caret in the search field of the terminal are also the same color (only for the terminal of that project).
-        if let Some(session) = self.project_sessions.sessions.get(project_index) {
+        if let Some(session) = self.project_sessions.session(project_index) {
             for dock in [session.terminal_dock.clone(), session.tests_dock.clone()] {
                 dock.update(cx, |dock, cx| dock.set_accent(color, cx));
             }
@@ -107,12 +107,14 @@ impl Workspace {
         // If active, spreads to accents such as caret of all panes (tab + split).
         // Since the rail/tab reads slot.color when rendering, follow it with notify (only the caret requires explicit propagation).
         if project_index == self.project_sessions.active {
-            let editors: Vec<Entity<EditorView>> = self
+            let session = self.active_session();
+            let editors: Vec<Entity<EditorView>> = session
+                .editor_area
                 .tabs
                 .iter()
                 .filter_map(|tab| tab.editor().cloned())
-                .chain(self.split_editor.clone())
-                .chain(std::iter::once(self.git_panel.read(cx).message.clone()))
+                .chain(session.editor_area.split_editor.clone())
+                .chain(std::iter::once(session.git_panel.read(cx).message.clone()))
                 .collect();
             for editor in editors {
                 editor.update(cx, |view, cx| view.set_accent(color, cx));
@@ -647,7 +649,7 @@ mod tests {
             Workspace::new(vec![project.clone()], Theme::dark(), None, cx)
         });
         workspace.update_in(cx, |workspace, _window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -718,7 +720,7 @@ mod tests {
             })
         };
         workspace.update_in(cx, |workspace, _window, _cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -747,7 +749,7 @@ mod tests {
                 )],
             )];
             let (items, rows) = workspace.build_switcher_items(&collected, cx);
-            workspace.picker_worktree_rows = rows;
+            workspace.active_session_mut().picker_worktree_rows = rows;
             let picker = workspace.overlays.picker.clone().expect("⌘O is open");
             picker.update(cx, |picker, cx| picker.set_items(items, cx));
         });
@@ -812,7 +814,7 @@ mod tests {
             Workspace::new(vec![project.clone()], Theme::dark(), None, cx)
         });
         workspace.update_in(cx, |workspace, _window, _cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -833,7 +835,7 @@ mod tests {
                         .with_match_detail()
                 })
                 .collect();
-            workspace.picker_open_rows = recents
+            workspace.active_session_mut().picker_open_rows = recents
                 .iter()
                 .map(|(_, path)| OpenRow::RecentLocal(PathBuf::from(path)))
                 .collect();

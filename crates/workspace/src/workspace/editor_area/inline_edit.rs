@@ -7,7 +7,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let terminal_focused = self.terminal_dock.read(cx).is_any_focused(window, cx);
+        let terminal_focused = self
+            .active_session_mut()
+            .terminal_dock
+            .read(cx)
+            .is_any_focused(window, cx);
         let target = if terminal_focused {
             InlineEditTarget::Terminal
         } else {
@@ -56,7 +60,7 @@ impl Workspace {
         };
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        self.inline_edit = Some(InlineEditState {
+        self.active_session_mut().editor_area.inline_edit = Some(InlineEditState {
             instruction: String::new(),
             focus,
             target,
@@ -69,7 +73,7 @@ impl Workspace {
     }
 
     pub(crate) fn close_inline_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(state) = self.inline_edit.take() else {
+        let Some(state) = self.active_session_mut().editor_area.inline_edit.take() else {
             return;
         };
         // Return focus to original location (editor/terminal).
@@ -81,7 +85,8 @@ impl Workspace {
                 }
             }
             InlineEditTarget::Terminal => {
-                self.terminal_dock
+                self.active_session_mut()
+                    .terminal_dock
                     .update(cx, |dock, cx| dock.focus_active_if_present(window, cx));
             }
         }
@@ -99,7 +104,7 @@ impl Workspace {
         let Some(handle) = window.window_handle().downcast::<Workspace>() else {
             return;
         };
-        let Some(state) = self.inline_edit.as_mut() else {
+        let Some(state) = self.active_session_mut().editor_area.inline_edit.as_mut() else {
             return;
         };
         if state.busy {
@@ -149,7 +154,12 @@ impl Workspace {
                 })
                 .await;
             let _ = handle.update(cx, |workspace, _window, cx| {
-                let Some(state) = workspace.inline_edit.as_mut() else {
+                let Some(state) = workspace
+                    .active_session_mut()
+                    .editor_area
+                    .inline_edit
+                    .as_mut()
+                else {
                     return; // Discard old results received after closing with Esc
                 };
                 if state.generation != generation {
@@ -169,11 +179,11 @@ impl Workspace {
     /// Apply suggestions. Editor = 1 Transaction Replacement (⌘Z returns at once, version mismatch is safely discarded).
     /// Terminal = Insert generated command into input line (leaving execution to user Enter).
     pub(crate) fn accept_inline_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(state) = self.inline_edit.take() else {
+        let Some(state) = self.active_session_mut().editor_area.inline_edit.take() else {
             return;
         };
         let Some(proposal) = state.proposal else {
-            self.inline_edit = Some(state); // If I don't have a proposal and am called, I won't do anything.
+            self.active_session_mut().editor_area.inline_edit = Some(state); // If I don't have a proposal and am called, I won't do anything.
             return;
         };
         match &state.target {
@@ -205,7 +215,8 @@ impl Workspace {
                 }
             }
             InlineEditTarget::Terminal => {
-                self.terminal_dock
+                self.active_session_mut()
+                    .terminal_dock
                     .update(cx, |dock, cx| dock.insert_text(&proposal, window, cx));
             }
         }
@@ -219,6 +230,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let has_proposal = self
+            .active_session_mut()
+            .editor_area
             .inline_edit
             .as_ref()
             .is_some_and(|state| state.proposal.is_some());
@@ -232,7 +245,7 @@ impl Workspace {
                 }
             }
             "backspace" => {
-                if let Some(state) = self.inline_edit.as_mut() {
+                if let Some(state) = self.active_session_mut().editor_area.inline_edit.as_mut() {
                     if state.proposal.is_some() {
                         // Editing while a proposal is shown means "fix the instruction and retry" = discard the proposal and return to input.
                         state.proposal = None;
@@ -252,7 +265,7 @@ impl Workspace {
                 if text.is_empty() || text.chars().any(char::is_control) {
                     return;
                 }
-                if let Some(state) = self.inline_edit.as_mut() {
+                if let Some(state) = self.active_session_mut().editor_area.inline_edit.as_mut() {
                     if state.proposal.is_some() {
                         state.proposal = None;
                     }
@@ -265,7 +278,7 @@ impl Workspace {
 
     /// The ⌘I overlay (input bar + status line + diff preview), centered at the top like rename.
     pub(crate) fn render_inline_edit(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let state = self.inline_edit.as_ref()?;
+        let state = self.active_session().editor_area.inline_edit.as_ref()?;
         let theme = self.theme.clone();
         let accent = self.accent();
         let display: SharedString = SharedString::from(state.instruction.clone());

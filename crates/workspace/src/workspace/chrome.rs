@@ -15,21 +15,24 @@ impl Workspace {
     ) {
         match event {
             settings::SettingsViewEvent::RunCommand { command, title } => {
-                self.chrome.pending_settings_command = Some((command.clone(), title.clone()));
+                self.queue_shell_effect(ShellEffect::OpenSettingsCommand {
+                    command: command.clone(),
+                    title: title.clone(),
+                });
                 cx.notify();
             }
             settings::SettingsViewEvent::OpenUrl(url) => self.open_url(url, cx),
             settings::SettingsViewEvent::PickShell => {
-                self.chrome.pending_shell_picker = true;
+                self.queue_shell_effect(ShellEffect::OpenShellPicker);
                 cx.notify();
             }
             settings::SettingsViewEvent::PickFont { key } => {
-                self.chrome.pending_font_picker = Some(key);
+                self.queue_shell_effect(ShellEffect::OpenFontPicker(key));
                 cx.notify();
             }
             settings::SettingsViewEvent::OnboardingCompleted => {
                 self.chrome.show_settings = false;
-                self.chrome.pending_first_thread = true;
+                self.queue_shell_effect(ShellEffect::OpenFirstThread);
                 self.celebrate_confetti(cx);
                 cx.notify();
             }
@@ -57,9 +60,9 @@ impl Workspace {
                 agent_panel::sound::play(cue, value, settings::get(cx).sound_volume);
             }
             settings::SettingsViewEvent::OpenSettingsJson => {
-                // A subscription has no Window, so send it at the end of the effect cycle (pending
+                // A subscription has no Window, so send it at the end of the effect cycle (queued
                 // shell effects).
-                self.chrome.pending_open_settings_json = true;
+                self.queue_shell_effect(ShellEffect::OpenSettingsJson);
                 cx.notify();
             }
             settings::SettingsViewEvent::SaveFailed(message) => {
@@ -207,7 +210,7 @@ impl Workspace {
         let accent = self.accent();
         let busy = self.git_is_busy(cx);
         let (ahead, behind, slug, detail_below, split_diff) = {
-            let panel = self.git_panel.read(cx);
+            let panel = self.active_session().git_panel.read(cx);
             let snapshot = panel.snapshot(cx);
             (
                 snapshot
@@ -301,8 +304,8 @@ impl Workspace {
         } else {
             "icons/rows-2.svg"
         };
-        let panel_for_dock = self.git_panel.clone();
-        let panel_for_split = self.git_panel.clone();
+        let panel_for_dock = self.active_session().git_panel.clone();
+        let panel_for_split = self.active_session().git_panel.clone();
 
         bar = bar
             .child(
@@ -608,7 +611,7 @@ impl Workspace {
     /// when stopped).
     pub(crate) fn render_beacons(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme.clone();
-        let beacons = self.agent_panel.read(cx).beacons();
+        let beacons = self.active_session().agent_panel.read(cx).beacons();
         div()
             .flex()
             .items_center()
@@ -819,7 +822,7 @@ impl Workspace {
         let theme = self.theme.clone();
         let accent = self.accent();
         let vertical = settings::get(cx).work_tabs_position == "left";
-        let is_active = self.agent_active;
+        let is_active = self.active_session().agent_active;
         div()
             .id("editor-tab-agent")
             .flex()
@@ -880,7 +883,7 @@ impl Workspace {
         let theme = self.theme.clone();
         let vertical = settings::get(cx).work_tabs_position == "left";
         let accent = self.accent();
-        let active_tab = self.active_tab;
+        let active_tab = self.active_session().editor_area.active_tab;
         // Only file tabs scroll. The permanent Agents tab stays fixed at the head of the row so it
         // cannot be scrolled out of view when many files are open (2026-12-13).
         let file_tabs = div()
@@ -894,7 +897,7 @@ impl Workspace {
             .when(vertical, |tabs| {
                 tabs.flex_col().w_full().overflow_y_scroll()
             })
-            .children(self.tabs.iter().enumerate().map(|(index, tab)| {
+            .children(self.active_session().editor_area.tabs.iter().enumerate().map(|(index, tab)| {
                 let is_active = index == active_tab;
                 let name = if tab.is_review() {
                     i18n::t!("review.tab_title")
@@ -910,7 +913,7 @@ impl Workspace {
                 let pinned = tab.pinned;
                 let preview = tab.preview;
                 // Color the tab name by git status too (same color passthrough as the tree).
-                let status = self.repository.status.get(&tab.path).copied();
+                let status = self.active_session().repository.status.get(&tab.path).copied();
                 let name_color = status
                     .map(|status| Self::git_tint(&theme, status))
                     .unwrap_or(theme.fg0);
@@ -1024,7 +1027,7 @@ impl Workspace {
                             if event.click_count == 2 {
                                 // Double-click = turn a preview into a normal tab (O26). Terminal
                                 // tabs are renamed just like in the bottom dock (O24).
-                                match this.tabs.get(index).and_then(EditorTab::terminal) {
+                                match this.active_session_mut().editor_area.tabs.get(index).and_then(EditorTab::terminal) {
                                     Some((terminal, _)) => {
                                         let terminal = terminal.clone();
                                         this.start_terminal_rename(terminal, cx);
@@ -1090,7 +1093,13 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         // A diff-review tab is not a file (Reveal in Finder / Copy Path are meaningless).
-        if self.tabs.get(index).is_none_or(EditorTab::is_review) {
+        if self
+            .active_session_mut()
+            .editor_area
+            .tabs
+            .get(index)
+            .is_none_or(EditorTab::is_review)
+        {
             return;
         }
         self.overlays.tab_menu = Some(TabMenuState { index, position });
@@ -1124,8 +1133,14 @@ impl Workspace {
         let menu = self.overlays.tab_menu.as_ref()?;
         let index = menu.index;
         let position = menu.position;
-        let path = self.tabs.get(index)?.path.clone();
-        let tab_count = self.tabs.len();
+        let path = self
+            .active_session()
+            .editor_area
+            .tabs
+            .get(index)?
+            .path
+            .clone();
+        let tab_count = self.active_session().editor_area.tabs.len();
         let (bg2, bg3, border, fg0, fg1) = (
             self.theme.bg2,
             self.theme.bg3,
@@ -1168,6 +1183,8 @@ impl Workspace {
 
         // Terminal tabs (O24): replace file actions with "Rename / Move to Bottom Dock".
         let terminal = self
+            .active_session()
+            .editor_area
             .tabs
             .get(index)?
             .terminal()
@@ -1280,7 +1297,13 @@ impl Workspace {
         }
         // Pin / unpin (O26). Don't show it for transient tabs (diff, change review), which aren't
         // saved in the window session.
-        if let Some(tab) = self.tabs.get(index).filter(|tab| !tab.transient) {
+        if let Some(tab) = self
+            .active_session()
+            .editor_area
+            .tabs
+            .get(index)
+            .filter(|tab| !tab.transient)
+        {
             let label = if tab.pinned {
                 i18n::t!("tabs.ctx_unpin")
             } else {
@@ -1559,7 +1582,7 @@ impl Workspace {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        let state = self.buffer_search.as_ref()?;
+        let state = self.active_session().editor_area.buffer_search.as_ref()?;
         let theme = self.theme.clone();
         let accent = self.accent();
         let show_replace = state.show_replace;
@@ -1685,7 +1708,7 @@ impl Workspace {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, _window, cx| {
-                            if let Some(state) = this.buffer_search.as_mut() {
+                            if let Some(state) = this.active_session_mut().editor_area.buffer_search.as_mut() {
                                 state.show_replace = !state.show_replace;
                                 if !state.show_replace {
                                     state.editing_replace = false;
@@ -1705,7 +1728,7 @@ impl Workspace {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _window, cx| {
-                        if let Some(state) = this.buffer_search.as_mut() {
+                        if let Some(state) = this.active_session_mut().editor_area.buffer_search.as_mut() {
                             state.editing_replace = false;
                         }
                         cx.notify();
@@ -1799,7 +1822,7 @@ impl Workspace {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, _window, cx| {
-                            if let Some(state) = this.buffer_search.as_mut() {
+                            if let Some(state) = this.active_session_mut().editor_area.buffer_search.as_mut() {
                                 state.editing_replace = true;
                             }
                             cx.notify();
@@ -1861,7 +1884,9 @@ impl Workspace {
                     cx.listener(|this, _, window, cx| {
                         cx.stop_propagation();
                         this.select_surface(SurfaceSelection::Editor);
-                        if let Some(state) = this.buffer_search.as_ref() {
+                        if let Some(state) =
+                            this.active_session_mut().editor_area.buffer_search.as_ref()
+                        {
                             let focus = state.focus.clone();
                             window.focus(&focus, cx);
                         }
@@ -1879,10 +1904,12 @@ impl Workspace {
     /// dock (in Chat mode the conversation itself is central, so don't draw it twice).
     /// Breadcrumbs (cursor position) are for the editor only.
     pub(crate) fn render_main_pane(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let agent_tab_active = self.agent_active && !self.chat_mode();
+        let agent_tab_active = self.active_session().agent_active && !self.chat_mode();
         let active = self
+            .active_session()
+            .editor_area
             .tabs
-            .get(self.active_tab)
+            .get(self.active_session().editor_area.active_tab)
             .map(|tab| (tab.editor().cloned(), tab.content_element()));
         if !agent_tab_active && active.is_none() {
             return div().flex_1().into_any_element();
@@ -2103,9 +2130,11 @@ impl Workspace {
         let shell = Some(host::command_then_shell(command, Some(&notes)));
         let title = (!title.is_empty()).then(|| title.to_string());
         self.chrome.show_bottom = true;
-        self.terminal_dock.update(cx, |dock, cx| {
-            dock.open_command(TerminalLaunch { cwd, shell }, title, window, cx)
-        });
+        self.active_session_mut()
+            .terminal_dock
+            .update(cx, |dock, cx| {
+                dock.open_command(TerminalLaunch { cwd, shell }, title, window, cx)
+            });
         cx.notify();
     }
 
@@ -2125,7 +2154,9 @@ impl Workspace {
             });
             let body = div().flex_1().min_h_0().child(view);
             // If the permanent Agents tab is selected, show the tab row even with zero files.
-            if self.tabs.is_empty() && !self.agent_active {
+            if self.active_session().editor_area.tabs.is_empty()
+                && !self.active_session().agent_active
+            {
                 body.into_any_element()
             } else {
                 // Even when settings open, **keep the open file tabs** (pressing a tab dismisses
@@ -2141,7 +2172,9 @@ impl Workspace {
                     .child(body)
                     .into_any_element()
             }
-        } else if self.tabs.is_empty() && !self.agent_active {
+        } else if self.active_session().editor_area.tabs.is_empty()
+            && !self.active_session().agent_active
+        {
             // First-launch onboarding (M13): the first four steps with key badges, so a user can
             // get started in ten minutes. While the permanent Agents tab is selected, show the tab
             // row + Agent panel instead of onboarding.
@@ -2230,7 +2263,7 @@ impl Workspace {
                 .min_h_0()
                 .child(self.render_main_pane(cx));
             // Right split pane (if present: divider + second item).
-            if let Some(split) = self.split_editor.clone() {
+            if let Some(split) = self.active_session().editor_area.split_editor.clone() {
                 panes = panes
                     .child(div().w(px(1.)).flex_none().bg(theme.border))
                     .child(self.render_split_pane(&split, cx));
@@ -2285,7 +2318,8 @@ impl Workspace {
                         }),
                     )
                     .child(
-                        self.agent_panel
+                        self.active_session()
+                            .agent_panel
                             .clone()
                             .cached(StyleRefinement::default().flex().flex_col().size_full()),
                     ),
@@ -2305,7 +2339,8 @@ impl Workspace {
             .flex_col()
             .child(self.render_bottom_resize_handle(cx))
             .child(
-                self.terminal_dock
+                self.active_session()
+                    .terminal_dock
                     .clone()
                     .cached(StyleRefinement::default().flex().flex_col().size_full()),
             )
@@ -2317,7 +2352,7 @@ impl Workspace {
         // colorless.
         let tint = self.frame_tint();
         let branch = self.active_slot().and_then(|slot| slot.branch.clone());
-        let change_count = self.repository.status.len();
+        let change_count = self.active_session().repository.status.len();
         let (cursor, language) = match self.active_editor() {
             Some(editor) => {
                 let view = editor.read(cx);
@@ -2427,7 +2462,7 @@ impl Workspace {
             })
             // Dot for a thread awaiting permission (M12-5, noticeable even in a background window).
             // Click to open the Agent panel.
-            .when_some(self.waiting_thread.clone(), |element, (name, color)| {
+            .when_some(self.active_session().waiting_thread.clone(), |element, (name, color)| {
                 element.child(
                     div()
                         .id("statusbar-waiting-thread")

@@ -159,10 +159,9 @@ impl Workspace {
     /// Tabs of all sessions in this window (rail projects and Chat).
     fn all_editor_tabs(&self) -> impl Iterator<Item = &EditorTab> {
         self.project_sessions
-            .sessions
-            .iter()
+            .sessions()
             .chain(self.project_sessions.chat.iter())
-            .flat_map(|session| session.tabs.iter())
+            .flat_map(|session| session.editor_area.tabs.iter())
     }
 }
 
@@ -226,7 +225,7 @@ mod tests {
             Workspace::new(vec![project.clone()], Theme::dark(), None, cx)
         });
         workspace.update_in(cx, |workspace, window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -249,6 +248,8 @@ mod tests {
     ) -> Entity<EditorView> {
         workspace.read_with(cx, |workspace, _| {
             workspace
+                .active_session()
+                .editor_area
                 .tabs
                 .iter()
                 .find(|tab| tab.path.ends_with(name))

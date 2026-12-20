@@ -118,46 +118,64 @@ impl Workspace {
         };
         // jdtls is downloaded once on a background thread, then this function runs again.
         if server.needs_install {
-            if self.lsp_install_task.is_some() {
+            if self
+                .active_session_mut()
+                .editor_area
+                .lsp_install_task
+                .is_some()
+            {
                 return;
             }
-            self.lsp_install_task = Some(cx.spawn(async move |workspace, cx| {
-                let result = cx
-                    .background_executor()
-                    .spawn(async { lang::lsp::install_jdtls() })
-                    .await;
-                match result {
-                    Ok(_) => {
-                        let _ = workspace.update(cx, |ws, cx| {
-                            ws.lsp_install_task = None;
-                            ws.ensure_lsp(cx);
-                        });
+            self.active_session_mut().editor_area.lsp_install_task =
+                Some(cx.spawn(async move |workspace, cx| {
+                    let result = cx
+                        .background_executor()
+                        .spawn(async { lang::lsp::install_jdtls() })
+                        .await;
+                    match result {
+                        Ok(_) => {
+                            let _ = workspace.update(cx, |ws, cx| {
+                                ws.active_session_mut().editor_area.lsp_install_task = None;
+                                ws.ensure_lsp(cx);
+                            });
+                        }
+                        Err(error) => {
+                            eprintln!("jdtls installation failed: {error:#}");
+                            let _ = workspace.update(cx, |ws, _cx| {
+                                ws.active_session_mut().editor_area.lsp_install_task = None
+                            });
+                        }
                     }
-                    Err(error) => {
-                        eprintln!("jdtls installation failed: {error:#}");
-                        let _ = workspace.update(cx, |ws, _cx| ws.lsp_install_task = None);
-                    }
-                }
-            }));
+                }));
             return;
         }
         // No need to reconnect for the same root and language.
-        if self.lsp.is_some()
-            && self.lsp_root.as_deref() == Some(root.as_path())
-            && self.lsp_language == Some(server.language_id)
+        if self.active_session_mut().editor_area.lsp.is_some()
+            && self.active_session_mut().editor_area.lsp_root.as_deref() == Some(root.as_path())
+            && self.active_session_mut().editor_area.lsp_language == Some(server.language_id)
         {
             return;
         }
         // Drop the old connection (kill on Drop).
-        self.lsp = None;
-        self._lsp_pump = None;
-        self.lsp_initialized = false;
-        self.lsp_sent_versions.clear();
-        self.diagnostics.clear();
-        self.search_panel = None;
-        self.workspace_symbol_cache.clear();
-        self.workspace_symbol_in_flight = false;
-        self.workspace_symbol_queued = None;
+        self.active_session_mut().editor_area.lsp = None;
+        self.active_session_mut().editor_area._lsp_pump = None;
+        self.active_session_mut().editor_area.lsp_initialized = false;
+        self.active_session_mut()
+            .editor_area
+            .lsp_sent_versions
+            .clear();
+        self.active_session_mut().editor_area.diagnostics.clear();
+        self.active_session_mut().search_panel = None;
+        self.active_session_mut()
+            .editor_area
+            .workspace_symbol_cache
+            .clear();
+        self.active_session_mut()
+            .editor_area
+            .workspace_symbol_in_flight = false;
+        self.active_session_mut()
+            .editor_area
+            .workspace_symbol_queued = None;
         let (client, notifications) = match lang::lsp::LspClient::new_on(
             worktree.host().clone(),
             &server.command,
@@ -172,69 +190,74 @@ impl Workspace {
             }
         };
         let init_rx = client.initialize_request(&root);
-        self.lsp = Some(client);
-        self.lsp_root = Some(root);
-        self.lsp_language = Some(server.language_id);
+        self.active_session_mut().editor_area.lsp = Some(client);
+        self.active_session_mut().editor_area.lsp_root = Some(root);
+        self.active_session_mut().editor_area.lsp_language = Some(server.language_id);
         // Pump: initialize response -> initialized + didOpen for the current file -> publishDiagnostics.
-        self._lsp_pump = Some(cx.spawn(async move |workspace, cx| {
-            // Read the didChange sync kind from capabilities (2 = incremental).
-            let incremental = match init_rx.await {
-                Ok(Ok(value)) => {
-                    let sync = value.pointer("/capabilities/textDocumentSync");
-                    let kind = sync.and_then(|sync| sync.as_u64()).or_else(|| {
-                        sync.and_then(|sync| sync.pointer("/change"))
-                            .and_then(|c| c.as_u64())
-                    });
-                    kind == Some(2)
-                }
-                _ => false,
-            };
-            if workspace
-                .update(cx, |ws, cx| {
-                    ws.lsp_incremental_sync = incremental;
-                    ws.on_lsp_initialized(cx)
-                })
-                .is_err()
-            {
-                return;
-            }
-            let mut notifications = notifications;
-            while let Some((method, params)) = notifications.next().await {
-                if method == "textDocument/publishDiagnostics"
-                    && workspace
-                        .update(cx, |ws, cx| ws.on_diagnostics(params, cx))
-                        .is_err()
+        self.active_session_mut().editor_area._lsp_pump =
+            Some(cx.spawn(async move |workspace, cx| {
+                // Read the didChange sync kind from capabilities (2 = incremental).
+                let incremental = match init_rx.await {
+                    Ok(Ok(value)) => {
+                        let sync = value.pointer("/capabilities/textDocumentSync");
+                        let kind = sync.and_then(|sync| sync.as_u64()).or_else(|| {
+                            sync.and_then(|sync| sync.pointer("/change"))
+                                .and_then(|c| c.as_u64())
+                        });
+                        kind == Some(2)
+                    }
+                    _ => false,
+                };
+                if workspace
+                    .update(cx, |ws, cx| {
+                        ws.active_session_mut().editor_area.lsp_incremental_sync = incremental;
+                        ws.on_lsp_initialized(cx)
+                    })
+                    .is_err()
                 {
-                    break;
+                    return;
                 }
-            }
-        }));
+                let mut notifications = notifications;
+                while let Some((method, params)) = notifications.next().await {
+                    if method == "textDocument/publishDiagnostics"
+                        && workspace
+                            .update(cx, |ws, cx| ws.on_diagnostics(params, cx))
+                            .is_err()
+                    {
+                        break;
+                    }
+                }
+            }));
     }
 
     /// Stop language servers for all sessions (`LspClient`'s Drop kills and waits). Called at shutdown.
     /// Don't rely on stdin EOF to stop them: if rust-analyzer's stdin closes before the initialize handshake completes,
     /// it keeps running forever (confirmed 2026-10-02).
     pub(crate) fn stop_language_servers(&mut self) {
-        let project_sessions = &mut self.project_sessions;
-        for session in project_sessions
-            .sessions
-            .iter_mut()
-            .chain(project_sessions.chat.as_mut())
-        {
+        for session in self.project_sessions.sessions_mut() {
             session.editor_area._lsp_pump = None;
             session.editor_area.lsp = None;
+        }
+        if let Some(chat) = self.project_sessions.chat.as_mut() {
+            chat.editor_area._lsp_pump = None;
+            chat.editor_area.lsp = None;
         }
     }
 
     /// After the initialize response: send `initialized`, didOpen the active file, and
     /// answer a workspace-symbol picker that was waiting for the server.
     pub(crate) fn on_lsp_initialized(&mut self, cx: &mut Context<Self>) {
-        self.lsp_initialized = true;
-        if let Some(lsp) = &self.lsp {
+        self.active_session_mut().editor_area.lsp_initialized = true;
+        if let Some(lsp) = &self.active_session_mut().editor_area.lsp {
             lsp.initialized();
         }
         self.lsp_did_open_active(cx);
-        if std::mem::take(&mut self.workspace_symbols_pending) {
+        if std::mem::take(
+            &mut self
+                .active_session_mut()
+                .editor_area
+                .workspace_symbols_pending,
+        ) {
             self.refresh_workspace_symbols(cx, None, false);
         }
     }
@@ -249,7 +272,10 @@ impl Workspace {
             match view.buffer().path() {
                 // Open only when a running server handles the language.
                 Some(path) => language_server_for(path)
-                    .filter(|server| self.lsp_language == Some(server.language_id))
+                    .filter(|server| {
+                        self.active_session_mut().editor_area.lsp_language
+                            == Some(server.language_id)
+                    })
                     .map(|server| {
                         (
                             path.to_path_buf(),
@@ -264,11 +290,20 @@ impl Workspace {
         if let Some((path, language_id, version, text)) = info {
             // Switching back to an unchanged file must not re-send didOpen: jdtls
             // revalidates the whole file on every open and burns CPU for no reason.
-            if self.lsp_sent_versions.get(&path) == Some(&version) {
+            if self
+                .active_session_mut()
+                .editor_area
+                .lsp_sent_versions
+                .get(&path)
+                == Some(&version)
+            {
                 return;
             }
-            self.lsp_sent_versions.insert(path.clone(), version);
-            if let Some(lsp) = &self.lsp {
+            self.active_session_mut()
+                .editor_area
+                .lsp_sent_versions
+                .insert(path.clone(), version);
+            if let Some(lsp) = &self.active_session_mut().editor_area.lsp {
                 lsp.did_open(&path, language_id, version as i32, &text);
             }
         }
@@ -276,15 +311,20 @@ impl Workspace {
 
     /// On tab close, send didClose and remove the sent-version record (only for running-server languages).
     pub(crate) fn lsp_did_close(&mut self, path: &Path) {
-        self.lsp_sent_versions.remove(path);
-        if !self.lsp_initialized {
+        self.active_session_mut()
+            .editor_area
+            .lsp_sent_versions
+            .remove(path);
+        if !self.active_session_mut().editor_area.lsp_initialized {
             return;
         }
         let closes = language_server_for(path)
-            .map(|server| self.lsp_language == Some(server.language_id))
+            .map(|server| {
+                self.active_session_mut().editor_area.lsp_language == Some(server.language_id)
+            })
             .unwrap_or(false);
         if closes {
-            if let Some(lsp) = &self.lsp {
+            if let Some(lsp) = &self.active_session_mut().editor_area.lsp {
                 lsp.did_close(path);
             }
         }
@@ -310,9 +350,15 @@ impl Workspace {
         };
         if raw_uri.as_deref() == Some(parsed.uri.as_str()) {
             if raw.as_array().map(|array| array.is_empty()).unwrap_or(true) {
-                self.raw_diagnostics.remove(&path);
+                self.active_session_mut()
+                    .editor_area
+                    .raw_diagnostics
+                    .remove(&path);
             } else {
-                self.raw_diagnostics.insert(path.clone(), raw);
+                self.active_session_mut()
+                    .editor_area
+                    .raw_diagnostics
+                    .insert(path.clone(), raw);
             }
         }
         let entries: Vec<(u32, lang::lsp::Severity)> = parsed
@@ -327,9 +373,15 @@ impl Workspace {
             .collect();
         // An empty vec clears all diagnostics for that file (replace semantics).
         if entries.is_empty() {
-            self.diagnostics.remove(&path);
+            self.active_session_mut()
+                .editor_area
+                .diagnostics
+                .remove(&path);
         } else {
-            self.diagnostics.insert(path, entries);
+            self.active_session_mut()
+                .editor_area
+                .diagnostics
+                .insert(path, entries);
         }
         self.push_active_diagnostics(cx);
         cx.notify();
@@ -342,7 +394,13 @@ impl Workspace {
         };
         let path = editor.read(cx).buffer().path().map(Path::to_path_buf);
         let diagnostics = path
-            .and_then(|path| self.diagnostics.get(&path).cloned())
+            .and_then(|path| {
+                self.active_session()
+                    .editor_area
+                    .diagnostics
+                    .get(&path)
+                    .cloned()
+            })
             .unwrap_or_default();
         editor.update(cx, |view, cx| view.set_diagnostics(diagnostics, cx));
     }
@@ -367,8 +425,14 @@ impl Workspace {
                 side_preview: view.side_preview(),
             }
         };
-        if self.shell_paint_key.as_ref() != Some(&key) {
-            self.shell_paint_key = Some(key);
+        if self
+            .active_session_mut()
+            .editor_area
+            .shell_paint_key
+            .as_ref()
+            != Some(&key)
+        {
+            self.active_session_mut().editor_area.shell_paint_key = Some(key);
             cx.notify();
         }
         // Hot exit: schedule a snapshot **only when the buffer version changes**.
@@ -382,8 +446,17 @@ impl Workspace {
                 )
             };
             if let Some(path) = path {
-                if self.hot_exit_versions.get(&path) != Some(&version) {
-                    self.hot_exit_versions.insert(path, version);
+                if self
+                    .active_session_mut()
+                    .editor_area
+                    .hot_exit_versions
+                    .get(&path)
+                    != Some(&version)
+                {
+                    self.active_session_mut()
+                        .editor_area
+                        .hot_exit_versions
+                        .insert(path, version);
                     // Turn a preview tab into a normal tab once editing starts (O26).
                     self.keep_edited_preview(&editor, cx);
                     self.schedule_hot_exit_snapshot(cx);
@@ -398,14 +471,18 @@ impl Workspace {
         self.schedule_blame(&editor, cx);
         // If ⌘F is open, keep matches in sync with edits in the active editor
         // (the version guard skips blink/focus notifications and prevents re-entry).
-        if self.buffer_search.is_some()
+        if self
+            .active_session_mut()
+            .editor_area
+            .buffer_search
+            .is_some()
             && self.active_editor().is_some_and(|active| active == editor)
         {
             self.refresh_buffer_search(false, cx);
         }
         // Don't send didChange before initialize + didOpen (otherwise rust-analyzer fails with "before initialized").
         // observe also fires on focus/blink notifications, so send only when the version changes.
-        if !self.lsp_initialized {
+        if !self.active_session_mut().editor_area.lsp_initialized {
             return;
         }
         // Single edit + server advertises Incremental → send a range diff (M11-8).
@@ -425,10 +502,19 @@ impl Workspace {
                 .path()
                 .filter(|path| language_server_for(path).is_some())
                 // Compare against the "sent version" per file (so colliding version numbers across tabs don't cause false skips).
-                .filter(|path| self.lsp_sent_versions.get(*path) != Some(&version))
+                .filter(|path| {
+                    self.active_session_mut()
+                        .editor_area
+                        .lsp_sent_versions
+                        .get(*path)
+                        != Some(&version)
+                })
                 .map(|path| {
                     let change = match view.buffer().last_change() {
-                        Some(edits) if edits.len() == 1 && self.lsp_incremental_sync => {
+                        Some(edits)
+                            if edits.len() == 1
+                                && self.active_session_mut().editor_area.lsp_incremental_sync =>
+                        {
                             let (start, old, new) = (&edits[0].0, &edits[0].1, &edits[0].2);
                             // Up to `start`, before and after the edit are identical, so UTF-16 positions can be taken from the current buffer.
                             let (start_line, start_character) =
@@ -455,8 +541,11 @@ impl Workspace {
                 })
         };
         if let Some((path, version, change)) = info {
-            self.lsp_sent_versions.insert(path.clone(), version);
-            if let Some(lsp) = &self.lsp {
+            self.active_session_mut()
+                .editor_area
+                .lsp_sent_versions
+                .insert(path.clone(), version);
+            if let Some(lsp) = &self.active_session_mut().editor_area.lsp {
                 match change {
                     Change::Incremental { start, end, text } => lsp.did_change_incremental(
                         &path,
@@ -481,7 +570,7 @@ impl Workspace {
         let Some(path) = editor.read(cx).buffer().path().map(Path::to_path_buf) else {
             return (0, 0);
         };
-        let Some(entries) = self.diagnostics.get(&path) else {
+        let Some(entries) = self.active_session().editor_area.diagnostics.get(&path) else {
             return (0, 0);
         };
         let errors = entries
@@ -521,7 +610,7 @@ impl Workspace {
         let Some((path, line, character)) = info else {
             return;
         };
-        let Some(lsp) = &self.lsp else {
+        let Some(lsp) = &self.active_session_mut().editor_area.lsp else {
             return;
         };
         let receiver = lsp.definition(&path, line, character);
@@ -574,7 +663,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.completion_suppressed_word = None;
+        self.active_session_mut()
+            .editor_area
+            .completion_suppressed_word = None;
         self.request_completion(window, cx);
     }
 
@@ -601,9 +692,13 @@ impl Workspace {
         let Some((path, line, character, position)) = info else {
             return;
         };
-        self.completion_generation = self.completion_generation.wrapping_add(1);
-        let generation = self.completion_generation;
-        let Some(lsp) = &self.lsp else {
+        self.active_session_mut().editor_area.completion_generation = self
+            .active_session_mut()
+            .editor_area
+            .completion_generation
+            .wrapping_add(1);
+        let generation = self.active_session_mut().editor_area.completion_generation;
+        let Some(lsp) = &self.active_session_mut().editor_area.lsp else {
             return;
         };
         let receiver = lsp.completion(&path, line, character);
@@ -612,7 +707,12 @@ impl Workspace {
                 return;
             };
             let _ = handle.update(cx, |workspace, window, cx| {
-                if workspace.completion_generation == generation {
+                if workspace
+                    .active_session_mut()
+                    .editor_area
+                    .completion_generation
+                    == generation
+                {
                     workspace.show_completion(&value, position, window, cx)
                 }
             });
@@ -660,12 +760,18 @@ impl Workspace {
             return;
         }
         window.focus(&state.focus, cx);
-        self.completion = Some(state);
+        self.active_session_mut().editor_area.completion = Some(state);
         cx.notify();
     }
 
     pub(crate) fn close_completion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.completion.take().is_none() {
+        if self
+            .active_session_mut()
+            .editor_area
+            .completion
+            .take()
+            .is_none()
+        {
             return;
         }
         if let Some(editor) = self.active_editor() {
@@ -676,7 +782,7 @@ impl Workspace {
     }
 
     pub(crate) fn move_completion_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
-        if let Some(state) = self.completion.as_mut() {
+        if let Some(state) = self.active_session_mut().editor_area.completion.as_mut() {
             let len = state.filtered().len() as isize;
             if len == 0 {
                 return;
@@ -687,14 +793,19 @@ impl Workspace {
     }
 
     pub(crate) fn confirm_completion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let insert = self.completion.as_ref().and_then(|state| {
-            let filtered = state.filtered();
-            filtered
-                .get(state.selected)
-                .and_then(|&index| state.items.get(index))
-                .map(|item| (item.insert_text.clone(), item.caret, state.slash))
-        });
-        self.completion = None;
+        let insert = self
+            .active_session_mut()
+            .editor_area
+            .completion
+            .as_ref()
+            .and_then(|state| {
+                let filtered = state.filtered();
+                filtered
+                    .get(state.selected)
+                    .and_then(|&index| state.items.get(index))
+                    .map(|item| (item.insert_text.clone(), item.caret, state.slash))
+            });
+        self.active_session_mut().editor_area.completion = None;
         if let Some(editor) = self.active_editor() {
             let handle = editor.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
@@ -740,7 +851,7 @@ impl Workspace {
             slash: true,
         };
         window.focus(&state.focus, cx);
-        self.completion = Some(state);
+        self.active_session_mut().editor_area.completion = Some(state);
         cx.notify();
     }
 
@@ -753,7 +864,9 @@ impl Workspace {
         match event.keystroke.key.as_str() {
             "escape" => {
                 // Esc = don't auto-show again while continuing the same word (remember the word-start offset).
-                self.completion_suppressed_word = self
+                self.active_session_mut()
+                    .editor_area
+                    .completion_suppressed_word = self
                     .active_editor()
                     .map(|editor| editor.read(cx).identifier_prefix_at_caret().0);
                 self.close_completion(window, cx);
@@ -766,7 +879,7 @@ impl Workspace {
                 if let Some(editor) = self.active_editor() {
                     editor.update(cx, |view, cx| view.delete_backward_char(cx));
                 }
-                let emptied = match self.completion.as_mut() {
+                let emptied = match self.active_session_mut().editor_area.completion.as_mut() {
                     Some(state) if !state.prefix.is_empty() => {
                         state.prefix.pop();
                         state.selected = 0;
@@ -830,13 +943,16 @@ impl Workspace {
                 .filter(|path| language_server_for(path).is_some())
                 .map(Path::to_path_buf)
         };
-        let (Some(path), true) = (formattable, self.lsp_initialized) else {
+        let (Some(path), true) = (
+            formattable,
+            self.active_session_mut().editor_area.lsp_initialized,
+        ) else {
             if save_after {
                 editor.update(cx, |view, cx| view.save_now(cx));
             }
             return;
         };
-        let Some(lsp) = &self.lsp else {
+        let Some(lsp) = &self.active_session_mut().editor_area.lsp else {
             if save_after {
                 editor.update(cx, |view, cx| view.save_now(cx));
             }
@@ -915,7 +1031,7 @@ impl Workspace {
                 .path()
                 .filter(|path| language_server_for(path).is_some())
                 .is_none()
-                || !self.lsp_initialized
+                || !self.active_session_mut().editor_area.lsp_initialized
             {
                 return;
             }
@@ -936,12 +1052,18 @@ impl Workspace {
         }
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        self.rename_input = Some((seed, focus));
+        self.active_session_mut().editor_area.rename_input = Some((seed, focus));
         cx.notify();
     }
 
     pub(crate) fn close_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.rename_input.take().is_some() {
+        if self
+            .active_session_mut()
+            .editor_area
+            .rename_input
+            .take()
+            .is_some()
+        {
             if let Some(editor) = self.active_editor() {
                 let handle = editor.read(cx).focus_handle(cx);
                 window.focus(&handle, cx);
@@ -960,6 +1082,8 @@ impl Workspace {
             "escape" => self.close_rename(window, cx),
             "enter" => {
                 let new_name = self
+                    .active_session_mut()
+                    .editor_area
                     .rename_input
                     .as_ref()
                     .map(|(value, _)| value.trim().to_string())
@@ -970,7 +1094,9 @@ impl Workspace {
                 }
             }
             "backspace" => {
-                if let Some((value, _)) = self.rename_input.as_mut() {
+                if let Some((value, _)) =
+                    self.active_session_mut().editor_area.rename_input.as_mut()
+                {
                     value.pop();
                     cx.notify();
                 }
@@ -986,7 +1112,9 @@ impl Workspace {
                 if text.is_empty() || text.chars().any(char::is_control) {
                     return;
                 }
-                if let Some((value, _)) = self.rename_input.as_mut() {
+                if let Some((value, _)) =
+                    self.active_session_mut().editor_area.rename_input.as_mut()
+                {
                     value.push_str(text);
                     cx.notify();
                 }
@@ -1013,7 +1141,7 @@ impl Workspace {
             let (line, character) = view.cursor_lsp_position();
             (path, line, character)
         };
-        let Some(lsp) = &self.lsp else {
+        let Some(lsp) = &self.active_session_mut().editor_area.lsp else {
             return;
         };
         let Some(handle) = window.window_handle().downcast::<Workspace>() else {
@@ -1048,6 +1176,8 @@ impl Workspace {
             let path = file_edits.path;
             let edits = file_edits.edits;
             if let Some(editor) = self
+                .active_session_mut()
+                .editor_area
                 .tabs
                 .iter()
                 .find(|tab| tab.path == path)
@@ -1138,7 +1268,7 @@ impl Workspace {
 
     /// F2 mini input (near the caret would need coordinates, so v1 places it at the top center, like ⌃G).
     pub(crate) fn render_rename_input(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let (value, focus) = self.rename_input.as_ref()?;
+        let (value, focus) = self.active_session().editor_area.rename_input.as_ref()?;
         let theme = self.theme.clone();
         let accent = self.accent();
         let display: SharedString = SharedString::from(value.clone());
@@ -1221,7 +1351,7 @@ mod tests {
             Workspace::new(vec![root.clone()], Theme::dark(), None, cx)
         });
         workspace.update_in(cx, |workspace, window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -1238,7 +1368,12 @@ mod tests {
 
         type_text("/", cx);
         workspace.update_in(cx, |workspace, _window, _cx| {
-            let state = workspace.completion.as_ref().expect("slash menu");
+            let state = workspace
+                .active_session_mut()
+                .editor_area
+                .completion
+                .as_ref()
+                .expect("slash menu");
             assert!(state.slash);
             assert_eq!(state.filtered().len(), MARKDOWN_SLASH_COMMANDS.len());
         });
@@ -1247,6 +1382,8 @@ mod tests {
         type_text("o", cx);
         workspace.update_in(cx, |workspace, window, cx| {
             let state = workspace
+                .active_session_mut()
+                .editor_area
                 .completion
                 .as_ref()
                 .expect("stays open while filtering");
@@ -1275,13 +1412,27 @@ mod tests {
         type_text("rust\nsee a", cx);
         type_text("/", cx);
         workspace.update_in(cx, |workspace, window, cx| {
-            assert!(workspace.completion.is_none(), "mid-line");
+            assert!(
+                workspace
+                    .active_session_mut()
+                    .editor_area
+                    .completion
+                    .is_none(),
+                "mid-line"
+            );
             workspace.open_file(root.join("main.rs"), window, cx);
         });
         cx.run_until_parked();
         type_text("/", cx);
         workspace.update_in(cx, |workspace, _window, _cx| {
-            assert!(workspace.completion.is_none(), "Markdown only");
+            assert!(
+                workspace
+                    .active_session_mut()
+                    .editor_area
+                    .completion
+                    .is_none(),
+                "Markdown only"
+            );
         });
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -1309,11 +1460,11 @@ mod tests {
         let (client, _notifications) =
             lang::lsp::LspClient::new(Path::new("sh"), &["-c", &script], &root).unwrap();
         workspace.update(cx, |workspace, _cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
-            workspace.lsp = Some(client);
+            workspace.active_session_mut().editor_area.lsp = Some(client);
         });
         let mut pid = None;
         for _ in 0..500 {
@@ -1332,7 +1483,9 @@ mod tests {
 
         cx.cx.quit();
 
-        let released = workspace.read_with(cx, |workspace, _cx| workspace.lsp.is_none());
+        let released = workspace.read_with(cx, |workspace, _cx| {
+            workspace.active_session().editor_area.lsp.is_none()
+        });
         assert!(released, "shutdown didn't release the LspClient");
         assert!(
             !alive(pid),

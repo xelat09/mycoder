@@ -591,7 +591,7 @@ mod tests {
             Workspace::new(vec![project.clone()], Theme::dark(), None, cx)
         });
         workspace.update_in(cx, |workspace, window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }

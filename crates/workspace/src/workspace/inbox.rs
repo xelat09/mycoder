@@ -207,8 +207,7 @@ impl Workspace {
         }
         let panels: Vec<_> = self
             .project_sessions
-            .sessions
-            .iter()
+            .sessions()
             .flat_map(|session| session.fleet_agents.iter().cloned())
             .chain(self.chat_panel())
             .collect();
@@ -539,7 +538,9 @@ mod tests {
         let (workspace, cx) = cx.add_window_view(|_window, cx| {
             Workspace::new(vec![project.clone()], Theme::dark(), None, cx)
         });
-        let panel = workspace.read_with(cx, |workspace, _| workspace.agent_panel.clone());
+        let panel = workspace.read_with(cx, |workspace, _| {
+            workspace.active_session().agent_panel.clone()
+        });
         panel.update(cx, |panel, cx| {
             panel.new_thread(cx);
             panel.new_thread(cx);
@@ -604,7 +605,9 @@ mod tests {
         let (workspace, cx) = cx.add_window_view(|_window, cx| {
             Workspace::new(vec![project.clone()], Theme::dark(), None, cx)
         });
-        let panel = workspace.read_with(cx, |workspace, _| workspace.agent_panel.clone());
+        let panel = workspace.read_with(cx, |workspace, _| {
+            workspace.active_session().agent_panel.clone()
+        });
         if panel.read_with(cx, |panel, _| panel.thread_id(0)).is_none() {
             panel.update(cx, |panel, cx| panel.new_thread(cx));
         }
@@ -675,7 +678,9 @@ mod tests {
         let (workspace, cx) = cx.add_window_view(|_window, cx| {
             Workspace::new(vec![project.clone()], Theme::dark(), None, cx)
         });
-        let panel = workspace.read_with(cx, |workspace, _| workspace.agent_panel.clone());
+        let panel = workspace.read_with(cx, |workspace, _| {
+            workspace.active_session().agent_panel.clone()
+        });
         panel.update(cx, |panel, cx| {
             panel.new_thread(cx);
             panel.new_thread(cx);

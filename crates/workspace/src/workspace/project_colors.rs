@@ -48,11 +48,14 @@ pub(crate) fn assign_free_colors(pinned: &[Option<Hsla>]) -> Vec<Hsla> {
         .collect()
 }
 
-/// Resolve colors for all slots when building a window and bake the decided colors into the DB
-/// (once before creating the session; accent colors of things like TodoPanel are initialized from
-/// `slot.color`, so they must be settled first). The DB is read in one batch and only rows whose
-/// values changed are written.
-pub(crate) fn resolve_project_colors(projects: &mut [ProjectSlot], storage: &storage::Storage) {
+/// Resolve colors for all opened projects when building a window and bake the decided colors into
+/// the DB (once before creating the sessions; accent colors of things like TodoPanel are initialized
+/// from the slot color, so they must be settled first). The DB is read in one batch and only rows
+/// whose values changed are written. `None` when the DB read failed (keep the tentative colors).
+pub(crate) fn resolve_project_colors(
+    projects: &[(Rc<Worktree>, ProjectIdentity)],
+    storage: &storage::Storage,
+) -> Option<Vec<Hsla>> {
     let stored: HashMap<(String, String), u32> = match storage.load_project_colors() {
         Ok(rows) => rows
             .into_iter()
@@ -60,18 +63,18 @@ pub(crate) fn resolve_project_colors(projects: &mut [ProjectSlot], storage: &sto
             .collect(),
         Err(error) => {
             eprintln!("could not read project colors (assigning by order this time): {error:#}");
-            return;
+            return None;
         }
     };
     let keys: Vec<(String, String)> = projects
         .iter()
-        .map(|slot| project_color_key(&slot.worktree))
+        .map(|(worktree, _)| project_color_key(worktree))
         .collect();
     let pinned: Vec<Option<Hsla>> = projects
         .iter()
         .zip(&keys)
-        .map(|(slot, key)| {
-            slot.identity_color.or_else(|| {
+        .map(|((_, identity), key)| {
+            identity.color.or_else(|| {
                 stored
                     .get(key)
                     .map(|&value| theme_core::color_from_hex(value))
@@ -79,15 +82,15 @@ pub(crate) fn resolve_project_colors(projects: &mut [ProjectSlot], storage: &sto
         })
         .collect();
     let colors = assign_free_colors(&pinned);
-    for ((slot, key), color) in projects.iter_mut().zip(keys).zip(colors) {
-        slot.color = color;
-        let value = theme_core::hex_from_color(color);
-        if stored.get(&key) != Some(&value) {
+    for (key, color) in keys.iter().zip(&colors) {
+        let value = theme_core::hex_from_color(*color);
+        if stored.get(key) != Some(&value) {
             if let Err(error) = storage.set_project_color(&key.0, &key.1, value) {
                 eprintln!("could not save project color: {error:#}");
             }
         }
     }
+    Some(colors)
 }
 
 impl Workspace {
@@ -192,7 +195,7 @@ mod tests {
             Workspace::new(roots, Theme::dark(), Some(persistence), cx)
         });
         let colors = workspace.update_in(cx, |workspace, _window, _cx| {
-            for session in workspace.project_sessions.sessions.iter_mut() {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }

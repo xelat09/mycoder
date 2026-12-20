@@ -298,7 +298,7 @@ impl Workspace {
                 cx,
             )
         });
-        if self.terminal_dock == dock {
+        if self.active_session_mut().terminal_dock == dock {
             self.chrome.show_bottom = true;
         }
         cx.notify();
@@ -444,11 +444,11 @@ mod tests {
             Workspace::new(vec![root.clone()], Theme::dark(), None, cx)
         });
         workspace.update_in(cx, |workspace, _window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
-            workspace.chrome.pending_shell_picker = true;
+            workspace.queue_shell_effect(ShellEffect::OpenShellPicker);
             cx.notify();
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -511,11 +511,11 @@ mod tests {
             Workspace::new(vec![root.clone()], Theme::dark(), None, cx)
         });
         workspace.update_in(cx, |workspace, window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
-            let dock = workspace.terminal_dock.clone();
+            let dock = workspace.active_session_mut().terminal_dock.clone();
             dock.update(cx, |dock, _cx| dock.use_test_terminals());
             let fish = ShellChoice {
                 kind: ShellKind::Path,

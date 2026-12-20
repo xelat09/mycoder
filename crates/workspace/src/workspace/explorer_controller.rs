@@ -3,15 +3,15 @@ use project::file_operations::{FileOperation, UndoError};
 
 impl Workspace {
     pub(crate) fn explorer_mode(&self, cx: &App) -> ExplorerView {
-        self.explorer.read(cx).view()
+        self.active_session().explorer.read(cx).view()
     }
 
     pub(crate) fn explorer_naming(&self, cx: &App) -> Option<ExplorerNaming> {
-        self.explorer.read(cx).naming()
+        self.active_session().explorer.read(cx).naming()
     }
 
     pub(crate) fn explorer_context_menu(&self, cx: &App) -> Option<ExplorerContextMenu> {
-        self.explorer.read(cx).context_menu()
+        self.active_session().explorer.read(cx).context_menu()
     }
 
     /// Focus the Explorer (so ⌘Z undoes file operations, H30). During inline naming
@@ -38,7 +38,13 @@ impl Workspace {
         if self.explorer_naming(cx).is_some() {
             return; // naming handles Escape itself (`on_naming_key_down`)
         }
-        if self.explorer.read(cx).discard_confirm().is_some() {
+        if self
+            .active_session_mut()
+            .explorer
+            .read(cx)
+            .discard_confirm()
+            .is_some()
+        {
             self.cancel_discard(cx);
         } else if self.explorer_context_menu(cx).is_some() {
             self.hide_context_menu(cx);
@@ -93,9 +99,14 @@ impl Workspace {
                 FileOperation::Trashed { .. } => None,
             })
             .collect();
-        let dirty = self.tabs.iter().find(|tab| {
-            vanishing.iter().any(|path| tab.path.starts_with(path)) && tab.is_dirty(cx)
-        });
+        let dirty = self
+            .active_session_mut()
+            .editor_area
+            .tabs
+            .iter()
+            .find(|tab| {
+                vanishing.iter().any(|path| tab.path.starts_with(path)) && tab.is_dirty(cx)
+            });
         if let Some(tab) = dirty {
             let message = i18n::t!("explorer.undo_dirty", "name" => file_label(&tab.path));
             if let Some(slot) = self.project_sessions.slot_mut(active) {
@@ -105,6 +116,8 @@ impl Workspace {
             return;
         }
         while let Some(index) = self
+            .active_session_mut()
+            .editor_area
             .tabs
             .iter()
             .position(|tab| vanishing.iter().any(|path| tab.path.starts_with(path)))
@@ -167,7 +180,8 @@ impl Workspace {
     /// Switch the Explorer's display mode (bottom-left switcher).
     /// Column view needs width, so widen it if narrow (the user can drag to adjust afterwards).
     pub(crate) fn set_explorer_view(&mut self, view: ExplorerView, cx: &mut Context<Self>) {
-        self.explorer
+        self.active_session_mut()
+            .explorer
             .update(cx, |explorer, cx| explorer.set_view(view, cx));
         if view == ExplorerView::Columns && self.chrome.explorer_width < 440.0 {
             self.chrome.explorer_width = 440.0;
@@ -190,9 +204,11 @@ impl Workspace {
         }
         self.refresh_active_explorer(cx);
         if outside && self.explorer_mode(cx) == ExplorerView::Tree {
-            self.explorer.update(cx, |explorer, cx| {
-                explorer.set_view(ExplorerView::Columns, cx)
-            });
+            self.active_session_mut()
+                .explorer
+                .update(cx, |explorer, cx| {
+                    explorer.set_view(ExplorerView::Columns, cx)
+                });
         }
         cx.notify();
     }
@@ -205,17 +221,19 @@ impl Workspace {
         position: Point<gpui::Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.explorer.update(cx, |explorer, cx| {
-            explorer.show_context_menu(
-                ExplorerContextMenu {
-                    path,
-                    is_dir,
-                    background: false,
-                    position,
-                },
-                cx,
-            )
-        });
+        self.active_session_mut()
+            .explorer
+            .update(cx, |explorer, cx| {
+                explorer.show_context_menu(
+                    ExplorerContextMenu {
+                        path,
+                        is_dir,
+                        background: false,
+                        position,
+                    },
+                    cx,
+                )
+            });
         cx.notify();
     }
 
@@ -226,17 +244,19 @@ impl Workspace {
         position: Point<gpui::Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.explorer.update(cx, |explorer, cx| {
-            explorer.show_context_menu(
-                ExplorerContextMenu {
-                    path: dir,
-                    is_dir: true,
-                    background: true,
-                    position,
-                },
-                cx,
-            )
-        });
+        self.active_session_mut()
+            .explorer
+            .update(cx, |explorer, cx| {
+                explorer.show_context_menu(
+                    ExplorerContextMenu {
+                        path: dir,
+                        is_dir: true,
+                        background: true,
+                        position,
+                    },
+                    cx,
+                )
+            });
         cx.notify();
     }
 
@@ -316,18 +336,20 @@ impl Workspace {
         self.refresh_active_explorer(cx);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        self.explorer.update(cx, |explorer, cx| {
-            explorer.set_naming(
-                ExplorerNaming {
-                    kind,
-                    parent,
-                    target,
-                    value: initial,
-                    focus,
-                },
-                cx,
-            )
-        });
+        self.active_session_mut()
+            .explorer
+            .update(cx, |explorer, cx| {
+                explorer.set_naming(
+                    ExplorerNaming {
+                        kind,
+                        parent,
+                        target,
+                        value: initial,
+                        focus,
+                    },
+                    cx,
+                )
+            });
         self.reveal_naming_row(cx);
         self.hide_context_menu(cx);
         cx.notify();
@@ -360,6 +382,7 @@ impl Workspace {
     /// Confirm inline naming (Enter). Perform the create / rename and update the tree.
     pub(crate) fn confirm_naming(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(naming) = self
+            .active_session_mut()
             .explorer
             .update(cx, |explorer, cx| explorer.take_naming(cx))
         else {
@@ -378,7 +401,13 @@ impl Workspace {
             NamingKind::Rename => match &naming.target {
                 Some(target) => {
                     // Close open tabs before renaming (to prevent saving to the old path resurrecting the file, v1).
-                    if let Some(index) = self.tabs.iter().position(|tab| &tab.path == target) {
+                    if let Some(index) = self
+                        .active_session_mut()
+                        .editor_area
+                        .tabs
+                        .iter()
+                        .position(|tab| &tab.path == target)
+                    {
                         self.close_tab_at(index, window, cx);
                     }
                     project::rename_local(target, &destination)
@@ -419,6 +448,7 @@ impl Workspace {
     /// Cancel inline naming (Esc or outside click).
     pub(crate) fn cancel_naming(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let naming = self
+            .active_session_mut()
             .explorer
             .update(cx, |explorer, cx| explorer.take_naming(cx));
         if naming.is_some() {
@@ -444,20 +474,24 @@ impl Workspace {
             "escape" => self.cancel_naming(window, cx),
             "enter" => self.confirm_naming(window, cx),
             "backspace" => {
-                self.explorer.update(cx, |explorer, cx| {
-                    explorer.update_naming(
-                        |naming| {
-                            naming.value.pop();
-                        },
-                        cx,
-                    )
-                });
+                self.active_session_mut()
+                    .explorer
+                    .update(cx, |explorer, cx| {
+                        explorer.update_naming(
+                            |naming| {
+                                naming.value.pop();
+                            },
+                            cx,
+                        )
+                    });
             }
             "v" if event.keystroke.modifiers.platform => {
                 if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    self.explorer.update(cx, |explorer, cx| {
-                        explorer.update_naming(|naming| naming.value.push_str(text.trim()), cx)
-                    });
+                    self.active_session_mut()
+                        .explorer
+                        .update(cx, |explorer, cx| {
+                            explorer.update_naming(|naming| naming.value.push_str(text.trim()), cx)
+                        });
                 }
             }
             _ => {
@@ -471,9 +505,11 @@ impl Workspace {
                 if text.is_empty() || text.chars().any(char::is_control) {
                     return;
                 }
-                self.explorer.update(cx, |explorer, cx| {
-                    explorer.update_naming(|naming| naming.value.push_str(text), cx)
-                });
+                self.active_session_mut()
+                    .explorer
+                    .update(cx, |explorer, cx| {
+                        explorer.update_naming(|naming| naming.value.push_str(text), cx)
+                    });
             }
         }
     }
@@ -505,6 +541,8 @@ impl Workspace {
         }
         // Close open tabs for the moved item (and its contents if a folder) first (prevent resurrection via the old path, same as rename).
         while let Some(index) = self
+            .active_session_mut()
+            .editor_area
             .tabs
             .iter()
             .position(|tab| tab.path.starts_with(&source))
@@ -598,7 +636,13 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.hide_context_menu(cx);
-        if let Some(index) = self.tabs.iter().position(|tab| tab.path == path) {
+        if let Some(index) = self
+            .active_session_mut()
+            .editor_area
+            .tabs
+            .iter()
+            .position(|tab| tab.path == path)
+        {
             self.close_tab_at(index, window, cx);
         }
         match project::move_to_trash_local(&path) {
@@ -661,14 +705,17 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.hide_context_menu(cx);
-        self.explorer.update(cx, |explorer, cx| {
-            explorer.set_discard_confirm(Some(explorer::DiscardConfirm { path, status }), cx)
-        });
+        self.active_session_mut()
+            .explorer
+            .update(cx, |explorer, cx| {
+                explorer.set_discard_confirm(Some(explorer::DiscardConfirm { path, status }), cx)
+            });
         cx.notify();
     }
 
     pub(crate) fn cancel_discard(&mut self, cx: &mut Context<Self>) {
-        self.explorer
+        self.active_session_mut()
+            .explorer
             .update(cx, |explorer, cx| explorer.set_discard_confirm(None, cx));
         cx.notify();
     }
@@ -676,7 +723,12 @@ impl Workspace {
     /// Confirmation's "Discard": restore to HEAD's content (`git restore`, background). Files with no git state to restore
     /// (untracked or only added) are moved to the trash so the Explorer's ⌘Z can restore them.
     pub(crate) fn confirm_discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(confirm) = self.explorer.read(cx).discard_confirm() else {
+        let Some(confirm) = self
+            .active_session_mut()
+            .explorer
+            .read(cx)
+            .discard_confirm()
+        else {
             return;
         };
         self.cancel_discard(cx);
@@ -717,7 +769,13 @@ impl Workspace {
             // If it was only added and is no longer in the worktree (deleted), there is nothing to clean up.
             Ok(project::DiscardOutcome::Untracked) if path.symlink_metadata().is_err() => {}
             Ok(project::DiscardOutcome::Untracked) => {
-                while let Some(index) = self.tabs.iter().position(|tab| tab.path == path) {
+                while let Some(index) = self
+                    .active_session_mut()
+                    .editor_area
+                    .tabs
+                    .iter()
+                    .position(|tab| tab.path == path)
+                {
                     self.close_tab_at(index, window, cx);
                 }
                 match project::move_to_trash_local(&path) {
@@ -740,7 +798,8 @@ impl Workspace {
     }
 
     pub(crate) fn hide_context_menu(&mut self, cx: &mut Context<Self>) {
-        self.explorer
+        self.active_session_mut()
+            .explorer
             .update(cx, |explorer, cx| explorer.hide_context_menu(cx));
     }
 
@@ -815,7 +874,7 @@ impl Workspace {
                 self.add_project_slot(path, cx);
                 // An external open has a Window. A hidden window gets no further render, so
                 // complete here the switch that the rail addition queued.
-                if let Some(index) = self.overlays.pending_project_switch.take() {
+                if let Some(index) = self.take_pending_project_switch() {
                     self.switch_project(index, window, cx);
                 }
                 continue;
@@ -864,7 +923,7 @@ impl Workspace {
         else {
             return false;
         };
-        self.overlays.pending_project_switch = Some(index);
+        self.queue_shell_effect(ShellEffect::SwitchProject(index));
         cx.notify();
         true
     }
@@ -917,13 +976,28 @@ impl Workspace {
                 .stored_project_color(&worktree)
                 .unwrap_or_else(|| self.next_free_color()),
         });
+        let worktree = Rc::new(worktree);
+        let name: SharedString = worktree.name().into();
+        let seed = SessionSeed {
+            task_space: &task_space_preview,
+            name: &name,
+            color,
+            worktree: &worktree,
+        };
+        let session = Self::create_project_session(
+            Some(seed),
+            self.theme.clone(),
+            self.explorer_mode(cx),
+            self.persistence.storage.clone(),
+            cx,
+        );
         let mut slot = ProjectSlot {
             task_space: task_space_preview,
-            name: worktree.name().into(),
+            name,
             branch: None,
             color,
             identity_color: identity.color,
-            worktree: Rc::new(worktree),
+            worktree,
             explorer: ExplorerProject::default(),
             open_files: Vec::new(),
             active_file: 0,
@@ -931,21 +1005,14 @@ impl Workspace {
             icon: identity.icon,
             icon_image: identity.icon_image,
             worktree_branch: branch,
+            session,
         };
         slot.refresh();
-        let session = Self::create_project_session(
-            Some(&slot),
-            self.theme.clone(),
-            self.explorer_mode(cx),
-            self.persistence.storage.clone(),
-            cx,
-        );
         let index = self.project_sessions.projects.len();
         self.project_sessions.projects.push(slot);
-        if index == 0 {
-            self.project_sessions.sessions[0] = session;
-        } else {
-            self.project_sessions.sessions.push(session);
+        // An empty rail's standalone shell session is replaced by the first real slot.
+        if self.project_sessions.standalone.take().is_some() {
+            self.forget_session(&SessionTarget::Standalone);
         }
         // Bake the chosen color into the DB (so it stays the same on reopen and does not depend on ordering).
         self.persist_project_color(index);
@@ -959,7 +1026,7 @@ impl Workspace {
         self.update_agent_destination_for(index, cx);
         self.sync_agent_on_screen(cx);
         // `switch_project` needs a window (none via subscribe), so process it on the next render.
-        self.overlays.pending_project_switch = Some(index);
+        self.queue_shell_effect(ShellEffect::SwitchProject(index));
         cx.notify();
     }
 
@@ -1026,8 +1093,9 @@ impl Workspace {
             return;
         }
         let was_active = index == self.project_sessions.active;
+        let removed = self.project_sessions.projects[index].task_space.id.clone();
         self.project_sessions.projects.remove(index);
-        self.project_sessions.sessions.remove(index);
+        self.forget_session(&SessionTarget::Slot(removed));
         // Compact the active index (later elements shift one position back; the logic is tested as a pure function).
         self.project_sessions.active = active_index_after_removal(
             self.project_sessions.active,
@@ -1054,7 +1122,7 @@ impl Workspace {
         self.overlays.rail_menu = None;
         self.chrome.fleet_cell_menu = None;
         // Stop any agents running there before deletion (to prevent writes to the worktree during removal).
-        if let Some(session) = self.project_sessions.sessions.get(index) {
+        if let Some(session) = self.project_sessions.session(index) {
             for panel in &session.fleet_agents {
                 panel.update(cx, |panel, cx| panel.cancel_all_turns(cx));
             }
@@ -1080,8 +1148,7 @@ impl Workspace {
         let branch = slot.worktree_branch.clone();
         let Some(git_panel) = self
             .project_sessions
-            .sessions
-            .get(index)
+            .session(index)
             .map(|session| session.git_panel.clone())
         else {
             return;
@@ -1378,7 +1445,13 @@ impl Workspace {
         self.exit_agent_full_screen(cx);
         self.note_recent_file(&path);
         // If already open, do not create a duplicate tab; switch to the existing one.
-        if let Some(index) = self.tabs.iter().position(|tab| tab.path == path) {
+        if let Some(index) = self
+            .active_session_mut()
+            .editor_area
+            .tabs
+            .iter()
+            .position(|tab| tab.path == path)
+        {
             if !preview {
                 self.keep_preview_tab(index, cx);
             }
@@ -1386,10 +1459,16 @@ impl Workspace {
             return;
         }
         if preview {
-            self.pending_preview_tab = Some(path.clone());
-        } else if self.pending_preview_tab.as_ref() == Some(&path) {
+            self.active_session_mut().editor_area.pending_preview_tab = Some(path.clone());
+        } else if self
+            .active_session_mut()
+            .editor_area
+            .pending_preview_tab
+            .as_ref()
+            == Some(&path)
+        {
             // Reopened normally while loading in preview = open as a normal tab.
-            self.pending_preview_tab = None;
+            self.active_session_mut().editor_area.pending_preview_tab = None;
         }
         let Some(host) = self.active_host() else {
             return;
@@ -1422,7 +1501,13 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(index) = self.tabs.iter().position(|tab| tab.path == path) {
+        if let Some(index) = self
+            .active_session_mut()
+            .editor_area
+            .tabs
+            .iter()
+            .position(|tab| tab.path == path)
+        {
             self.select_tab(index, window, cx);
             return;
         }
@@ -1449,7 +1534,13 @@ impl Workspace {
         apply: impl FnOnce(&mut EditorView, &mut Context<EditorView>) + 'static,
     ) {
         self.note_recent_file(&path);
-        if let Some(index) = self.tabs.iter().position(|tab| tab.path == path) {
+        if let Some(index) = self
+            .active_session_mut()
+            .editor_area
+            .tabs
+            .iter()
+            .position(|tab| tab.path == path)
+        {
             self.select_tab(index, window, cx);
             if let Some(editor) = self.active_editor() {
                 editor.update(cx, |view, cx| apply(view, cx));
@@ -1502,8 +1593,9 @@ impl Workspace {
         window.focus(&handle, cx);
         // Opening a file = leaving the Agents tab (align ⌘W's target with what the center shows).
         self.select_surface(SurfaceSelection::Editor);
-        self.tabs.push(tab);
-        self.active_tab = self.tabs.len() - 1;
+        self.active_session_mut().editor_area.tabs.push(tab);
+        self.active_session_mut().editor_area.active_tab =
+            self.active_session_mut().editor_area.tabs.len() - 1;
         // A new file tab appearing in the main pane = leaving the persistent Agents tab (the index is held by `active_tab`).
         self.select_surface(SurfaceSelection::Editor);
         let active = self.project_sessions.active;
@@ -1525,13 +1617,18 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let as_preview = self.pending_preview_tab.as_ref() == Some(&path);
+        let as_preview = self
+            .active_session_mut()
+            .editor_area
+            .pending_preview_tab
+            .as_ref()
+            == Some(&path);
         if as_preview {
-            self.pending_preview_tab = None;
+            self.active_session_mut().editor_area.pending_preview_tab = None;
         }
-        let tab_count = self.tabs.len();
+        let tab_count = self.active_session_mut().editor_area.tabs.len();
         self.open_loaded_tab(path.clone(), content, window, cx);
-        if as_preview && self.tabs.len() == tab_count + 1 {
+        if as_preview && self.active_session_mut().editor_area.tabs.len() == tab_count + 1 {
             self.settle_preview_tab(&path, window, cx);
         }
     }
@@ -1551,7 +1648,13 @@ impl Workspace {
             slot.explorer.note_reopened(&path);
         }
         // If the same file was opened while loading, just switch to it.
-        if let Some(index) = self.tabs.iter().position(|tab| tab.path == path) {
+        if let Some(index) = self
+            .active_session_mut()
+            .editor_area
+            .tabs
+            .iter()
+            .position(|tab| tab.path == path)
+        {
             self.select_tab(index, window, cx);
             return;
         }
@@ -1608,7 +1711,7 @@ impl Workspace {
         let hover_subscription = cx.subscribe_in(&editor, window, Self::on_editor_hover);
         let link_subscription = cx.subscribe_in(&editor, window, Self::on_preview_link);
         let blur_subscription = self.auto_save_on_blur(&editor, window, cx);
-        self.tabs.push(EditorTab {
+        self.active_session_mut().editor_area.tabs.push(EditorTab {
             path: path.clone(),
             content: TabContent::Editor {
                 editor,
@@ -1622,7 +1725,8 @@ impl Workspace {
             pinned: false,
             preview: false,
         });
-        self.active_tab = self.tabs.len() - 1;
+        self.active_session_mut().editor_area.active_tab =
+            self.active_session_mut().editor_area.tabs.len() - 1;
         // Opening a file = moving off the Agents surface. Without this, the new tab stays hidden.
         self.select_surface(SurfaceSelection::Editor);
 
@@ -1644,14 +1748,16 @@ impl Workspace {
             .unwrap_or(false);
         if has_language_server {
             self.ensure_lsp(cx);
-            if self.lsp_initialized {
+            if self.active_session_mut().editor_area.lsp_initialized {
                 self.lsp_did_open_active(cx);
             }
             // If there are known diagnostics, apply them immediately.
             self.push_active_diagnostics(cx);
         }
         // Development: MYCODER_SPLIT=1 captures with the right split pane open.
-        if self.split_editor.is_none() && std::env::var_os("MYCODER_SPLIT").is_some() {
+        if self.active_session_mut().editor_area.split_editor.is_none()
+            && std::env::var_os("MYCODER_SPLIT").is_some()
+        {
             self.toggle_split(&SplitRight, window, cx);
         }
         self.save_state(cx);
@@ -1728,7 +1834,11 @@ impl Workspace {
                 .map(|space| space.as_str().to_string())
                 .collect(),
             stage_columns: self.chrome.stage_columns,
-            selected_surface_agent: self.project_sessions.selected_surface.is_agent(),
+            selected_surface_agent: self
+                .project_sessions
+                .active_session()
+                .selected_surface
+                .is_agent(),
         }
     }
 
@@ -1740,7 +1850,7 @@ impl Workspace {
         };
         self.chrome.fleet_mode = saved.fleet_mode && !saved.chat_mode;
         // Entering Chat needs a window (to refocus), so process this on the next render.
-        self.chrome.pending_chat_mode = saved.chat_mode;
+        self.set_pending_chat_mode(saved.chat_mode);
         self.chrome.chat_restore = saved.chat_active;
         if saved.left_dock_width >= 160.0 {
             self.chrome.explorer_width = saved.left_dock_width.min(720.0);
@@ -1893,7 +2003,7 @@ mod tests {
             cx.run_until_parked();
         };
         workspace.update_in(cx, |workspace, _window, _cx| {
-            for session in workspace.project_sessions.sessions.iter_mut() {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -1966,7 +2076,7 @@ mod tests {
             Workspace::new(vec![project.clone()], Theme::dark(), None, cx)
         });
         workspace.update_in(cx, |workspace, _window, _cx| {
-            for session in workspace.project_sessions.sessions.iter_mut() {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -2026,7 +2136,7 @@ mod tests {
             Workspace::new(vec![project.clone()], Theme::dark(), None, cx)
         });
         workspace.update_in(cx, |workspace, _window, _cx| {
-            for session in workspace.project_sessions.sessions.iter_mut() {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }

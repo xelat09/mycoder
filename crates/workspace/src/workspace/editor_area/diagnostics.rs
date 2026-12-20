@@ -58,7 +58,8 @@ impl Workspace {
         if items.is_empty() {
             return;
         }
-        self.picker_symbol_rows = items.iter().map(|item| item.row).collect();
+        self.active_session_mut().editor_area.picker_symbol_rows =
+            items.iter().map(|item| item.row).collect();
         let picker_items = items
             .iter()
             .enumerate()
@@ -98,18 +99,33 @@ impl Workspace {
             // Restored and already-open tabs never pass through open_loaded_file, so start here too.
             self.ensure_lsp(cx);
         }
-        self.workspace_symbol_typed.clear();
-        self.workspace_symbol_retries = 0;
-        let ready = self.lsp_initialized && self.lsp.is_some();
-        self.workspace_symbols_pending = has_server && !ready;
-        let query = workspace_symbol_query(self.lsp_language, "");
+        self.active_session_mut()
+            .editor_area
+            .workspace_symbol_typed
+            .clear();
+        self.active_session_mut()
+            .editor_area
+            .workspace_symbol_retries = 0;
+        let ready = self.active_session_mut().editor_area.lsp_initialized
+            && self.active_session_mut().editor_area.lsp.is_some();
+        self.active_session_mut()
+            .editor_area
+            .workspace_symbols_pending = has_server && !ready;
+        let query = workspace_symbol_query(self.active_session_mut().editor_area.lsp_language, "");
         let key = self.workspace_symbol_key(&query);
-        let cached = self.workspace_symbol_cache.get(&key).cloned();
+        let cached = self
+            .active_session_mut()
+            .editor_area
+            .workspace_symbol_cache
+            .get(&key)
+            .cloned();
         // Always open the picker: a later Cmd+T must not just refresh a closed picker.
         if let Some(rows) = cached {
             // Previously fetched symbols appear instantly; refresh quietly in the background.
             let (items, locations) = picker_rows(&rows);
-            self.picker_workspace_symbols = locations;
+            self.active_session_mut()
+                .editor_area
+                .picker_workspace_symbols = locations;
             self.open_picker(
                 PickerMode::WorkspaceSymbols,
                 i18n::t!("symbols.workspace"),
@@ -147,26 +163,48 @@ impl Workspace {
         cx: &mut Context<Self>,
         query: String,
     ) {
-        if self.workspace_symbol_typed == query {
+        if self.active_session_mut().editor_area.workspace_symbol_typed == query {
             return;
         }
-        self.workspace_symbol_typed = query.clone();
+        self.active_session_mut().editor_area.workspace_symbol_typed = query.clone();
         let key = self.workspace_symbol_key(&query);
-        if let Some(rows) = self.workspace_symbol_cache.get(&key).cloned() {
+        if let Some(rows) = self
+            .active_session_mut()
+            .editor_area
+            .workspace_symbol_cache
+            .get(&key)
+            .cloned()
+        {
             self.show_workspace_symbol_rows(&rows, cx);
             return;
         }
-        if !self.lsp_initialized || self.lsp.is_none() {
+        if !self.active_session_mut().editor_area.lsp_initialized
+            || self.active_session_mut().editor_area.lsp.is_none()
+        {
             return;
         }
-        self.workspace_symbol_timer_gen = self.workspace_symbol_timer_gen.wrapping_add(1);
-        let generation = self.workspace_symbol_timer_gen;
+        self.active_session_mut()
+            .editor_area
+            .workspace_symbol_timer_gen = self
+            .active_session_mut()
+            .editor_area
+            .workspace_symbol_timer_gen
+            .wrapping_add(1);
+        let generation = self
+            .active_session_mut()
+            .editor_area
+            .workspace_symbol_timer_gen;
         cx.spawn(async move |workspace, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_millis(300))
                 .await;
             let _ = workspace.update(cx, |workspace, cx| {
-                if workspace.workspace_symbol_timer_gen == generation {
+                if workspace
+                    .active_session_mut()
+                    .editor_area
+                    .workspace_symbol_timer_gen
+                    == generation
+                {
                     workspace.refresh_workspace_symbols(cx, Some(query.as_str()), false);
                 }
             });
@@ -183,32 +221,61 @@ impl Workspace {
         typed: Option<&str>,
         silent: bool,
     ) {
-        if self.workspace_symbol_in_flight {
-            self.workspace_symbol_queued = Some((typed.unwrap_or_default().to_string(), silent));
+        if self
+            .active_session_mut()
+            .editor_area
+            .workspace_symbol_in_flight
+        {
+            self.active_session_mut()
+                .editor_area
+                .workspace_symbol_queued = Some((typed.unwrap_or_default().to_string(), silent));
             return;
         }
         let query = typed
             .filter(|text| !text.trim().is_empty())
             .map(str::to_string)
-            .unwrap_or_else(|| workspace_symbol_query(self.lsp_language, ""));
+            .unwrap_or_else(|| {
+                workspace_symbol_query(self.active_session_mut().editor_area.lsp_language, "")
+            });
         if typed.is_some() {
-            self.workspace_symbol_retries = 0;
+            self.active_session_mut()
+                .editor_area
+                .workspace_symbol_retries = 0;
         }
-        self.workspace_symbol_search_gen = self.workspace_symbol_search_gen.wrapping_add(1);
-        let generation = self.workspace_symbol_search_gen;
-        let Some(lsp) = &self.lsp else {
+        self.active_session_mut()
+            .editor_area
+            .workspace_symbol_search_gen = self
+            .active_session_mut()
+            .editor_area
+            .workspace_symbol_search_gen
+            .wrapping_add(1);
+        let generation = self
+            .active_session_mut()
+            .editor_area
+            .workspace_symbol_search_gen;
+        let Some(lsp) = &self.active_session_mut().editor_area.lsp else {
             return;
         };
         let receiver = lsp.workspace_symbols(&query);
-        self.workspace_symbol_in_flight = true;
+        self.active_session_mut()
+            .editor_area
+            .workspace_symbol_in_flight = true;
         cx.spawn(async move |workspace, cx| {
             let outcome = receiver.await;
             let _ = workspace.update(cx, |workspace, cx| {
-                workspace.workspace_symbol_in_flight = false;
+                workspace
+                    .active_session_mut()
+                    .editor_area
+                    .workspace_symbol_in_flight = false;
                 if let Ok(Ok(value)) = outcome {
                     workspace.apply_workspace_symbols(value, &query, generation, silent, cx);
                 }
-                if let Some((next, next_silent)) = workspace.workspace_symbol_queued.take() {
+                if let Some((next, next_silent)) = workspace
+                    .active_session_mut()
+                    .editor_area
+                    .workspace_symbol_queued
+                    .take()
+                {
                     workspace.refresh_workspace_symbols(cx, Some(next.as_str()), next_silent);
                 }
             });
@@ -219,6 +286,8 @@ impl Workspace {
 
     fn workspace_symbol_key(&self, query: &str) -> WorkspaceSymbolKey {
         let root = self
+            .active_session()
+            .editor_area
             .lsp_root
             .clone()
             .or_else(|| {
@@ -226,12 +295,18 @@ impl Workspace {
                     .map(|worktree| worktree.root().to_path_buf())
             })
             .unwrap_or_default();
-        (root, self.lsp_language.unwrap_or(""), query.to_string())
+        (
+            root,
+            self.active_session().editor_area.lsp_language.unwrap_or(""),
+            query.to_string(),
+        )
     }
 
     fn show_workspace_symbol_rows(&mut self, rows: &WorkspaceSymbolRows, cx: &mut Context<Self>) {
         let (items, locations) = picker_rows(rows);
-        self.picker_workspace_symbols = locations;
+        self.active_session_mut()
+            .editor_area
+            .picker_workspace_symbols = locations;
         if self.overlays.picker_mode == PickerMode::WorkspaceSymbols {
             if let Some(picker) = self.overlays.picker.clone() {
                 picker.update(cx, |picker, cx| picker.set_items(items, cx));
@@ -247,7 +322,12 @@ impl Workspace {
         silent: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.workspace_symbol_search_gen != generation {
+        if self
+            .active_session_mut()
+            .editor_area
+            .workspace_symbol_search_gen
+            != generation
+        {
             return;
         }
         let Some(array) = value.as_array() else {
@@ -289,10 +369,18 @@ impl Workspace {
         }
         if rows.is_empty() {
             // A silent refresh must never wipe rows already shown from the cache.
-            if silent || self.workspace_symbol_retries >= 3 {
+            if silent
+                || self
+                    .active_session_mut()
+                    .editor_area
+                    .workspace_symbol_retries
+                    >= 3
+            {
                 return;
             }
-            self.workspace_symbol_retries += 1;
+            self.active_session_mut()
+                .editor_area
+                .workspace_symbol_retries += 1;
             if self.overlays.picker_mode == PickerMode::WorkspaceSymbols {
                 if let Some(picker) = self.overlays.picker.clone() {
                     picker.update(cx, |picker, cx| {
@@ -306,14 +394,23 @@ impl Workspace {
                     });
                 }
             }
-            if query == workspace_symbol_query(self.lsp_language, "") {
-                let generation = self.workspace_symbol_search_gen;
+            if query
+                == workspace_symbol_query(self.active_session_mut().editor_area.lsp_language, "")
+            {
+                let generation = self
+                    .active_session_mut()
+                    .editor_area
+                    .workspace_symbol_search_gen;
                 cx.spawn(async move |workspace, cx| {
                     cx.background_executor()
                         .timer(std::time::Duration::from_secs(2))
                         .await;
                     let _ = workspace.update(cx, |workspace, cx| {
-                        if workspace.workspace_symbol_search_gen == generation
+                        if workspace
+                            .active_session_mut()
+                            .editor_area
+                            .workspace_symbol_search_gen
+                            == generation
                             && workspace.overlays.picker_mode == PickerMode::WorkspaceSymbols
                         {
                             workspace.refresh_workspace_symbols(cx, None, false);
@@ -325,14 +422,35 @@ impl Workspace {
             }
             return;
         }
-        self.workspace_symbol_retries = 0;
-        if self.workspace_symbol_cache.len() >= WORKSPACE_SYMBOL_CACHE_LIMIT {
-            if let Some(key) = self.workspace_symbol_cache.keys().next().cloned() {
-                self.workspace_symbol_cache.remove(&key);
+        self.active_session_mut()
+            .editor_area
+            .workspace_symbol_retries = 0;
+        if self
+            .active_session_mut()
+            .editor_area
+            .workspace_symbol_cache
+            .len()
+            >= WORKSPACE_SYMBOL_CACHE_LIMIT
+        {
+            if let Some(key) = self
+                .active_session_mut()
+                .editor_area
+                .workspace_symbol_cache
+                .keys()
+                .next()
+                .cloned()
+            {
+                self.active_session_mut()
+                    .editor_area
+                    .workspace_symbol_cache
+                    .remove(&key);
             }
         }
         let key = self.workspace_symbol_key(query);
-        self.workspace_symbol_cache.insert(key, rows.clone());
+        self.active_session_mut()
+            .editor_area
+            .workspace_symbol_cache
+            .insert(key, rows.clone());
         self.show_workspace_symbol_rows(&rows, cx);
     }
 
@@ -346,7 +464,7 @@ impl Workspace {
         let Some(path) = self.active_tab_path() else {
             return;
         };
-        let Some(entries) = self.diagnostics.get(&path) else {
+        let Some(entries) = self.active_session_mut().editor_area.diagnostics.get(&path) else {
             return;
         };
         let mut rows: Vec<u32> = entries.iter().map(|(line, _)| *line).collect();
@@ -406,10 +524,17 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let mut results: Vec<search::FileMatch> = Vec::new();
-        let mut files: Vec<&PathBuf> = self.raw_diagnostics.keys().collect();
+        let mut files: Vec<&PathBuf> = self
+            .active_session()
+            .editor_area
+            .raw_diagnostics
+            .keys()
+            .collect();
         files.sort();
         for path in files {
             let Some(array) = self
+                .active_session()
+                .editor_area
                 .raw_diagnostics
                 .get(path)
                 .and_then(|value| value.as_array())
@@ -547,7 +672,7 @@ impl Workspace {
             return;
         }
         // Edits resolved lazily (common with rust-analyzer) → resolve before applying.
-        let Some(lsp) = &self.lsp else {
+        let Some(lsp) = &self.active_session_mut().editor_area.lsp else {
             return;
         };
         let Some(handle) = window.window_handle().downcast::<Workspace>() else {
@@ -608,10 +733,12 @@ impl Workspace {
                     (path.to_path_buf(), line, character, word)
                 })
         };
-        let (Some((path, line, character, word)), true) = (info, self.lsp_initialized) else {
+        let (Some((path, line, character, word)), true) =
+            (info, self.active_session().editor_area.lsp_initialized)
+        else {
             return;
         };
-        let Some(lsp) = &self.lsp else {
+        let Some(lsp) = &self.active_session().editor_area.lsp else {
             return;
         };
         let Some(worktree) = self.active_worktree() else {
@@ -680,7 +807,7 @@ impl Workspace {
             return;
         }
         // Do not show hover while the completion popup is open (overlap is annoying).
-        if self.completion.is_some() {
+        if self.active_session_mut().editor_area.completion.is_some() {
             return;
         }
         self.request_hover(line, character, anchor, window, cx);
@@ -711,12 +838,16 @@ impl Workspace {
         let Some(path) = path else {
             return;
         };
-        if !self.lsp_initialized {
+        if !self.active_session_mut().editor_area.lsp_initialized {
             return;
         }
-        self.hover_generation = self.hover_generation.wrapping_add(1);
-        let generation = self.hover_generation;
-        let Some(lsp) = &self.lsp else {
+        self.active_session_mut().editor_area.hover_generation = self
+            .active_session_mut()
+            .editor_area
+            .hover_generation
+            .wrapping_add(1);
+        let generation = self.active_session_mut().editor_area.hover_generation;
+        let Some(lsp) = &self.active_session_mut().editor_area.lsp else {
             return;
         };
         let receiver = lsp.hover(&path, line, character);
@@ -725,7 +856,7 @@ impl Workspace {
                 return;
             };
             let _ = handle.update(cx, |workspace, _window, cx| {
-                if workspace.hover_generation != generation {
+                if workspace.active_session_mut().editor_area.hover_generation != generation {
                     return;
                 }
                 let lines = parse_hover_lines(&value);
@@ -742,7 +873,7 @@ impl Workspace {
                     lines.truncate(MAX_HOVER_LINES);
                     lines.push(SharedString::from("…"));
                 }
-                workspace.hover = Some(HoverState {
+                workspace.active_session_mut().editor_area.hover = Some(HoverState {
                     lines,
                     position: anchor,
                 });
@@ -793,7 +924,7 @@ mod tests {
             Workspace::new(vec![root.clone()], Theme::dark(), None, cx)
         });
         workspace.update_in(cx, |workspace, window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -850,7 +981,7 @@ mod tests {
             Workspace::new(vec![root.clone()], Theme::dark(), None, cx)
         });
         workspace.update_in(cx, |workspace, window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }

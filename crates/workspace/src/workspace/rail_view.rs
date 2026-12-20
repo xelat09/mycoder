@@ -13,7 +13,13 @@ impl Workspace {
             let _ = workspace.update(cx, |workspace, cx| {
                 if let Ok(Ok(Some(paths))) = result {
                     if let Some(path) = paths.into_iter().next() {
-                        workspace.pending_navigation = Some((path, 0, 0));
+                        let target = workspace.session_target();
+                        workspace.queue_shell_effect(ShellEffect::Navigation {
+                            target,
+                            path,
+                            line: 0,
+                            column: 0,
+                        });
                         cx.notify();
                     }
                 }
@@ -320,7 +326,7 @@ impl Workspace {
                         // Use the project color when active (left dock showing Explorer), otherwise a faint color (VSCode style).
                         if self.chrome.show_left
                             && !self.chrome.show_herd
-                            && !self.todo_panel.read(cx).open
+                            && !self.active_session().todo_panel.read(cx).open
                         {
                             accent
                         } else {
@@ -333,9 +339,9 @@ impl Workspace {
                             // Explorer (file browser) is the rail's default view.
                             // If Git or Todo is showing, **clear it** and return to Explorer.
                             // If already on Explorer, toggle visibility as before.
-                            if this.chrome.show_git || this.todo_panel.read(cx).open || this.chrome.show_herd {
+                            if this.chrome.show_git || this.active_session_mut().todo_panel.read(cx).open || this.chrome.show_herd {
                                 this.chrome.show_git = false;
-                                this.todo_panel
+                                this.active_session_mut().todo_panel
                                     .update(cx, |panel, cx| panel.set_open(false, cx));
                                 this.chrome.show_herd = false;
                                 this.chrome.show_left = true;
@@ -356,7 +362,7 @@ impl Workspace {
                         "rail-search",
                         "icons/search.svg",
                         i18n::t!("rail.search", "key" => keymap_core::keystroke_label("cmd-shift-f")),
-                        if self.search_panel.is_some() {
+                        if self.active_session().search_panel.is_some() {
                             accent
                         } else {
                             theme.fg2
@@ -400,7 +406,7 @@ impl Workspace {
                         .child(self.rail_icon_inert("rail-todos", "icons/square-check.svg"));
                 }
                 // Todo board (.mycoder/todos.md, M12-10). Project color while shown (active).
-                let color = if self.todo_panel.read(cx).open {
+                let color = if self.active_session().todo_panel.read(cx).open {
                     accent
                 } else {
                     theme.fg2

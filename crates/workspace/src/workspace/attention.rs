@@ -15,7 +15,7 @@ impl Workspace {
     pub(crate) fn slot_attention(&self, index: usize, cx: &App) -> AttentionCounts {
         let (Some(slot), Some(session)) = (
             self.project_sessions.projects.get(index),
-            self.project_sessions.sessions.get(index),
+            self.project_sessions.session(index),
         ) else {
             return AttentionCounts::default();
         };
@@ -262,7 +262,7 @@ mod tests {
         let (workspace, cx, root) = open_workspace(cx, "attention_counts");
         workspace.update_in(cx, |workspace, window, cx| {
             assert_eq!(workspace.attention_totals(cx), AttentionCounts::default());
-            let panel = workspace.agent_panel.clone();
+            let panel = workspace.active_session_mut().agent_panel.clone();
             panel.update(cx, |panel, cx| panel.debug_ask_question(cx));
             let editor = workspace.attention_totals(cx);
             assert_eq!(editor.waiting, 1);
@@ -286,7 +286,9 @@ mod tests {
     #[gpui::test]
     fn next_goes_to_the_thread_waiting_from_the_editor(cx: &mut gpui::TestAppContext) {
         let (workspace, cx, root) = open_workspace(cx, "attention_next");
-        let panel = workspace.read_with(cx, |workspace, _| workspace.agent_panel.clone());
+        let panel = workspace.read_with(cx, |workspace, _| {
+            workspace.active_session().agent_panel.clone()
+        });
         panel.update(cx, |panel, cx| {
             panel.new_thread(cx);
             panel.new_thread(cx);

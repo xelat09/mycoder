@@ -37,7 +37,9 @@ impl Workspace {
             ComposerEvent::ContentHeightChanged => {}
         })
         .detach();
-        self.chrome.focus_next_frame = Some(editor.read(cx).focus_handle(cx));
+        self.queue_shell_effect(ShellEffect::FocusNextFrame(
+            editor.read(cx).focus_handle(cx),
+        ));
         self.chrome.terminal_renaming = Some(TerminalRenaming { terminal, editor });
         cx.notify();
     }
@@ -70,7 +72,9 @@ impl Workspace {
         terminal: &Entity<TerminalView>,
         cx: &mut Context<Self>,
     ) {
-        self.chrome.focus_next_frame = Some(terminal.read(cx).focus_handle());
+        self.queue_shell_effect(ShellEffect::FocusNextFrame(
+            terminal.read(cx).focus_handle(),
+        ));
     }
 
     /// Rename dialog (same shape as thread renaming, centered).
@@ -222,7 +226,7 @@ mod tests {
         });
         // Rename a terminal that does not start a PTY (test-only) through the same entry point as a dock double-click.
         let terminal = workspace.update_in(cx, |workspace, _window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }

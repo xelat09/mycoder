@@ -239,11 +239,11 @@ impl Workspace {
     }
 
     pub(crate) fn git_is_busy(&self, cx: &App) -> bool {
-        self.git_panel.read(cx).busy
+        self.active_session().git_panel.read(cx).busy
     }
 
     pub(crate) fn close_branch_menu(&self, cx: &mut Context<Self>) -> bool {
-        self.git_panel.update(cx, |panel, cx| {
+        self.active_session().git_panel.update(cx, |panel, cx| {
             let was_open = panel.branch_menu.take().is_some();
             if was_open {
                 cx.notify();
@@ -261,7 +261,7 @@ impl Workspace {
         };
         let host = worktree.host().clone();
         let root = worktree.root().to_path_buf();
-        let git_panel = self.git_panel.clone();
+        let git_panel = self.active_session_mut().git_panel.clone();
         cx.spawn(async move |workspace, cx| {
             let (current, branches, worktrees) = cx
                 .background_executor()
@@ -314,7 +314,7 @@ impl Workspace {
             return;
         };
         // checkout can take seconds in a large repository → background + busy indicator.
-        let git_panel = self.git_panel.clone();
+        let git_panel = self.active_session_mut().git_panel.clone();
         git_panel.update(cx, |panel, cx| panel.set_busy(true, cx));
         let host = worktree.host().clone();
         let root = worktree.root().to_path_buf();
@@ -379,7 +379,7 @@ impl Workspace {
             return;
         };
         // Both enumeration and `git worktree add` (heavy, like checkout) run in the background, with a busy indicator.
-        let git_panel = self.git_panel.clone();
+        let git_panel = self.active_session_mut().git_panel.clone();
         git_panel.update(cx, |panel, cx| panel.set_busy(true, cx));
         let host = worktree.host().clone();
         let host_for_open = host.clone(); // for the opening side (update closure), saved before host moves into the background spawn
@@ -435,7 +435,7 @@ impl Workspace {
     pub(crate) fn reload_active_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.refresh_active_explorer(cx);
         // Reopens the tab list (only files that still exist). Collapses splits (they point at old contents).
-        self.split_editor = None;
+        self.active_session_mut().editor_area.split_editor = None;
         self.open_slot_files(window, cx);
         self.refresh_git_status(cx);
         self.update_agent_destination(cx);
@@ -469,7 +469,7 @@ impl Workspace {
         self.chrome.fleet_mode = false;
         self.exit_agent_full_screen(cx);
         self.select_surface(SurfaceSelection::Editor);
-        let panel = self.git_panel.clone();
+        let panel = self.active_session_mut().git_panel.clone();
         let target = self
             .active_worktree()
             .map(|worktree| (worktree.host().clone(), worktree.root().to_path_buf()));
@@ -495,7 +495,8 @@ impl Workspace {
             .flex_col()
             .child(
                 div().flex_1().min_h_0().flex().child(
-                    self.git_panel
+                    self.active_session()
+                        .git_panel
                         .clone()
                         .cached(StyleRefinement::default().size_full()),
                 ),
@@ -533,7 +534,7 @@ impl Workspace {
     /// Focuses the panel's input (the branch-name field if naming a branch, otherwise the commit message).
     pub(crate) fn focus_git_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let focus = {
-            let panel = self.git_panel.read(cx);
+            let panel = self.active_session_mut().git_panel.read(cx);
             panel
                 .branch_name
                 .as_ref()
@@ -546,7 +547,13 @@ impl Workspace {
 
     /// ⌘⏎ (`agent::SubmitPrompt`, bubbled from the input): create the branch if naming one, otherwise commit.
     pub(crate) fn submit_git_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.git_panel.read(cx).branch_name.is_some() {
+        if self
+            .active_session_mut()
+            .git_panel
+            .read(cx)
+            .branch_name
+            .is_some()
+        {
             self.confirm_new_branch(window, cx);
         } else {
             self.git_commit(window, cx);
@@ -575,13 +582,13 @@ impl Workspace {
         let Some(worktree) = self.active_worktree() else {
             return;
         };
-        let message_editor = self.git_panel.read(cx).message.clone();
+        let message_editor = self.active_session_mut().git_panel.read(cx).message.clone();
         let written = {
             let text = message_editor.read(cx).plain_text();
             let trimmed = text.trim().to_string();
             (!trimmed.is_empty()).then_some(trimmed)
         };
-        let git_panel = self.git_panel.clone();
+        let git_panel = self.active_session_mut().git_panel.clone();
         git_panel.update(cx, |panel, cx| {
             panel.disarm_discard(cx);
             panel.set_busy(true, cx);
@@ -633,7 +640,7 @@ impl Workspace {
         let Some(handle) = window.window_handle().downcast::<Workspace>() else {
             return;
         };
-        let git_panel = self.git_panel.clone();
+        let git_panel = self.active_session_mut().git_panel.clone();
         git_panel.update(cx, |panel, cx| panel.set_busy(true, cx));
         // `Err((true, _))` = the **push** failed (the pull landed); `(false, _)` = the pull failed.
         cx.spawn(async move |_workspace, cx| {
@@ -678,12 +685,12 @@ impl Workspace {
         let Some(worktree) = self.active_worktree() else {
             return;
         };
-        let message_editor = self.git_panel.read(cx).message.clone();
+        let message_editor = self.active_session_mut().git_panel.read(cx).message.clone();
         let message = message_editor.read(cx).plain_text();
         if message.trim().is_empty() {
             return;
         }
-        let git_panel = self.git_panel.clone();
+        let git_panel = self.active_session_mut().git_panel.clone();
         git_panel.update(cx, |panel, cx| {
             panel.disarm_discard(cx);
             panel.set_busy(true, cx);
@@ -784,7 +791,8 @@ impl Workspace {
         };
         let host = worktree.host().clone();
         let root = worktree.root().to_path_buf();
-        self.git_panel
+        self.active_session_mut()
+            .git_panel
             .update(cx, |panel, cx| panel.disarm_discard(cx));
         cx.spawn(async move |workspace, cx| {
             let result = cx
@@ -844,14 +852,15 @@ impl Workspace {
             );
             return;
         }
-        self.git_panel
+        self.active_session_mut()
+            .git_panel
             .update(cx, |panel, cx| panel.disarm_discard(cx));
         let Some(worktree) = self.active_worktree() else {
             return;
         };
         let host = worktree.host().clone();
         let root = worktree.root().to_path_buf();
-        let git_panel = self.git_panel.clone();
+        let git_panel = self.active_session_mut().git_panel.clone();
         git_panel.update(cx, |panel, cx| panel.set_busy(true, cx));
         cx.spawn(async move |workspace, cx| {
             let result = cx
@@ -1002,7 +1011,7 @@ impl Workspace {
         let Some(handle) = window.window_handle().downcast::<Workspace>() else {
             return;
         };
-        let git_panel = self.git_panel.clone();
+        let git_panel = self.active_session_mut().git_panel.clone();
         git_panel.update(cx, |panel, cx| panel.set_busy(true, cx));
         cx.spawn(async move |_workspace, cx| {
             let result = cx
@@ -1044,7 +1053,7 @@ impl Workspace {
         let Some(handle) = window.window_handle().downcast::<Workspace>() else {
             return;
         };
-        let git_panel = self.git_panel.clone();
+        let git_panel = self.active_session_mut().git_panel.clone();
         git_panel.update(cx, |panel, cx| panel.set_busy(true, cx));
         cx.spawn(async move |_workspace, cx| {
             let result = cx
@@ -1103,7 +1112,7 @@ impl Workspace {
         let Some(handle) = window.window_handle().downcast::<Workspace>() else {
             return;
         };
-        let git_panel = self.git_panel.clone();
+        let git_panel = self.active_session_mut().git_panel.clone();
         git_panel.update(cx, |panel, cx| {
             panel.set_generation_error(None, cx);
             panel.set_busy(true, cx);
@@ -1164,7 +1173,7 @@ impl Workspace {
             },
         )
         .detach();
-        self.git_panel.update(cx, |panel, cx| {
+        self.active_session_mut().git_panel.update(cx, |panel, cx| {
             panel.branch_name = Some(editor);
             cx.notify();
         });
@@ -1174,6 +1183,7 @@ impl Workspace {
     /// Creates and switches to the branch name being typed → reloads the project.
     pub(crate) fn confirm_new_branch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self
+            .active_session_mut()
             .git_panel
             .read(cx)
             .branch_name
@@ -1183,7 +1193,7 @@ impl Workspace {
             .trim()
             .to_string();
         if name.is_empty() {
-            self.git_panel.update(cx, |panel, cx| {
+            self.active_session_mut().git_panel.update(cx, |panel, cx| {
                 panel.branch_name = None;
                 cx.notify();
             });
@@ -1206,10 +1216,13 @@ impl Workspace {
             let _ = handle.update(cx, |workspace, window, cx| {
                 match result {
                     Ok(()) => {
-                        workspace.git_panel.update(cx, |panel, cx| {
-                            panel.branch_name = None;
-                            cx.notify();
-                        });
+                        workspace
+                            .active_session_mut()
+                            .git_panel
+                            .update(cx, |panel, cx| {
+                                panel.branch_name = None;
+                                cx.notify();
+                            });
                         workspace.reload_active_project(window, cx);
                         workspace.focus_git_input(window, cx);
                     }
@@ -1237,7 +1250,7 @@ impl Workspace {
         let host = worktree.host().clone();
         let root = worktree.root().to_path_buf();
         let branch_for_msg = branch.clone();
-        let git_panel = self.git_panel.clone();
+        let git_panel = self.active_session_mut().git_panel.clone();
         git_panel.update(cx, |panel, cx| panel.set_busy(true, cx));
         cx.spawn(async move |workspace, cx| {
             let result = cx
@@ -1556,7 +1569,7 @@ impl Workspace {
         let Some(host) = self.active_host() else {
             return;
         };
-        let git_panel = self.git_panel.clone();
+        let git_panel = self.active_session_mut().git_panel.clone();
         git_panel.update(cx, |panel, cx| panel.set_busy(true, cx));
         cx.spawn(async move |workspace, cx| {
             let result = cx
@@ -1627,7 +1640,7 @@ impl Workspace {
         let Some(handle) = window.window_handle().downcast::<Workspace>() else {
             return;
         };
-        let git_panel = self.git_panel.clone();
+        let git_panel = self.active_session_mut().git_panel.clone();
         git_panel.update(cx, |panel, cx| {
             panel.set_busy(true, cx);
             panel.remote_progress = Some(label.to_string());
@@ -1713,7 +1726,7 @@ impl Workspace {
         };
         let host = worktree.host().clone();
         let root = worktree.root().to_path_buf();
-        let git_panel = self.git_panel.clone();
+        let git_panel = self.active_session_mut().git_panel.clone();
         git_panel.update(cx, |panel, cx| panel.set_busy(true, cx));
         cx.spawn(async move |workspace, cx| {
             let result = cx
@@ -1752,7 +1765,7 @@ impl Workspace {
         };
         let host = worktree.host().clone();
         let root = worktree.root().to_path_buf();
-        let git_panel = self.git_panel.clone();
+        let git_panel = self.active_session_mut().git_panel.clone();
         git_panel.update(cx, |panel, cx| panel.set_busy(true, cx));
         cx.spawn(async move |workspace, cx| {
             let result = cx
@@ -1820,7 +1833,7 @@ impl Workspace {
         let Some(handle) = window.window_handle().downcast::<Workspace>() else {
             return;
         };
-        let git_panel = self.git_panel.clone();
+        let git_panel = self.active_session_mut().git_panel.clone();
         git_panel.update(cx, |panel, cx| panel.set_busy(true, cx));
         cx.spawn(async move |_workspace, cx| {
             let result = cx
@@ -1864,7 +1877,7 @@ impl Workspace {
         };
         let host = worktree.host().clone();
         let root = worktree.root().to_path_buf();
-        let git_panel = self.git_panel.clone();
+        let git_panel = self.active_session_mut().git_panel.clone();
         git_panel.update(cx, |panel, cx| panel.set_busy(true, cx));
         cx.spawn(async move |workspace, cx| {
             let result = cx
@@ -2068,7 +2081,7 @@ mod tests {
         let (workspace, cx) =
             cx.add_window_view(|_, cx| Workspace::new(vec![repo.clone()], Theme::dark(), None, cx));
         workspace.update_in(cx, |workspace, window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
                 session
@@ -2087,6 +2100,7 @@ mod tests {
         cx.run_until_parked();
         workspace.update_in(cx, |workspace, _window, cx| {
             let preview = workspace
+                .active_session_mut()
                 .git_panel
                 .read(cx)
                 .snapshot(cx)
@@ -2130,7 +2144,7 @@ mod tests {
         // Set through the public state (the mouse mapping depends on real font
         // metrics, which the headless test environment does not have).
         workspace.update_in(cx, |workspace, _window, cx| {
-            let panel = workspace.git_panel.clone();
+            let panel = workspace.active_session_mut().git_panel.clone();
             panel.update(cx, |panel, cx| {
                 panel.text_selection = Some(git_ui::TextSelection {
                     anchor: git_ui::TextPosition {
@@ -2166,7 +2180,13 @@ mod tests {
         cx.simulate_input(" typed");
         cx.run_until_parked();
         let message = |workspace: &Workspace, cx: &App| {
-            workspace.git_panel.read(cx).message.read(cx).plain_text()
+            workspace
+                .active_session()
+                .git_panel
+                .read(cx)
+                .message
+                .read(cx)
+                .plain_text()
         };
         workspace.update_in(cx, |workspace, _window, cx| {
             assert_eq!(message(workspace, cx), "fix: pasted typed");
@@ -2180,7 +2200,12 @@ mod tests {
                 undone.len() < "fix: pasted typed".len() && undone.starts_with("fix: pasted"),
                 "⌘Z did not undo the typing: {undone}"
             );
-            let editor = workspace.git_panel.read(cx).message.clone();
+            let editor = workspace
+                .active_session_mut()
+                .git_panel
+                .read(cx)
+                .message
+                .clone();
             editor.update(cx, |editor, cx| editor.set_plain_text("fix: pasted", cx));
         });
 
@@ -2215,7 +2240,7 @@ mod tests {
                 "fix: pasted",
                 "⌃⏎ inserted a newline"
             );
-            for session in workspace.project_sessions.sessions.iter_mut() {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -2247,7 +2272,7 @@ mod tests {
         std::fs::write(repo.join("long.txt"), edited).unwrap();
         workspace.update_in(cx, |workspace, _window, cx| {
             workspace.refresh_git_status(cx);
-            let panel = workspace.git_panel.clone();
+            let panel = workspace.active_session_mut().git_panel.clone();
             panel.update(cx, |panel, cx| {
                 panel.select_change(repo.join("long.txt"), false, false, cx);
             });
@@ -2355,7 +2380,7 @@ mod tests {
         let (workspace, cx) =
             cx.add_window_view(|_, cx| Workspace::new(vec![repo.clone()], Theme::dark(), None, cx));
         workspace.update_in(cx, |workspace, _window, _cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -2367,7 +2392,12 @@ mod tests {
         std::fs::write(repo.join("a.txt"), "two\n").unwrap();
         assert!(git(&["add", "-A"]));
         workspace.update_in(cx, |workspace, window, cx| {
-            let editor = workspace.git_panel.read(cx).message.clone();
+            let editor = workspace
+                .active_session_mut()
+                .git_panel
+                .read(cx)
+                .message
+                .clone();
             editor.update(cx, |editor, cx| editor.set_plain_text("amended!", cx));
             workspace.git_amend(window, cx);
         });
@@ -2384,7 +2414,12 @@ mod tests {
             "the staged change is in the amended commit"
         );
         workspace.update_in(cx, |workspace, _window, cx| {
-            let editor = workspace.git_panel.read(cx).message.clone();
+            let editor = workspace
+                .active_session_mut()
+                .git_panel
+                .read(cx)
+                .message
+                .clone();
             assert_eq!(
                 editor.read(cx).plain_text(),
                 "",

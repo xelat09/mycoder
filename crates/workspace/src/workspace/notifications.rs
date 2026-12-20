@@ -58,8 +58,7 @@ impl Workspace {
         }
         let Some(session_index) = self
             .project_sessions
-            .sessions
-            .iter()
+            .sessions()
             .position(|session| session.fleet_agents.contains(&panel))
         else {
             return;
@@ -73,7 +72,7 @@ impl Workspace {
             && self.chrome.chat_peek.as_ref() == Some(&panel)
             && self.peek_event_needs_editor(event)
         {
-            self.chrome.pending_chat_peek_handoff = Some(panel.clone());
+            self.queue_shell_effect(ShellEffect::ChatPeekHandoff(panel.clone()));
             cx.notify();
             // Treat ⤢ as "open in Editor" (Chat has no AI full-screen mode).
             if matches!(event, agent_panel::PanelEvent::ToggleFullScreenRequest) {
@@ -124,9 +123,12 @@ impl Workspace {
                 );
             }
             agent_panel::PanelEvent::OpenHistoryRequest => {
-                self.project_sessions.sessions[session_index].agent_panel = panel.clone();
-                // No window is available, so consume it on the next render (same detour as pending_transient_tab, #5).
-                self.project_sessions.sessions[session_index].pending_open_history = true;
+                self.project_sessions.projects[session_index]
+                    .session
+                    .agent_panel = panel.clone();
+                // No window is available, so consume it on the next render (same detour as queued shell effects, #5).
+                let target = self.slot_target(session_index).expect("slot index");
+                self.queue_shell_effect(ShellEffect::OpenHistory { target });
                 cx.notify();
             }
             agent_panel::PanelEvent::ToggleFullScreenRequest => {
@@ -143,8 +145,7 @@ impl Workspace {
                 // A child event subscription has no Window. If we changed the layout directly here,
                 // the focus path of the relocated AgentPanel would be orphaned and all Workspace actions would die.
                 // Hand it to the common effect-cycle handling that has a Window (two consecutive requests cancel out).
-                self.chrome.pending_agent_full_screen_toggle =
-                    !self.chrome.pending_agent_full_screen_toggle;
+                self.queue_agent_full_screen_toggle();
                 cx.notify();
             }
             agent_panel::PanelEvent::TurnEnded {
@@ -156,7 +157,9 @@ impl Workspace {
                 outcome,
                 muted,
             } => {
-                self.project_sessions.sessions[session_index].waiting_thread = None;
+                self.project_sessions.projects[session_index]
+                    .session
+                    .waiting_thread = None;
                 let completed = *outcome == agent_panel::TurnOutcome::Completed;
                 let is_integration_slot = self
                     .project_sessions
@@ -183,7 +186,8 @@ impl Workspace {
                             Some(digest.clone().unwrap_or_else(|| summary.clone()));
                     }
                 }
-                let remaining = self.project_sessions.sessions[session_index]
+                let remaining = self.project_sessions.projects[session_index]
+                    .session
                     .fleet_agents
                     .iter()
                     .flat_map(|panel| panel.read(cx).statuses())
@@ -231,7 +235,8 @@ impl Workspace {
                 }
                 // Todo board: clear that thread's running marker and reload the board
                 // (reflect immediately, before the watcher, when the agent checks off todos.md; M12-10).
-                self.project_sessions.sessions[session_index]
+                self.project_sessions.projects[session_index]
+                    .session
                     .todo_panel
                     .update(cx, |panel, cx| panel.clear_running_color(*color, cx));
                 self.reload_todo_board_for(session_index, cx);
@@ -243,8 +248,11 @@ impl Workspace {
                 message,
                 muted,
             } => {
-                self.project_sessions.sessions[session_index].waiting_thread = None;
-                let another_running = self.project_sessions.sessions[session_index]
+                self.project_sessions.projects[session_index]
+                    .session
+                    .waiting_thread = None;
+                let another_running = self.project_sessions.projects[session_index]
+                    .session
                     .fleet_agents
                     .iter()
                     .flat_map(|panel| panel.read(cx).statuses())
@@ -377,10 +385,13 @@ impl Workspace {
                 if let Some(diff_text) = project::unified_diff_texts(old_text, new_text, title) {
                     let mut buffer = Buffer::from_str(&diff_text);
                     buffer.set_read_only(true);
-                    self.project_sessions.sessions[session_index].pending_transient_tab = Some((
-                        PathBuf::from(i18n::t!("difftab.proposal_title", "title" => title)),
-                        buffer,
-                    ));
+                    let target = self.slot_target(session_index).expect("slot index");
+                    let title = PathBuf::from(i18n::t!("difftab.proposal_title", "title" => title));
+                    self.queue_shell_effect(ShellEffect::TransientTab {
+                        target,
+                        title,
+                        buffer: Box::new(buffer),
+                    });
                     cx.notify();
                 }
             }
@@ -391,7 +402,12 @@ impl Workspace {
             agent_panel::PanelEvent::OpenPreviewRequest { path } => {
                 // Clicking means "I want to see it". In AI full-screen the center is the Agent, so opening would show nothing.
                 self.exit_agent_full_screen(cx);
-                self.project_sessions.sessions[session_index].pending_preview = Some(path.clone());
+                let target = self.slot_target(session_index).expect("slot index");
+                self.queue_shell_effect(ShellEffect::Preview {
+                    target,
+                    path: path.clone(),
+                    keeps_focus: false,
+                });
                 cx.notify();
             }
             agent_panel::PanelEvent::ChatRowsChanged => {}
@@ -404,11 +420,14 @@ impl Workspace {
             }
             agent_panel::PanelEvent::FilesTouched { files, color } => {
                 for file in files {
-                    self.project_sessions.sessions[session_index]
+                    self.project_sessions.projects[session_index]
+                        .session
                         .agent_touched
                         .insert(file.clone(), *color);
                     // If open, color the gutter with the thread color (live attribution, M12-3).
-                    if let Some(editor) = self.project_sessions.sessions[session_index]
+                    if let Some(editor) = self.project_sessions.projects[session_index]
+                        .session
+                        .editor_area
                         .tabs
                         .iter()
                         .find(|tab| &tab.path == file)
@@ -439,8 +458,9 @@ impl Workspace {
         muted: bool,
         cx: &mut Context<Self>,
     ) {
-        self.project_sessions.sessions[session_index].waiting_thread =
-            Some((thread.clone(), color));
+        self.project_sessions.projects[session_index]
+            .session
+            .waiting_thread = Some((thread.clone(), color));
         cx.notify(); // start the low-frequency awaiting-approval clock from root render (needed even when muted).
         let reason = match waiting_for {
             WaitingFor::Permission => "permission_waiting",
@@ -466,7 +486,8 @@ impl Workspace {
             self.push_toast_linked(
                 SharedString::from(format!("● {thread} — {waiting}")),
                 color,
-                (self.project_sessions.sessions[session_index]
+                (self.project_sessions.projects[session_index]
+                    .session
                     .fleet_agents
                     .len()
                     == 1)
@@ -599,17 +620,23 @@ impl Workspace {
         self.exit_agent_full_screen(cx);
         // When `.html` is referenced **without a line number**, show the formatted preview rather than the source
         // (it is pasted with the intent to show it; with a line number the user wants that line's source, so fall through).
+        let target = self.slot_target(session_index).expect("slot index");
         if line.is_none() && lang::language_for_path(&path) == Some(lang::LanguageId::Html) {
-            self.project_sessions.sessions[session_index].pending_preview = Some(path);
+            self.queue_shell_effect(ShellEffect::Preview {
+                target,
+                path,
+                keeps_focus: false,
+            });
             cx.notify();
             return;
         }
         // Lines/columns arrive 1-based (`:0` is treated as the start).
-        self.project_sessions.sessions[session_index].pending_navigation = Some((
+        self.queue_shell_effect(ShellEffect::Navigation {
+            target,
             path,
-            line.unwrap_or(1).saturating_sub(1) as usize,
-            column.unwrap_or(1).saturating_sub(1) as usize,
-        ));
+            line: line.unwrap_or(1).saturating_sub(1) as usize,
+            column: column.unwrap_or(1).saturating_sub(1) as usize,
+        });
         cx.notify();
     }
 
@@ -762,12 +789,13 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if session_index >= self.project_sessions.sessions.len() {
+        if session_index >= self.project_sessions.projects.len() {
             return;
         }
         if self.chat_mode() {
             // Open on the right while staying in Chat (so approvals/questions can be answered in place).
-            let panel = self.project_sessions.sessions[session_index]
+            let panel = self.project_sessions.projects[session_index]
+                .session
                 .agent_panel
                 .clone();
             self.open_chat_peek(panel, thread_index, window, cx);
@@ -776,7 +804,8 @@ impl Workspace {
             self.reveal_agent_in_fleet(session_index, thread_index, window, cx);
         } else {
             self.switch_project(session_index, window, cx);
-            let panel = self.project_sessions.sessions[session_index]
+            let panel = self.project_sessions.projects[session_index]
+                .session
                 .agent_panel
                 .clone();
             panel.update(cx, |panel, cx| panel.focus_thread(thread_index, cx));

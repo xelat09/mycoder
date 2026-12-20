@@ -324,12 +324,12 @@ impl Workspace {
                     })
                     .unwrap_or_default();
                 let opened = paths.len();
-                self.chrome.pending_external_open.extend(paths);
+                self.queue_external_paths(paths);
                 // `mycodercli <path>:<line>[:<column>]` (line/column 1-based). The CLI sends `path:line` separately
                 // (distinguishing files whose names contain `:12` is the CLI's job, since it can check existence).
-                self.chrome
-                    .pending_external_goto
-                    .extend(positions_from_params(&params));
+                for (path, line, column) in positions_from_params(&params) {
+                    self.queue_shell_effect(ShellEffect::OpenExternalGoto { path, line, column });
+                }
                 // Rendering stops while minimized/hidden. Don't rely only on the queue waiting for a render;
                 // restore the window at the end of the effect cycle and consume the request.
                 if let Some(handle) = self
@@ -424,7 +424,7 @@ impl Workspace {
                     let _ = respond.send(err(i18n::t!("ipc.err_task_not_open_spawn")));
                     return;
                 };
-                let panel = self.project_sessions.sessions[index].fleet_agents[0].clone();
+                let panel = self.project_sessions.projects[index].session.fleet_agents[0].clone();
                 panel.update(cx, |panel, cx| panel.send_prompt_text(message, cx));
                 cx.notify();
                 let _ = respond.send(ok(serde_json::json!({ "session_index": index })));
@@ -961,10 +961,11 @@ impl Workspace {
     /// Does not start PTYs.
     fn control_terminals(&self, cx: &App) -> Vec<ControlTerminal> {
         let mut terminals = Vec::new();
-        for (session_index, session) in self.project_sessions.sessions.iter().enumerate() {
+        for (session_index, session) in self.project_sessions.sessions().enumerate() {
             let dock = session.terminal_dock.read(cx);
             // Editor-area tabs (O24) also carry a dock id, so distinguish them by id.
             let editor_sessions: Vec<u64> = session
+                .editor_area
                 .tabs
                 .iter()
                 .filter_map(|tab| tab.terminal().map(|(_, id)| id))
@@ -1057,7 +1058,7 @@ impl Workspace {
             let _ = respond.send(err(i18n::t!("ipc.err_diff_paths_required")));
             return;
         };
-        if self.project_sessions.sessions.is_empty() {
+        if self.project_sessions.projects.is_empty() {
             let _ = respond.send(err(i18n::t!("ipc.err_no_project")));
             return;
         }
@@ -1110,15 +1111,18 @@ impl Workspace {
                     let mut buffer = Buffer::from_str(&diff_text);
                     buffer.set_read_only(true);
                     let active = workspace.project_sessions.active;
-                    match workspace.project_sessions.sessions.get_mut(active) {
-                        Some(session) => {
-                            session.pending_transient_tab = Some((title.clone(), buffer));
-                            cx.activate(true);
-                            cx.notify();
-                            ok(serde_json::json!({ "opened": true, "title": title }))
-                        }
-                        None => err(i18n::t!("ipc.err_no_project")),
-                    }
+                    let Some(slot) = workspace.project_sessions.projects.get(active) else {
+                        return err(i18n::t!("ipc.err_no_project"));
+                    };
+                    let target = SessionTarget::Slot(slot.task_space.id.clone());
+                    workspace.queue_shell_effect(ShellEffect::TransientTab {
+                        target,
+                        title: title.clone(),
+                        buffer: Box::new(buffer),
+                    });
+                    cx.activate(true);
+                    cx.notify();
+                    ok(serde_json::json!({ "opened": true, "title": title }))
                 })
                 .unwrap_or_else(|_| err(i18n::t!("ipc.err_gui_gone")));
             let _ = respond.send(response);
@@ -1175,7 +1179,7 @@ impl Workspace {
                 .fleet_cells
                 .push(FleetPane::Task { space: space_id });
         }
-        let panel = self.project_sessions.sessions[index].fleet_agents[0].clone();
+        let panel = self.project_sessions.projects[index].session.fleet_agents[0].clone();
         let thread_index = panel.update(cx, |panel, cx| {
             let thread_index = panel.acquire_thread(agent, cx);
             if let Some(prompt) = prompt {
@@ -1191,7 +1195,9 @@ impl Workspace {
     /// For threads awaiting approval, include the request's id and text (to pass to `fleet_recommend`, FLEET §5.5) and any attached recommendation.
     fn ipc_digest(&self, index: usize, cx: &mut Context<Self>) -> serde_json::Value {
         let slot = &self.project_sessions.projects[index];
-        let statuses = self.project_sessions.sessions[index].agent_statuses(cx);
+        let statuses = self.project_sessions.projects[index]
+            .session
+            .agent_statuses(cx);
         let threads: Vec<serde_json::Value> = statuses
             .iter()
             .map(|(panel, thread_index, status)| {
@@ -1417,8 +1423,14 @@ mod tests {
         );
         assert_eq!(response["result"]["opened"], 1);
         workspace.read_with(cx, |workspace, _| {
-            assert!(workspace.chrome.pending_external_open.is_empty());
-            assert!(workspace.overlays.pending_project_switch.is_none());
+            assert!(!workspace
+                .pending_shell_effects
+                .iter()
+                .any(|effect| matches!(effect, ShellEffect::OpenExternalPaths(_))));
+            assert!(!workspace
+                .pending_shell_effects
+                .iter()
+                .any(|effect| matches!(effect, ShellEffect::SwitchProject(_))));
             assert_eq!(workspace.active_slot().unwrap().worktree.root(), folder);
         });
         let _ = std::fs::remove_dir_all(directory);
@@ -1430,7 +1442,10 @@ mod tests {
         cx: &mut gpui::VisualTestContext,
     ) -> (Entity<TerminalView>, Entity<TerminalView>) {
         workspace.update(cx, |workspace, cx| {
-            let dock = workspace.project_sessions.sessions[0].terminal_dock.clone();
+            let dock = workspace.project_sessions.projects[0]
+                .session
+                .terminal_dock
+                .clone();
             dock.update(cx, |dock, cx| {
                 dock.use_test_terminals();
                 (dock.ensure_active_test(cx), dock.start_session(7, cx))
@@ -1484,6 +1499,8 @@ mod tests {
         let editor_terminal = workspace.update_in(cx, |workspace, window, cx| {
             workspace.new_terminal_tab(&NewTerminalTab, window, cx);
             workspace
+                .active_session_mut()
+                .editor_area
                 .tabs
                 .last()
                 .and_then(EditorTab::terminal)
@@ -1628,7 +1645,7 @@ mod tests {
             slot.task_space.kind = SpaceKind::Task;
             (
                 slot.task_space.id.0.clone(),
-                workspace.project_sessions.sessions[0].fleet_agents[0].clone(),
+                workspace.project_sessions.projects[0].session.fleet_agents[0].clone(),
             )
         });
         let _answers = panel.update(cx, |panel, cx| {
@@ -1711,12 +1728,23 @@ mod tests {
         assert_eq!(opened["result"]["title"], title.display().to_string());
         // It becomes a diff tab on the next effect cycle (if not yet, it is pending).
         let text = workspace.update(cx, |workspace, cx| {
-            let session = &workspace.project_sessions.sessions[workspace.project_sessions.active];
-            if let Some((pending_title, buffer)) = &session.pending_transient_tab {
+            let pending = workspace
+                .pending_shell_effects
+                .iter()
+                .find_map(|effect| match effect {
+                    ShellEffect::TransientTab { title, buffer, .. } => Some((title, buffer)),
+                    _ => None,
+                });
+            if let Some((pending_title, buffer)) = pending {
                 assert_eq!(pending_title, &title);
                 return buffer.text();
             }
+            let session = workspace
+                .project_sessions
+                .session(workspace.project_sessions.active)
+                .expect("session index");
             let tab = session
+                .editor_area
                 .tabs
                 .iter()
                 .find(|tab| tab.path == title)

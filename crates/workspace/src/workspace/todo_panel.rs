@@ -310,8 +310,7 @@ impl Render for TodoPanel {
 impl Workspace {
     pub(crate) fn todo_session_index(&self, panel: &Entity<TodoPanel>) -> Option<usize> {
         self.project_sessions
-            .sessions
-            .iter()
+            .sessions()
             .position(|session| session.todo_panel == *panel)
     }
 
@@ -342,7 +341,7 @@ impl Workspace {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let panel = self.todo_panel.clone();
+        let panel = self.active_session_mut().todo_panel.clone();
         let was_open = panel.read(cx).open;
         panel.update(cx, |panel, cx| panel.set_open(!was_open, cx));
         if !was_open {
@@ -357,8 +356,7 @@ impl Workspace {
     pub(crate) fn reload_todo_board_for(&mut self, session_index: usize, cx: &mut Context<Self>) {
         let Some(panel) = self
             .project_sessions
-            .sessions
-            .get(session_index)
+            .session(session_index)
             .map(|session| session.todo_panel.clone())
         else {
             return;
@@ -400,7 +398,8 @@ impl Workspace {
         else {
             return;
         };
-        let panel = self.project_sessions.sessions[session_index]
+        let panel = self.project_sessions.projects[session_index]
+            .session
             .todo_panel
             .clone();
         let accent = self.project_sessions.projects[session_index].color;
@@ -430,7 +429,7 @@ impl Workspace {
         text: String,
         cx: &mut Context<Self>,
     ) {
-        let Some(session) = self.project_sessions.sessions.get(session_index) else {
+        let Some(session) = self.project_sessions.session(session_index) else {
             return;
         };
         let prompt = i18n::t!("todos.send_prompt", "text" => text);
@@ -455,7 +454,8 @@ impl Workspace {
         else {
             return;
         };
-        let panel = self.project_sessions.sessions[session_index]
+        let panel = self.project_sessions.projects[session_index]
+            .session
             .todo_panel
             .clone();
         if panel.read(cx).plan_busy {
@@ -513,7 +513,8 @@ impl Workspace {
         else {
             return;
         };
-        let panel = self.project_sessions.sessions[session_index]
+        let panel = self.project_sessions.projects[session_index]
+            .session
             .todo_panel
             .clone();
         let accent = self.project_sessions.projects[session_index].color;
@@ -537,7 +538,7 @@ impl Workspace {
     }
 
     pub(crate) fn render_todo_board(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let panel = self.todo_panel.clone();
+        let panel = self.active_session().todo_panel.clone();
         let accent = self.accent();
         panel.update(cx, |panel, _| panel.set_visuals(self.theme.clone(), accent));
         div()

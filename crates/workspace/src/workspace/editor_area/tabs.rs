@@ -3,7 +3,7 @@ use crate::workspace::*;
 impl Workspace {
     /// Current selection state. Agents Permanent tabs and file tabs are exclusive, so this 1 value is the truth source.
     pub(crate) fn selected_surface(&self) -> SurfaceSelection {
-        self.project_sessions.selected_surface
+        self.project_sessions.active_session().selected_surface
     }
 
     /// The only entrance to change your choices. Open/close file/press tab/switch mode —
@@ -12,11 +12,13 @@ impl Workspace {
     pub(crate) fn select_surface(&mut self, selection: SurfaceSelection) {
         // Do not create a "select file" state when there are no files. Return to the permanent Agents side.
         let selection = match selection {
-            SurfaceSelection::Editor if self.tabs.is_empty() => SurfaceSelection::Agent,
+            SurfaceSelection::Editor if self.active_session_mut().editor_area.tabs.is_empty() => {
+                SurfaceSelection::Agent
+            }
             other => other,
         };
-        self.project_sessions.selected_surface = selection;
-        self.project_sessions.agent_active = selection.is_agent();
+        self.project_sessions.active_session_mut().selected_surface = selection;
+        self.project_sessions.active_session_mut().agent_active = selection.is_agent();
         // We will not touch on opening and closing the settings here. If the setting closes when you click the center, it cannot be used.
         // Only the entrance (activate_agent_tab) where the Agents tab is explicitly pressed will retract the settings.
     }
@@ -40,7 +42,7 @@ impl Workspace {
         self.select_surface(SurfaceSelection::Agent);
         // The settings are only retreated when moving from the settings screen to the Agents tab (middle click general does not retreat).
         self.chrome.show_settings = false;
-        let panel = self.agent_panel.clone();
+        let panel = self.active_session_mut().agent_panel.clone();
         window.defer(cx, move |window, cx| {
             panel.update(cx, |panel, cx| panel.focus_composer(window, cx));
         });
@@ -57,7 +59,8 @@ impl Workspace {
         // gpui resolves the no-context binding at the deepest level (it cannot be separated with keymap), so it is distributed here.
         // If it is focus dependent, transcript will be canceled by clicking, so use agent_active which is confirmed by clicking.
         if self.agent_surface_active() {
-            self.agent_panel
+            self.active_session_mut()
+                .agent_panel
                 .update(cx, |panel, cx| panel.close_active_thread(cx));
             return;
         }
@@ -74,8 +77,13 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.tabs.len() > 1 {
-            self.select_tab((self.active_tab + 1) % self.tabs.len(), window, cx);
+        let count = self.active_session().editor_area.tabs.len();
+        if count > 1 {
+            self.select_tab(
+                (self.active_session().editor_area.active_tab + 1) % count,
+                window,
+                cx,
+            );
         }
     }
 
@@ -86,9 +94,13 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let count = self.tabs.len();
+        let count = self.active_session().editor_area.tabs.len();
         if count > 1 {
-            self.select_tab((self.active_tab + count - 1) % count, window, cx);
+            self.select_tab(
+                (self.active_session().editor_area.active_tab + count - 1) % count,
+                window,
+                cx,
+            );
         }
     }
 
@@ -100,11 +112,17 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if self.agent_surface_active() {
-            self.agent_panel
+            self.active_session_mut()
+                .agent_panel
                 .update(cx, |panel, cx| panel.restore_closed_thread(cx));
             return;
         }
-        if let Some(path) = self.recently_closed_files.pop() {
+        if let Some(path) = self
+            .active_session_mut()
+            .editor_area
+            .recently_closed_files
+            .pop()
+        {
             self.open_file(path, window, cx);
         }
     }
@@ -117,7 +135,8 @@ impl Workspace {
     ) {
         // Since the right dock has disappeared, when you publish a thread, select the Agents tab (same as the old "Open right dock").
         self.select_surface(SurfaceSelection::Agent);
-        self.agent_panel
+        self.active_session_mut()
+            .agent_panel
             .update(cx, |panel, cx| panel.new_thread(cx));
         cx.notify();
     }
@@ -131,7 +150,7 @@ impl Workspace {
         };
         self.select_surface(SurfaceSelection::Agent);
         let label = agent.label().to_string();
-        let panel = self.agent_panel.clone();
+        let panel = self.active_session_mut().agent_panel.clone();
         panel.update(cx, |panel, cx| panel.start_first_thread(&label, cx));
         window.defer(cx, move |window, cx| {
             panel.update(cx, |panel, cx| panel.focus_composer(window, cx));
@@ -152,7 +171,8 @@ impl Workspace {
         }
         // Since the right dock has disappeared, when you publish a thread, select the Agents tab (same as the old "Open right dock").
         self.select_surface(SurfaceSelection::Agent);
-        self.agent_panel
+        self.active_session_mut()
+            .agent_panel
             .update(cx, |panel, cx| panel.new_thread_with_agent(agent, cx));
         cx.notify();
     }
@@ -169,7 +189,8 @@ impl Workspace {
             self.select_next_tab(&SelectNextTab, window, cx);
             return;
         }
-        self.agent_panel
+        self.active_session_mut()
+            .agent_panel
             .update(cx, |panel, cx| panel.select_next_thread(cx));
         cx.notify();
     }
@@ -185,7 +206,8 @@ impl Workspace {
             self.select_prev_tab(&SelectPrevTab, window, cx);
             return;
         }
-        self.agent_panel
+        self.active_session_mut()
+            .agent_panel
             .update(cx, |panel, cx| panel.select_prev_thread(cx));
         cx.notify();
     }
@@ -219,11 +241,12 @@ impl Workspace {
             self.chrome.fleet_mode = false;
         }
         self.select_surface(SurfaceSelection::Agent); // ⌘W / thread navigation's destination is fixed to AI
-        self.agent_panel
+        self.active_session_mut()
+            .agent_panel
             .update(cx, |panel, cx| panel.parent_width_changed(cx));
         // Reserve focus after notify of state. In the next frame, AgentPanel is on the right dock / center
         // No matter which way you move, the same composer FocusHandle will appear in the new dispatch tree.
-        let panel = self.agent_panel.clone();
+        let panel = self.active_session_mut().agent_panel.clone();
         window.defer(cx, move |window, cx| {
             panel.update(cx, |panel, cx| panel.focus_composer(window, cx));
         });
@@ -242,7 +265,8 @@ impl Workspace {
         }
         self.chrome.agent_full_screen = false;
         self.select_surface(SurfaceSelection::Editor); // The editor side I'm going to show you is destination of ⌘W
-        self.agent_panel
+        self.active_session_mut()
+            .agent_panel
             .update(cx, |panel, cx| panel.parent_width_changed(cx));
         cx.notify();
     }
@@ -361,7 +385,8 @@ impl Workspace {
                 }),
             )
             .child(
-                self.agent_panel
+                self.active_session()
+                    .agent_panel
                     .clone()
                     .cached(StyleRefinement::default().flex().flex_col().size_full()),
             )
@@ -378,11 +403,11 @@ impl Workspace {
     // ── Lower dock terminal (M8) ──
 
     /// Resolve Host setting of project to launch spec which can be handled by TerminalDock.
-    pub(crate) fn terminal_launch_for(slot: Option<&ProjectSlot>) -> TerminalLaunch {
-        let (cwd, shell) = slot
-            .map(|slot| {
-                let root = slot.worktree.root().to_path_buf();
-                match slot.worktree.host().terminal_launch(&root) {
+    pub(crate) fn terminal_launch_for(worktree: Option<&Worktree>) -> TerminalLaunch {
+        let (cwd, shell) = worktree
+            .map(|worktree| {
+                let root = worktree.root().to_path_buf();
+                match worktree.host().terminal_launch(&root) {
                     // launch is returned by the default shell specification (§W4) of Windows.
                     // If you do not pass cwd, it will not open with project root.
                     Ok(Some(host::TerminalLaunch::Program(launch))) => {
@@ -420,7 +445,8 @@ impl Workspace {
 
     /// Focus on the active terminal (receive keystrokes).
     pub(crate) fn focus_active_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.terminal_dock
+        self.active_session_mut()
+            .terminal_dock
             .update(cx, |dock, cx| dock.focus_active(window, cx));
     }
 
@@ -454,7 +480,12 @@ impl Workspace {
 
     /// Close the active editor tab and move to the next one (⌘W). Notify pinned tabs without closing them (O26).
     pub(crate) fn close_active_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get(self.active_tab) else {
+        let Some(tab) = self
+            .active_session()
+            .editor_area
+            .tabs
+            .get(self.active_session().editor_area.active_tab)
+        else {
             return;
         };
         if tab.pinned {
@@ -466,7 +497,7 @@ impl Workspace {
             );
             return;
         }
-        self.close_tab_at(self.active_tab, window, cx);
+        self.close_tab_at(self.active_session().editor_area.active_tab, window, cx);
     }
 
     /// `index` Close tab. If the tab is for a terminal with a process running in the foreground, check it first (O24·
@@ -488,21 +519,24 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if index >= self.tabs.len() {
+        if index >= self.active_session_mut().editor_area.tabs.len() {
             return;
         }
         // To close the active tab, collapse the ⌘F bar/hover (the target editor disappears).
-        if index == self.active_tab {
+        if index == self.active_session_mut().editor_area.active_tab {
             self.dismiss_buffer_search(cx);
             self.close_hover(cx);
         }
-        let tab = self.tabs.remove(index);
+        let tab = self.active_session_mut().editor_area.tabs.remove(index);
         // Change reviews remain in session (shared with Fleet's Changes tab). Stop loading when closed (R02).
         if let TabContent::Review(review) = &tab.content {
             self.review_tab_closed(review, cx);
         }
         if !tab.transient {
-            self.recently_closed_files.push(tab.path.clone());
+            self.active_session_mut()
+                .editor_area
+                .recently_closed_files
+                .push(tab.path.clone());
             // The image tab does not send didOpen, so it does not send didClose either.
             if tab.editor().is_some() {
                 self.lsp_did_close(&tab.path);
@@ -511,7 +545,8 @@ impl Workspace {
         // Terminal tab: Remove from dock id = This tab will be the last owner and will fall down with the tab.
         // The terminal moved to the lower dock has already been removed from `detached`, so it does not stop.
         if let Some((_, session)) = tab.terminal() {
-            self.terminal_dock
+            self.active_session_mut()
+                .terminal_dock
                 .update(cx, |dock, cx| dock.terminate_session(session, cx));
         }
         // hot exit: Closing the tab = discarding unsaved edits (current specifications), so the snapshot will also be deleted.
@@ -525,27 +560,35 @@ impl Workspace {
                 .detach();
         }
         // Move active into the scope.
-        if self.tabs.is_empty() {
-            self.active_tab = 0;
-            self.split_editor = None; // If there is nothing, collapse the split (comparison view) as well.
-                                      // Even after closing the last file, the permanent Agents tab remains (switch the tab row to the Agent side).
+        if self.active_session_mut().editor_area.tabs.is_empty() {
+            self.active_session_mut().editor_area.active_tab = 0;
+            self.active_session_mut().editor_area.split_editor = None; // If there is nothing, collapse the split (comparison view) as well.
+                                                                       // Even after closing the last file, the permanent Agents tab remains (switch the tab row to the Agent side).
             self.select_surface(SurfaceSelection::Agent);
-            let panel = self.agent_panel.clone();
+            let panel = self.active_session_mut().agent_panel.clone();
             window.defer(cx, move |window, cx| {
                 panel.update(cx, |panel, cx| panel.focus_composer(window, cx));
             });
-        } else if index < self.active_tab {
-            self.active_tab -= 1;
-        } else if index == self.active_tab {
-            self.active_tab = self.active_tab.min(self.tabs.len() - 1);
+        } else if index < self.active_session_mut().editor_area.active_tab {
+            self.active_session_mut().editor_area.active_tab -= 1;
+        } else if index == self.active_session().editor_area.active_tab {
+            let area = self.editor_area_mut();
+            area.active_tab = area.active_tab.min(area.tabs.len() - 1);
         }
         // Synchronize the truth sources so that the selection does not continue to point to the next subscript even if you close it in another tab.
         // Agents When the side is selected, leave it as is (just close the file on the back).
-        if !self.tabs.is_empty() && !self.selected_surface().is_agent() {
+        if !self.active_session_mut().editor_area.tabs.is_empty()
+            && !self.selected_surface().is_agent()
+        {
             self.select_surface(SurfaceSelection::Editor);
         }
         // Focus on new active tab + reflect diagnosis.
-        if let Some(tab) = self.tabs.get(self.active_tab) {
+        if let Some(tab) = self
+            .active_session()
+            .editor_area
+            .tabs
+            .get(self.active_session().editor_area.active_tab)
+        {
             if let Some(editor) = tab.editor().cloned() {
                 let handle = editor.read(cx).focus_handle(cx);
                 window.focus(&handle, cx);
@@ -554,7 +597,12 @@ impl Workspace {
                 window.focus(&handle, cx);
             }
         }
-        let selected = self.tabs.get(self.active_tab).map(|tab| tab.path.clone());
+        let selected = self
+            .active_session()
+            .editor_area
+            .tabs
+            .get(self.active_session().editor_area.active_tab)
+            .map(|tab| tab.path.clone());
         let active = self.project_sessions.active;
         if let Some(slot) = self.project_sessions.slot_mut(active) {
             slot.explorer.selected = selected;
@@ -574,11 +622,13 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if index >= self.tabs.len() {
+        if index >= self.active_session_mut().editor_area.tabs.len() {
             return;
         }
-        let targets: Vec<usize> = (0..self.tabs.len())
-            .filter(|target| *target != index && !self.tabs[*target].pinned)
+        let targets: Vec<usize> = (0..self.active_session_mut().editor_area.tabs.len())
+            .filter(|target| {
+                *target != index && !self.active_session_mut().editor_area.tabs[*target].pinned
+            })
             .collect();
         self.close_tabs_asking(targets, window, cx);
     }
@@ -590,39 +640,45 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if index >= self.tabs.len() {
+        if index >= self.active_session_mut().editor_area.tabs.len() {
             return;
         }
-        let targets: Vec<usize> = ((index + 1)..self.tabs.len())
-            .filter(|target| !self.tabs[*target].pinned)
+        let targets: Vec<usize> = ((index + 1)..self.active_session_mut().editor_area.tabs.len())
+            .filter(|target| !self.active_session_mut().editor_area.tabs[*target].pinned)
             .collect();
         self.close_tabs_asking(targets, window, cx);
     }
 
     /// Activate the `index`th tab (tab click, ⌘{ / ⌘}, duplicate open).
     pub(crate) fn select_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if index >= self.tabs.len() {
+        if index >= self.active_session_mut().editor_area.tabs.len() {
             return;
         }
         // If you want to move to another tab, collapse the ⌘F bar/hover (state for each editor).
-        if index != self.active_tab {
+        if index != self.active_session_mut().editor_area.active_tab {
             self.dismiss_buffer_search(cx);
             self.close_hover(cx);
         }
-        let Some((handle, path, editor, terminal, transient)) = self.tabs.get(index).map(|tab| {
-            (
-                tab.focus_handle(cx),
-                tab.path.clone(),
-                tab.editor().cloned(),
-                tab.is_terminal(),
-                tab.transient,
-            )
-        }) else {
+        let Some((handle, path, editor, terminal, transient)) = self
+            .active_session_mut()
+            .editor_area
+            .tabs
+            .get(index)
+            .map(|tab| {
+                (
+                    tab.focus_handle(cx),
+                    tab.path.clone(),
+                    tab.editor().cloned(),
+                    tab.is_terminal(),
+                    tab.transient,
+                )
+            })
+        else {
             return;
         };
         // Moved to file tab = Agents Leaves permanent tab. Since the subscript is active_tab,
         // After matching them here, update the surface selection with this one line.
-        self.active_tab = index;
+        self.active_session_mut().editor_area.active_tab = index;
         self.select_surface(SurfaceSelection::Editor);
         // Count the collision marks in the editor you moved to (O19, E05, and immediately display the obi).
         if let Some(editor) = editor.as_ref() {
@@ -653,7 +709,7 @@ impl Workspace {
             .unwrap_or(false);
         if has_language_server {
             self.ensure_lsp(cx);
-            if self.lsp_initialized {
+            if self.active_session_mut().editor_area.lsp_initialized {
                 self.lsp_did_open_active(cx);
             }
         }
@@ -670,7 +726,7 @@ impl Workspace {
     /// Move tab from `from` to `to` (drag reordering; active continues to point to the same tab).
     /// Do not cross the pinning divider (Pinned tabs are inside the pinned tabs, other tabs are placed outside of the pinned tabs, O26).
     pub(crate) fn move_tab(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
-        let count = self.tabs.len();
+        let count = self.active_session_mut().editor_area.tabs.len();
         if from >= count || to >= count || from == to {
             return;
         }
@@ -689,7 +745,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.split_editor.is_some() {
+        if self.active_session_mut().editor_area.split_editor.is_some() {
             self.close_split(window, cx);
             return;
         }
@@ -713,6 +769,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let Some(path) = self
+            .active_session_mut()
+            .editor_area
             .tabs
             .get(index)
             .filter(|tab| tab.editor().is_some() && !tab.transient)
@@ -722,7 +780,7 @@ impl Workspace {
             self.push_toast(i18n::t!("tabs.split_needs_file").into(), color, cx);
             return;
         };
-        self.split_editor = None;
+        self.active_session_mut().editor_area.split_editor = None;
         self.open_path_in_split(path, window, cx);
     }
 
@@ -747,14 +805,24 @@ impl Workspace {
         let split = cx.new(|cx| EditorView::new(buffer, theme, accent, cx));
         let handle = split.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
-        self.split_editor = Some(split);
+        self.active_session_mut().editor_area.split_editor = Some(split);
         cx.notify();
     }
 
     pub(crate) fn close_split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Cancels unfinished divisions (does not open after closing).
-        self.split_generation = self.split_generation.wrapping_add(1);
-        if self.split_editor.take().is_none() {
+        self.active_session_mut().editor_area.split_generation = self
+            .active_session_mut()
+            .editor_area
+            .split_generation
+            .wrapping_add(1);
+        if self
+            .active_session_mut()
+            .editor_area
+            .split_editor
+            .take()
+            .is_none()
+        {
             return;
         }
         if let Some(editor) = self.active_editor() {
@@ -789,15 +857,17 @@ mod tests {
             Workspace::new(vec![root.clone()], Theme::dark(), None, cx)
         });
         workspace.update_in(cx, |workspace, window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
             workspace.open_file_sync(root.join("a.txt"), window, cx);
             workspace.open_file_sync(root.join("b.txt"), window, cx);
-            assert_eq!(workspace.active_tab, 1);
+            assert_eq!(workspace.active_session_mut().editor_area.active_tab, 1);
             let split_text = |workspace: &Workspace, cx: &App| {
                 workspace
+                    .active_session()
+                    .editor_area
                     .split_editor
                     .as_ref()
                     .map(|split| split.read(cx).plain_text())
@@ -806,11 +876,11 @@ mod tests {
             workspace.split_dragged_tab(0, window, cx);
             assert_eq!(split_text(workspace, cx).as_deref(), Some("alpha\n"));
             assert_eq!(
-                workspace.tabs.len(),
+                workspace.active_session_mut().editor_area.tabs.len(),
                 2,
                 "The tabs in the main pane remain the same."
             );
-            assert_eq!(workspace.active_tab, 1);
+            assert_eq!(workspace.active_session_mut().editor_area.active_tab, 1);
 
             workspace.split_dragged_tab(1, window, cx);
             assert_eq!(
@@ -820,6 +890,7 @@ mod tests {
             );
 
             workspace
+                .active_session_mut()
                 .terminal_dock
                 .update(cx, |dock, _cx| dock.use_test_terminals());
             workspace.new_terminal_tab(&NewTerminalTab, window, cx);

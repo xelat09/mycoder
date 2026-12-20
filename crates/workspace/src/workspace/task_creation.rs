@@ -1045,7 +1045,7 @@ mod tests {
         let (workspace, cx) =
             cx.add_window_view(|_, cx| Workspace::new(vec![repo.clone()], Theme::dark(), None, cx));
         workspace.update_in(cx, |workspace, _window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -1099,7 +1099,7 @@ mod tests {
         let (workspace, cx) =
             cx.add_window_view(|_, cx| Workspace::new(vec![repo.clone()], Theme::dark(), None, cx));
         workspace.update_in(cx, |workspace, _window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -1183,7 +1183,7 @@ mod tests {
         let (workspace, cx) =
             cx.add_window_view(|_, cx| Workspace::new(vec![repo.clone()], Theme::dark(), None, cx));
         workspace.update_in(cx, |workspace, _window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -1227,7 +1227,7 @@ mod tests {
         let (workspace, cx) =
             cx.add_window_view(|_, cx| Workspace::new(vec![repo.clone()], Theme::dark(), None, cx));
         workspace.update_in(cx, |workspace, _window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -1291,7 +1291,7 @@ mod tests {
         let (workspace, cx) =
             cx.add_window_view(|_, cx| Workspace::new(vec![repo.clone()], Theme::dark(), None, cx));
         workspace.update_in(cx, |workspace, _window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -1349,7 +1349,7 @@ mod tests {
         let (workspace, cx) =
             cx.add_window_view(|_, cx| Workspace::new(vec![repo.clone()], Theme::dark(), None, cx));
         workspace.update_in(cx, |workspace, _window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -1411,7 +1411,7 @@ mod tests {
         let target = created.target.clone();
         assert!(target.exists() && created.new_branch);
         workspace.update_in(cx, |workspace, _window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }

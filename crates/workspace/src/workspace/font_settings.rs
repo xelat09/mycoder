@@ -175,11 +175,11 @@ mod tests {
         });
         // Same entry point as "Choose..." in settings (opens via a window-dependent post-step).
         workspace.update_in(cx, |workspace, _window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
-            workspace.chrome.pending_font_picker = Some("code_font_family");
+            workspace.queue_shell_effect(ShellEffect::OpenFontPicker("code_font_family"));
             cx.notify();
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));

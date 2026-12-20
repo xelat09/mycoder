@@ -879,14 +879,16 @@ impl Workspace {
                 let lsp_info = buffer
                     .path()
                     .filter(|path| language_server_for(path).is_some())
-                    .filter(|_| self.lsp_initialized)
+                    .filter(|_| self.active_session().editor_area.lsp_initialized)
                     .map(|path| {
                         let (line, character) = view.cursor_lsp_position();
                         (path.to_path_buf(), line, character)
                     });
-                let lsp_request = match (lsp_info, self.lsp.as_ref()) {
+                let lsp_request = match (lsp_info, self.active_session().editor_area.lsp.as_ref()) {
                     (Some((path, line, character)), Some(lsp)) => {
                         let diagnostics = self
+                            .active_session()
+                            .editor_area
                             .raw_diagnostics
                             .get(&path)
                             .and_then(|value| value.as_array())

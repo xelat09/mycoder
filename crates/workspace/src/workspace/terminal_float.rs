@@ -271,7 +271,8 @@ impl Workspace {
             // Hide first (without stealing focus back) so the receiving dock can take it.
             self.hide_floating_terminal(false, window, cx);
         }
-        self.terminal_dock
+        self.active_session_mut()
+            .terminal_dock
             .update(cx, |dock, cx| dock.attach_session(session, window, cx));
         self.chrome.show_bottom = true;
         cx.notify();
@@ -311,8 +312,10 @@ impl Workspace {
     fn float_terminal_cwd(&self) -> Option<PathBuf> {
         // A file tab in front: its folder wins (usually what "a terminal next to this file" means).
         if let Some(path) = self
+            .active_session()
+            .editor_area
             .tabs
-            .get(self.active_tab)
+            .get(self.active_session().editor_area.active_tab)
             .filter(|tab| tab.editor().is_some())
             .map(|tab| tab.path.clone())
         {
@@ -422,7 +425,7 @@ impl Workspace {
         match event {
             // The "▾" on the floating terminal also opens the chosen shell in that floating terminal.
             TerminalDockEvent::ChooseShell => {
-                self.chrome.pending_terminal_shell_menu = Some(dock.clone());
+                self.queue_shell_effect(ShellEffect::OpenTerminalShellMenu(dock.clone()));
             }
             TerminalDockEvent::OpenPath { path, line } => {
                 let resolved = if Path::new(path).is_absolute() {
@@ -433,17 +436,24 @@ impl Workspace {
                     };
                     home.join(path.strip_prefix("~/").unwrap_or(path))
                 };
-                self.pending_navigation = Some((resolved, line.saturating_sub(1) as usize, 0));
+                self.queue_shell_effect(ShellEffect::Navigation {
+                    target: self.session_target(),
+                    path: resolved,
+                    line: line.saturating_sub(1) as usize,
+                    column: 0,
+                });
             }
             TerminalDockEvent::OpenUrl(url) => self.open_url(url, cx),
             TerminalDockEvent::Dismissed => {
                 // This is an event with no window, so restore focus on the next frame.
                 let fallback = self.focus_handle.clone();
-                if let Some(floating) = self.chrome.floating_terminal.as_mut() {
+                let focus = self.chrome.floating_terminal.as_mut().map(|floating| {
                     floating.visible = false;
                     floating.drag_last = None;
-                    self.chrome.focus_next_frame =
-                        Some(floating.previous_focus.take().unwrap_or(fallback));
+                    floating.previous_focus.take().unwrap_or(fallback)
+                });
+                if let Some(focus) = focus {
+                    self.queue_shell_effect(ShellEffect::FocusNextFrame(focus));
                 }
             }
             TerminalDockEvent::RenameRequested(terminal) => {
@@ -451,7 +461,9 @@ impl Workspace {
             }
             TerminalDockEvent::FloatMaximize => self.toggle_float_maximize(cx),
             // Needs a Window (the receiving dock focuses the terminal) — run in post-processing.
-            TerminalDockEvent::FloatMoveToDock => self.chrome.pending_float_to_dock = true,
+            TerminalDockEvent::FloatMoveToDock => {
+                self.queue_shell_effect(ShellEffect::MoveFloatToDock)
+            }
             TerminalDockEvent::ChooseFolder => self.open_float_folder_picker(dock.clone(), cx),
         }
         cx.notify();
@@ -624,7 +636,7 @@ mod tests {
             Workspace::new(vec![root.clone()], Theme::dark(), None, cx)
         });
         workspace.update_in(cx, |workspace, _window, _cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }

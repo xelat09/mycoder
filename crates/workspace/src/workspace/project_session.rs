@@ -27,6 +27,18 @@ pub(crate) struct ProjectSlot {
     pub(crate) icon_image: Option<PathBuf>,
     /// Branch name for a linked worktree. `None` for normal/main slots.
     pub(crate) worktree_branch: Option<String>,
+    /// The long-lived UI/controller bundle of this rail slot. Owned by the slot, so a slot and its
+    /// session can never drift out of index alignment.
+    pub(crate) session: ProjectSession,
+}
+
+/// Rail-slot facts a [`ProjectSession`] is built from. A slot cannot be borrowed while its own
+/// `session` field is being constructed, so construction passes these facts separately.
+pub(crate) struct SessionSeed<'a> {
+    pub(crate) task_space: &'a TaskSpace,
+    pub(crate) name: &'a SharedString,
+    pub(crate) color: Hsla,
+    pub(crate) worktree: &'a Worktree,
 }
 
 impl ProjectSlot {
@@ -91,7 +103,6 @@ pub struct ProjectSession {
     /// Row data for the "＋" unified open (id → action). See [`OpenRow`].
     pub(crate) picker_open_rows: Vec<OpenRow>,
     pub(crate) todo_panel: Entity<TodoPanel>,
-    pub(crate) pending_open_history: bool,
     pub(crate) agent_touched: HashMap<PathBuf, Hsla>,
     pub(crate) waiting_thread: Option<(SharedString, Hsla)>,
     pub(crate) _watch: Option<project::Watch>,
@@ -119,16 +130,19 @@ impl ProjectSession {
     }
 }
 
-/// Private owner that keeps rail metadata and long-lived sessions at the same index.
+/// Owner of the rail: every [`ProjectSlot`] owns its [`ProjectSession`], so there are no
+/// parallel vectors and no index-alignment invariant to maintain.
 pub(crate) struct ProjectSessions {
     pub(crate) projects: Vec<ProjectSlot>,
+    /// Index of the project being viewed (`chat_active` keeps it as "which project to return to").
     pub(crate) active: usize,
-    pub(crate) sessions: Vec<ProjectSession>,
-    /// Session in Chat mode (`docs/CHAT.md`). Since it belongs to no project, it is not mixed into `projects` / `sessions`
-    /// (which share indices with rail slots). `None` until Chat is first opened.
+    /// Session of a workspace that has no rail slot at all (every root failed to open). At most
+    /// one, and only meaningful while `projects` is empty.
+    pub(crate) standalone: Option<ProjectSession>,
+    /// Session in Chat mode (`docs/CHAT.md`). Since it belongs to no project, it is not a rail slot.
+    /// `None` until Chat is first opened.
     pub(crate) chat: Option<ProjectSession>,
-    /// Whether Chat is being viewed. While `true`, `Deref` returns `chat`, so existing code that targets the "active session"
-    /// (tabs, preview, opening files) works in Chat unchanged.
+    /// Whether Chat is being viewed. While `true`, [`Self::active_session`] returns `chat`.
     pub(crate) chat_active: bool,
 }
 
@@ -140,6 +154,42 @@ impl ProjectSessions {
             return None;
         }
         self.projects.get_mut(index)
+    }
+
+    /// Session of rail slot `index` (not Chat). With no rail slot, index 0 is the standalone session.
+    pub(crate) fn session(&self, index: usize) -> Option<&ProjectSession> {
+        if let Some(slot) = self.projects.get(index) {
+            return Some(&slot.session);
+        }
+        if index == 0 {
+            return self.standalone.as_ref();
+        }
+        None
+    }
+
+    pub(crate) fn session_mut(&mut self, index: usize) -> Option<&mut ProjectSession> {
+        if let Some(slot) = self.projects.get_mut(index) {
+            return Some(&mut slot.session);
+        }
+        if index == 0 {
+            return self.standalone.as_mut();
+        }
+        None
+    }
+
+    /// Every project session (plus the standalone one when the rail is empty), in rail order.
+    pub(crate) fn sessions(&self) -> impl Iterator<Item = &ProjectSession> + '_ {
+        self.projects
+            .iter()
+            .map(|slot| &slot.session)
+            .chain(self.standalone.iter())
+    }
+
+    pub(crate) fn sessions_mut(&mut self) -> impl Iterator<Item = &mut ProjectSession> + '_ {
+        self.projects
+            .iter_mut()
+            .map(|slot| &mut slot.session)
+            .chain(self.standalone.iter_mut())
     }
 }
 
@@ -160,44 +210,26 @@ pub(crate) struct RepositoryController {
     pub(crate) task_files: Vec<project::DiffFile>,
 }
 
-impl Deref for ProjectSessions {
-    type Target = ProjectSession;
-
-    fn deref(&self) -> &Self::Target {
-        match &self.chat {
-            Some(chat) if self.chat_active => chat,
-            _ => &self.sessions[self.active],
-        }
-    }
-}
-
-impl DerefMut for ProjectSessions {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        match &mut self.chat {
-            Some(chat) if self.chat_active => chat,
-            _ => &mut self.sessions[self.active],
-        }
-    }
-}
-
 impl Workspace {
     pub(crate) fn create_project_session(
-        slot: Option<&ProjectSlot>,
+        slot: Option<SessionSeed<'_>>,
         theme: Theme,
         explorer_view: ExplorerView,
         storage: Option<storage::Storage>,
         cx: &mut Context<Self>,
     ) -> ProjectSession {
-        let task_panel = slot.is_some_and(|slot| !slot.task_space.is_integration());
+        let task_panel = slot
+            .as_ref()
+            .is_some_and(|seed| !seed.task_space.is_integration());
         let agent_panel = if task_panel {
             cx.new(|cx| AgentPanel::new_task(theme.clone(), cx))
         } else {
             cx.new(|cx| AgentPanel::new(theme.clone(), cx))
         };
         if let Some(storage) = storage {
-            if let Some(slot) = slot {
-                let scope = slot.task_space.id.0.clone();
-                let legacy = slot.name.to_string();
+            if let Some(seed) = &slot {
+                let scope = seed.task_space.id.0.clone();
+                let legacy = seed.name.to_string();
                 agent_panel.update(cx, |panel, cx| {
                     panel.set_storage_for_scope(storage, scope, &legacy, cx)
                 });
@@ -206,19 +238,24 @@ impl Workspace {
             }
         }
         let accent = slot
-            .map(|slot| slot.color)
+            .as_ref()
+            .map(|seed| seed.color)
             .unwrap_or_else(|| project_color(0));
-        let terminal_launch = Self::terminal_launch_for(slot);
+        let terminal_launch = Self::terminal_launch_for(slot.as_ref().map(|seed| seed.worktree));
         let terminal_dock =
             cx.new(|_| TerminalDock::new(terminal_launch, theme.clone()).with_accent(accent));
         let tests_dock = cx.new(|_| {
-            TerminalDock::new(Self::terminal_launch_for(slot), theme.clone()).with_accent(accent)
+            TerminalDock::new(
+                Self::terminal_launch_for(slot.as_ref().map(|seed| seed.worktree)),
+                theme.clone(),
+            )
+            .with_accent(accent)
         });
         let explorer = cx.new(|_| Explorer::new(explorer_view));
-        let git_target = slot.map(|slot| {
+        let git_target = slot.as_ref().map(|seed| {
             (
-                slot.worktree.host().clone(),
-                slot.worktree.root().to_path_buf(),
+                seed.worktree.host().clone(),
+                seed.worktree.root().to_path_buf(),
             )
         });
         let git_panel = Self::new_git_panel(
@@ -229,7 +266,7 @@ impl Workspace {
             cx,
         );
         let todo_panel = cx.new(|_| TodoPanel::new(theme.clone(), accent));
-        let review = slot.map(|_| {
+        let review = slot.as_ref().map(|_| {
             let review = cx.new(|cx| ReviewView::new(theme.clone(), cx));
             PanelRegistry::bind_review(&review, cx);
             review
@@ -264,7 +301,6 @@ impl Workspace {
             picker_worktree_rows: Vec::new(),
             picker_open_rows: Vec::new(),
             todo_panel,
-            pending_open_history: false,
             agent_touched: HashMap::new(),
             waiting_thread: None,
             _watch: None,
@@ -578,43 +614,27 @@ impl Workspace {
         let theme_base = theme;
         let mut theme = theme_base.clone();
         settings::apply_theme_overrides(&mut theme, cx);
-        let mut projects = Vec::new();
-        // `projects[i]` maps to which index of `sources`. Unopened sources are skipped, so without this mapping the restored
+        // Open every source first: the final project colors must be settled before the sessions
+        // (TodoPanel etc. accents) are built, and a slot owns its session.
+        let mut opened: Vec<(Rc<Worktree>, ProjectIdentity)> = Vec::new();
+        // `opened[i]` maps to which index of `sources`. Unopened sources are skipped, so without this mapping the restored
         // tab rows (passed in source order) shift by one and land in the neighboring project — tabs that should be closed come
         // back in another project (2026-09-10).
         let mut source_map: Vec<usize> = Vec::new();
         for (source_index, source) in sources.into_iter().enumerate() {
             let (host, root, restored) = source.into_parts_with_trust();
             // Restoration is a "reunion", so do not re-verify identity.
-            let opened = if restored {
+            let opened_source = if restored {
                 Ok(Worktree::trusted(host, root.clone()))
             } else {
                 Worktree::with_host(host, &root)
             };
-            match opened {
+            match opened_source {
                 Ok(worktree) => {
-                    let index = projects.len();
                     // Apply `.mycoder/settings.json` color (#hex) / icon (emoji) (M12-11).
                     let identity = read_project_identity(worktree.root());
-                    let mut slot = ProjectSlot {
-                        task_space: TaskSpace::for_worktree(&worktree, None),
-                        name: worktree.name().into(),
-                        branch: None,
-                        // Tentative color. If storage exists, resolve_project_colors below finalizes it with the DB color.
-                        color: identity.color.unwrap_or_else(|| project_color(index)),
-                        identity_color: identity.color,
-                        worktree: Rc::new(worktree),
-                        explorer: ExplorerProject::default(),
-                        open_files: Vec::new(),
-                        active_file: 0,
-                        pinned_files: Vec::new(),
-                        icon: identity.icon,
-                        icon_image: identity.icon_image,
-                        worktree_branch: None,
-                    };
-                    slot.refresh();
+                    opened.push((Rc::new(worktree), identity));
                     source_map.push(source_index);
-                    projects.push(slot);
                 }
                 Err(error) => eprintln!("Could not open project (skipping): {error:#}"),
             }
@@ -625,42 +645,59 @@ impl Workspace {
             Some(WindowPersistence { storage, window_id }) => (storage, window_id),
             None => (crate::persistence::open_default_storage(), None),
         };
-        // Finalize project colors with `.mycoder` > DB > unused palette and bake them into the DB. Sessions (TodoPanel etc.
-        // accents) are built from slot.color, so do this first.
+        // Finalize project colors with `.mycoder` > DB > unused palette. Sessions (TodoPanel etc.
+        // accents) are built from the color, so do this first.
+        let mut colors: Vec<Hsla> = opened
+            .iter()
+            .enumerate()
+            .map(|(index, (_, identity))| identity.color.unwrap_or_else(|| project_color(index)))
+            .collect();
         if let Some(storage) = &storage_handle {
-            resolve_project_colors(&mut projects, storage);
-        }
-        // Development: MYCODER_EXPLORER_UP=1 screenshots the first project from directly above the root (neighboring repos).
-        if std::env::var_os("MYCODER_EXPLORER_UP").is_some() {
-            if let Some(slot) = projects.first_mut() {
-                slot.explorer.current_dir = slot.worktree.root().parent().map(Path::to_path_buf);
+            if let Some(resolved) = resolve_project_colors(&opened, storage) {
+                colors = resolved;
             }
         }
-        // Compute development hook values before `projects` is moved.
-        let mut explorer_context_menu = std::env::var_os("MYCODER_CONTEXT_MENU").and_then(|_| {
-            projects.first().map(|slot| ExplorerContextMenu {
-                path: slot.worktree.root().to_path_buf(),
-                is_dir: true,
-                background: false,
-                position: point(px(120.0), px(210.0)),
-            })
-        });
-        // Development: MYCODER_SEARCH_PANEL=1 screenshots with a cross-project search for "fn" open in the results panel.
-        let mut search_probe = std::env::var_os("MYCODER_SEARCH_PANEL").and_then(|_| {
-            projects.first().map(|slot| {
-                let results = search::SearchQuery::new("fn", false, false)
-                    .map(|query| {
-                        query.search_project_on(
-                            slot.worktree.host().as_ref(),
-                            slot.worktree.root(),
-                            5_000,
-                            300,
-                        )
-                    })
-                    .unwrap_or_default();
-                results
-            })
-        });
+        let focus_handle = cx.focus_handle();
+        let explorer_view = match std::env::var("MYCODER_EXPLORER_VIEW").as_deref() {
+            Ok("icons") => ExplorerView::Icons,
+            Ok("columns") => ExplorerView::Columns,
+            _ => ExplorerView::Tree,
+        };
+        let mut projects = Vec::with_capacity(opened.len());
+        for ((worktree, identity), color) in opened.into_iter().zip(colors) {
+            let task_space = TaskSpace::for_worktree(&worktree, None);
+            let name: SharedString = worktree.name().into();
+            let session = Self::create_project_session(
+                Some(SessionSeed {
+                    task_space: &task_space,
+                    name: &name,
+                    color,
+                    worktree: &worktree,
+                }),
+                theme.clone(),
+                explorer_view,
+                None,
+                cx,
+            );
+            let mut slot = ProjectSlot {
+                task_space,
+                name,
+                branch: None,
+                color,
+                identity_color: identity.color,
+                worktree,
+                explorer: ExplorerProject::default(),
+                open_files: Vec::new(),
+                active_file: 0,
+                pinned_files: Vec::new(),
+                icon: identity.icon,
+                icon_image: identity.icon_image,
+                worktree_branch: None,
+                session,
+            };
+            slot.refresh();
+            projects.push(slot);
+        }
         // `active` is also passed in source terms. Compact away skipped entries and map to project terms
         // (if the active itself failed to open, fall back to the nearest surviving one before it).
         let active = source_map
@@ -669,115 +706,55 @@ impl Workspace {
             .or_else(|| source_map.iter().rposition(|index| *index < active))
             .unwrap_or(0)
             .min(projects.len().saturating_sub(1));
-        let focus_handle = cx.focus_handle();
-        let explorer_view = match std::env::var("MYCODER_EXPLORER_VIEW").as_deref() {
-            Ok("icons") => ExplorerView::Icons,
-            Ok("columns") => ExplorerView::Columns,
-            _ => ExplorerView::Tree,
-        };
-        let mut sessions = Vec::with_capacity(projects.len().max(1));
-        for index in 0..projects.len().max(1) {
-            let task_panel = projects
-                .get(index)
-                .is_some_and(|slot| !slot.task_space.is_integration());
-            let agent_panel = if task_panel {
-                cx.new(|cx| AgentPanel::new_task(theme.clone(), cx))
-            } else {
-                cx.new(|cx| AgentPanel::new(theme.clone(), cx))
-            };
-            let accent = projects
-                .get(index)
-                .map(|slot| slot.color)
-                .unwrap_or_else(|| project_color(0));
-            let terminal_launch = Self::terminal_launch_for(projects.get(index));
-            let terminal_dock =
-                cx.new(|_| TerminalDock::new(terminal_launch, theme.clone()).with_accent(accent));
-            let tests_dock = cx.new(|_| {
-                TerminalDock::new(
-                    Self::terminal_launch_for(projects.get(index)),
-                    theme.clone(),
-                )
-                .with_accent(accent)
-            });
-            let explorer = cx.new(|_| Explorer::new(explorer_view));
-            let git_target = projects.get(index).map(|slot| {
-                (
-                    slot.worktree.host().clone(),
-                    slot.worktree.root().to_path_buf(),
-                )
-            });
-            let git_panel = Self::new_git_panel(
-                &theme,
-                accent,
-                git_target.as_ref().map(|(host, _)| host.clone()),
-                git_target.map(|(_, root)| root),
-                cx,
-            );
-            let todo_panel = cx.new(|_| TodoPanel::new(theme.clone(), accent));
-            PanelRegistry::bind_session(
-                &agent_panel,
-                &explorer,
-                &git_panel,
-                &terminal_dock,
-                &tests_dock,
-                &todo_panel,
-                cx,
-            );
-            if index == active {
-                if let Some(menu) = explorer_context_menu.take() {
-                    explorer.update(cx, |explorer, cx| explorer.show_context_menu(menu, cx));
+        // A workspace whose roots all failed to open still needs one session for the shell.
+        let standalone = projects
+            .is_empty()
+            .then(|| Self::create_project_session(None, theme.clone(), explorer_view, None, cx));
+        // Development: MYCODER_EXPLORER_UP=1 screenshots the first project from directly above the root (neighboring repos).
+        if std::env::var_os("MYCODER_EXPLORER_UP").is_some() {
+            if let Some(slot) = projects.first_mut() {
+                slot.explorer.current_dir = slot.worktree.root().parent().map(Path::to_path_buf);
+            }
+        }
+        // Development: MYCODER_CONTEXT_MENU=1 screenshots with an explorer context menu open.
+        if std::env::var_os("MYCODER_CONTEXT_MENU").is_some() {
+            if let Some(slot) = projects.get(active) {
+                let menu = ExplorerContextMenu {
+                    path: slot.worktree.root().to_path_buf(),
+                    is_dir: true,
+                    background: false,
+                    position: point(px(120.0), px(210.0)),
+                };
+                let explorer = slot.session.explorer.clone();
+                explorer.update(cx, |explorer, cx| explorer.show_context_menu(menu, cx));
+            }
+        }
+        // Development: MYCODER_SEARCH_PANEL=1 screenshots with a cross-project search for "fn" open in the results panel.
+        if std::env::var_os("MYCODER_SEARCH_PANEL").is_some() {
+            if let Some(slot) = projects.get(active) {
+                let host = slot.worktree.host().clone();
+                let root = slot.worktree.root().to_path_buf();
+                let color = slot.color;
+                let results = search::SearchQuery::new("fn", false, false)
+                    .map(|query| query.search_project_on(host.as_ref(), &root, 5_000, 300))
+                    .unwrap_or_default();
+                let panel = cx.new(|cx| {
+                    SearchPanel::with_results(
+                        host,
+                        root,
+                        "fn".to_string(),
+                        results,
+                        theme.clone(),
+                        color,
+                        focus_handle.clone(),
+                        cx,
+                    )
+                });
+                PanelRegistry::bind_search(&panel, cx);
+                if let Some(slot) = projects.get_mut(active) {
+                    slot.session.search_panel = Some(panel);
                 }
             }
-            let search_panel = if index == active {
-                search_probe.take().and_then(|results| {
-                    let slot = projects.get(index)?;
-                    let panel = cx.new(|cx| {
-                        SearchPanel::with_results(
-                            slot.worktree.host().clone(),
-                            slot.worktree.root().to_path_buf(),
-                            "fn".to_string(),
-                            results,
-                            theme.clone(),
-                            slot.color,
-                            focus_handle.clone(),
-                            cx,
-                        )
-                    });
-                    PanelRegistry::bind_search(&panel, cx);
-                    Some(panel)
-                })
-            } else {
-                None
-            };
-            let review = cx.new(|cx| ReviewView::new(theme.clone(), cx));
-            PanelRegistry::bind_review(&review, cx);
-            sessions.push(ProjectSession {
-                editor_area: EditorArea::new(),
-                agent_tab: EditorTab::agent(agent_panel.clone()),
-                fleet_agents: vec![agent_panel.clone()],
-                agent_panel,
-                explorer,
-                search_panel,
-                repository: RepositoryController {
-                    status: HashMap::new(),
-                    refresh_generation: 0,
-                    task_files: Vec::new(),
-                },
-                git_panel,
-                review: Some(review),
-                terminal_dock,
-                tests_dock,
-                selected_surface: SurfaceSelection::Agent,
-                agent_active: true,
-                picker_worktree_rows: Vec::new(),
-                picker_open_rows: Vec::new(),
-                todo_panel,
-                pending_open_history: false,
-                agent_touched: HashMap::new(),
-                waiting_thread: None,
-                _watch: None,
-                _watch_pump: None,
-            });
         }
         let accent = projects
             .get(active)
@@ -805,7 +782,7 @@ impl Workspace {
             project_sessions: ProjectSessions {
                 projects,
                 active,
-                sessions,
+                standalone,
                 chat: None,
                 chat_active: false,
             },
@@ -829,10 +806,8 @@ impl Workspace {
                 chat_restore: None,
                 chat_peek: None,
                 chat_peek_active: false,
-                pending_chat_peek_handoff: None,
                 chat_editor_threads_collapsed: false,
                 chat_touched: Vec::new(),
-                pending_chat_mode: false,
                 fleet_cells: Vec::new(),
                 new_task: None,
                 captain_proposals: Vec::new(),
@@ -870,7 +845,6 @@ impl Workspace {
                 fleet_cell_menu: None,
                 fleet_bottom_view: FleetBottomView::News,
                 agent_full_screen: std::env::var_os("MYCODER_AGENT_FULLSCREEN").is_some(),
-                pending_agent_full_screen_toggle: false,
                 bottom_height: BOTTOM_DOCK_HEIGHT,
                 resizing_bottom: false,
                 side_pane_ratio: 0.44,
@@ -892,10 +866,6 @@ impl Workspace {
                             && std::env::var_os("MYCODER_SCREENSHOT").is_some()),
                 show_git: std::env::var_os("MYCODER_GIT_PANEL").is_some(),
                 settings_view,
-                pending_settings_command: None,
-                pending_open_settings_json: false,
-                pending_external_open: Vec::new(),
-                pending_external_goto: Vec::new(),
                 confetti: std::env::var_os("MYCODER_CONFETTI").is_some(),
                 resize_start_x: 0.0,
                 resize_start_width: 0.0,
@@ -921,12 +891,6 @@ impl Workspace {
                 floating_terminal: None,
                 conflicts: None,
                 conflict_view: None,
-                focus_next_frame: None,
-                pending_font_picker: None,
-                pending_shell_picker: false,
-                pending_first_thread: false,
-                pending_terminal_shell_menu: None,
-                pending_float_to_dock: false,
                 statusbar_menu: None,
                 task_details: None,
                 auto_branches: HashMap::new(),
@@ -950,7 +914,6 @@ impl Workspace {
                 worktree_delete: None,
                 quit_confirm: None,
                 add_project_dialog_open: false,
-                pending_project_switch: None,
                 shortcut_sheet: None,
                 keymap_editing: None,
                 // offscreen QA: MYCODER_ABOUT=1 opens the About modal at startup (same mechanism as MYCODER_SETTINGS).
@@ -988,6 +951,7 @@ impl Workspace {
             focus_recovery_installed: false,
             restored_source_map: source_map,
             window_handle: None,
+            pending_shell_effects: std::collections::VecDeque::new(),
         };
         workspace.refresh_all_git_status(cx); // git coloring of tree/tabs + branch of each herd space (M14 ①)
                                               // Development: MYCODER_BRANCH_MENU=1 screenshots with the branch/worktree menu open.
@@ -997,9 +961,12 @@ impl Workspace {
         // Development: MYCODER_TERMINAL=1 screenshots with the bottom-dock terminal open.
         if std::env::var_os("MYCODER_TERMINAL").is_some() {
             workspace.chrome.show_bottom = true;
-            workspace.terminal_dock.update(cx, |dock, cx| {
-                dock.ensure_active(cx);
-            });
+            workspace
+                .active_session()
+                .terminal_dock
+                .update(cx, |dock, cx| {
+                    dock.ensure_active(cx);
+                });
         }
         // Development: MYCODER_COLOR_PICKER=1 (or a hex string) screenshots with the color picker open (Peacock extension check).
         if let Ok(probe) = std::env::var("MYCODER_COLOR_PICKER") {
@@ -1037,7 +1004,7 @@ impl Workspace {
                 kind: SharedString::from(kind.to_string()),
                 caret: None,
             };
-            workspace.completion = Some(CompletionState {
+            workspace.active_session_mut().editor_area.completion = Some(CompletionState {
                 items: vec![
                     sample("push_str", "fn(&mut self, string: &str)", "fn"),
                     sample("push", "fn(&mut self, ch: char)", "fn"),
@@ -1058,18 +1025,21 @@ impl Workspace {
                 .active_worktree()
                 .map(|worktree| worktree.root().to_path_buf())
             {
-                workspace.explorer.update(cx, |explorer, cx| {
-                    explorer.set_naming(
-                        ExplorerNaming {
-                            kind: NamingKind::NewFile,
-                            parent: root,
-                            target: None,
-                            value: "new_file.rs".to_string(),
-                            focus: cx.focus_handle(),
-                        },
-                        cx,
-                    )
-                });
+                workspace
+                    .active_session()
+                    .explorer
+                    .update(cx, |explorer, cx| {
+                        explorer.set_naming(
+                            ExplorerNaming {
+                                kind: NamingKind::NewFile,
+                                parent: root,
+                                target: None,
+                                value: "new_file.rs".to_string(),
+                                focus: cx.focus_handle(),
+                            },
+                            cx,
+                        )
+                    });
             }
         }
         // Setting a destination reserves prefill, so first tell it "we are only looking at active".
@@ -1079,7 +1049,7 @@ impl Workspace {
             workspace.update_agent_destination_for(index, cx);
         }
         workspace.start_watcher(cx); // file watching for the active project (M10 watch infrastructure)
-        workspace.loaded = true;
+        workspace.active_session_mut().editor_area.loaded = true;
         workspace.schedule_agent_registry_refresh(cx); // ACP registry refresh (in the background after 12s)
         workspace.check_crash_notice(cx); // notice about a previous crash (M13, consumes the pending marker once)
         workspace.check_update_notice(cx); // "What's new" on first launch after an update (O45, H17, once)
@@ -1097,7 +1067,7 @@ impl Workspace {
         }
         if let Some(handle) = storage_handle {
             // Pass the same handle to the Agent panel too (thread persistence, M12-1; share one worker).
-            for (index, session) in workspace.project_sessions.sessions.iter().enumerate() {
+            for (index, session) in workspace.project_sessions.sessions().enumerate() {
                 if let Some(slot) = workspace.project_sessions.projects.get(index) {
                     let scope = slot.task_space.id.0.clone();
                     let legacy = slot.name.to_string();
@@ -1192,7 +1162,7 @@ impl Workspace {
             }
         }
         self.open_slot_files(window, cx);
-        self.loaded = true;
+        self.active_session_mut().editor_area.loaded = true;
         // Overwrite the empty-tab state written by the constructor with the actual tab row after restoration.
         self.save_state(cx);
     }
@@ -1223,21 +1193,29 @@ impl Workspace {
     /// Editor of the currently active tab (`None` if absent or an image tab). All editing/search/LSP entry points go
     /// through here, so those features naturally no-op on image tabs.
     pub(crate) fn active_editor(&self) -> Option<Entity<EditorView>> {
-        self.tabs
-            .get(self.active_tab)
+        self.active_session()
+            .editor_area
+            .tabs
+            .get(self.active_session().editor_area.active_tab)
             .and_then(|tab| tab.editor().cloned())
     }
 
     /// File path of the active tab.
     pub(crate) fn active_tab_path(&self) -> Option<PathBuf> {
-        self.tabs.get(self.active_tab).map(|tab| tab.path.clone())
+        self.active_session()
+            .editor_area
+            .tabs
+            .get(self.active_session().editor_area.active_tab)
+            .map(|tab| tab.path.clone())
     }
 
     /// Map tab row `index` to its position in the remembered file list (`open_files`, excluding temporary tabs).
     /// For a temporary tab (terminal, diff, etc.), use the position of the first file after it (or the list length). On reopen,
     /// files are stacked after kept terminal tabs, so adding the number of terminals to this position returns the same tab (O24).
     pub(crate) fn file_position_of_tab(&self, index: usize) -> usize {
-        self.tabs
+        self.active_session()
+            .editor_area
+            .tabs
             .iter()
             .take(index)
             .filter(|tab| !tab.transient)
@@ -1248,15 +1226,20 @@ impl Workspace {
     pub(crate) fn sync_active_slot(&mut self) {
         // Do not persist temporary tabs (diff, etc.).
         let files: Vec<PathBuf> = self
+            .active_session_mut()
+            .editor_area
             .tabs
             .iter()
             .filter(|tab| !tab.transient)
             .map(|tab| tab.path.clone())
             .collect();
+        let active_tab = self.active_session().editor_area.active_tab;
         let active_file = self
-            .file_position_of_tab(self.active_tab)
+            .file_position_of_tab(active_tab)
             .min(files.len().saturating_sub(1));
         let pinned: Vec<PathBuf> = self
+            .active_session_mut()
+            .editor_area
             .tabs
             .iter()
             .filter(|tab| tab.pinned && !tab.transient)
@@ -1278,7 +1261,13 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(index) = self.tabs.iter().position(|tab| tab.path == title_path) {
+        if let Some(index) = self
+            .active_session_mut()
+            .editor_area
+            .tabs
+            .iter()
+            .position(|tab| tab.path == title_path)
+        {
             // Rebuild an existing diff tab (its content is stale, so close and reopen).
             self.close_tab_at(index, window, cx);
         }
@@ -1298,7 +1287,7 @@ impl Workspace {
         let hover_subscription = cx.subscribe_in(&editor, window, Self::on_editor_hover);
         let link_subscription = cx.subscribe_in(&editor, window, Self::on_preview_link);
         let blur_subscription = self.auto_save_on_blur(&editor, window, cx);
-        self.tabs.push(EditorTab {
+        self.active_session_mut().editor_area.tabs.push(EditorTab {
             path: title_path,
             content: TabContent::Editor {
                 editor,
@@ -1312,7 +1301,8 @@ impl Workspace {
             pinned: false,
             preview: false,
         });
-        self.active_tab = self.tabs.len() - 1;
+        self.active_session_mut().editor_area.active_tab =
+            self.active_session_mut().editor_area.tabs.len() - 1;
         // Showing a temporary tab (diff, etc.) = moved away from the Agents surface.
         self.select_surface(SurfaceSelection::Editor);
         cx.notify();
@@ -1347,6 +1337,8 @@ impl Workspace {
         // File tabs are stacked after them, so shift the selection position accordingly.
         // Do not reopen change-review tabs (temporary) — stop loading them as if they were closed (R02).
         let reviews: Vec<Entity<ReviewView>> = self
+            .active_session_mut()
+            .editor_area
             .tabs
             .iter()
             .filter_map(|tab| match &tab.content {
@@ -1354,12 +1346,15 @@ impl Workspace {
                 _ => None,
             })
             .collect();
-        self.tabs.retain(EditorTab::is_terminal);
+        self.active_session_mut()
+            .editor_area
+            .tabs
+            .retain(EditorTab::is_terminal);
         for review in &reviews {
             self.review_tab_closed(review, cx);
         }
-        self.active_tab = 0;
-        let first_file = self.tabs.len();
+        self.active_session_mut().editor_area.active_tab = 0;
+        let first_file = self.active_session_mut().editor_area.tabs.len();
         for path in files {
             if host.metadata(&path).is_ok() {
                 // Background loading would scramble tab order by completion order, so open local restores synchronously
@@ -1367,7 +1362,7 @@ impl Workspace {
                 self.open_file_sync(path, window, cx);
             }
         }
-        if first_file + active_file < self.tabs.len() {
+        if first_file + active_file < self.active_session_mut().editor_area.tabs.len() {
             self.select_tab(first_file + active_file, window, cx);
         }
         self.restore_tab_pins(&pinned);
@@ -1419,7 +1414,7 @@ impl Workspace {
     /// branches for inactive spaces too (`refresh_git_status` is active-only, M14 ①).
     /// Run on startup and when rail slots change. Each slot spawns its own background task (stale results discarded by generation).
     pub(crate) fn refresh_all_git_status(&mut self, cx: &mut Context<Self>) {
-        for index in 0..self.project_sessions.sessions.len() {
+        for index in 0..self.project_sessions.projects.len() {
             self.refresh_git_status_for(index, cx);
         }
     }
@@ -1431,7 +1426,7 @@ impl Workspace {
             .get(session_index)
             .map(|slot| slot.worktree.clone())
         else {
-            if let Some(session) = self.project_sessions.sessions.get_mut(session_index) {
+            if let Some(session) = self.project_sessions.session_mut(session_index) {
                 session.repository.status.clear();
             }
             return;
@@ -1446,7 +1441,7 @@ impl Workspace {
         // The base diff only feeds the fleet cards / review counts; don't pay for it
         // while the formation is closed.
         let want_task_files = self.chrome.fleet_mode;
-        let Some(session) = self.project_sessions.sessions.get_mut(session_index) else {
+        let Some(session) = self.project_sessions.session_mut(session_index) else {
             return;
         };
 
@@ -1529,8 +1524,7 @@ impl Workspace {
                 })
                 .await;
             let _ = workspace.update(cx, |workspace, cx| {
-                let Some(session) = workspace.project_sessions.sessions.get_mut(session_index)
-                else {
+                let Some(session) = workspace.project_sessions.session_mut(session_index) else {
                     return;
                 };
                 if session.repository.refresh_generation != generation {
@@ -1597,24 +1591,77 @@ impl Workspace {
 }
 
 impl ProjectSessions {
-    /// Explicit accessor for the active session (explicit form of the implicit Deref).
+    /// Session the UI currently targets: the Chat session while Chat is being viewed, otherwise the active project's
+    /// session.
     pub(crate) fn active_session(&self) -> &ProjectSession {
-        &self.sessions[self.active]
+        if self.chat_active {
+            if let Some(chat) = &self.chat {
+                return chat;
+            }
+        }
+        self.project_session()
     }
 
     pub(crate) fn active_session_mut(&mut self) -> &mut ProjectSession {
-        &mut self.sessions[self.active]
+        if self.chat_active {
+            if let Some(chat) = &mut self.chat {
+                return chat;
+            }
+        }
+        // Direct fields (not `project_session_mut()`): the `chat` borrow above is still live for the returned reference.
+        if let Some(slot) = self.projects.get_mut(self.active) {
+            return &mut slot.session;
+        }
+        self.standalone
+            .as_mut()
+            .expect("a workspace always has an active session")
+    }
+
+    /// Chat session, if it has been opened (independent of whether it is being viewed).
+    pub(crate) fn chat_session(&self) -> Option<&ProjectSession> {
+        self.chat.as_ref()
+    }
+
+    /// Session of the active rail slot, ignoring Chat. Used by project-scoped work (watcher, restore).
+    pub(crate) fn project_session(&self) -> &ProjectSession {
+        self.session(self.active)
+            .expect("a workspace always has an active session")
+    }
+
+    pub(crate) fn project_session_mut(&mut self) -> &mut ProjectSession {
+        self.session_mut(self.active)
+            .expect("a workspace always has an active session")
     }
 }
 
 impl Workspace {
-    /// Active session (explicit form). **New code should use this instead of `self.<session field>` via Deref**
+    /// Active session (explicit form). **New code should use this instead of `self.<session field>`**
     /// (make the dependence on the active-at-access-time visible in code; §7.5-5).
-    pub(crate) fn session(&self) -> &ProjectSession {
+    pub(crate) fn active_session(&self) -> &ProjectSession {
         self.project_sessions.active_session()
     }
 
-    pub(crate) fn session_mut(&mut self) -> &mut ProjectSession {
+    pub(crate) fn active_session_mut(&mut self) -> &mut ProjectSession {
         self.project_sessions.active_session_mut()
+    }
+
+    /// Chat session, if it has been opened. The Chat bundle is not tied to a rail slot.
+    pub(crate) fn chat_session(&self) -> Option<&ProjectSession> {
+        self.project_sessions.chat_session()
+    }
+
+    /// Editing surface of the active session (tab row, LSP, search, ...). Named `_mut` only: `editor_area()`
+    /// would shadow the `editor_area` field accesses the shell still makes through `active_session()`.
+    pub(crate) fn editor_area_mut(&mut self) -> &mut EditorArea {
+        &mut self.active_session_mut().editor_area
+    }
+
+    /// Active project session, ignoring Chat. Project-scoped work (file watcher, tab restore, slot sync) uses this.
+    pub(crate) fn session(&self) -> &ProjectSession {
+        self.project_sessions.project_session()
+    }
+
+    pub(crate) fn session_mut(&mut self) -> &mut ProjectSession {
+        self.project_sessions.project_session_mut()
     }
 }

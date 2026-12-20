@@ -135,7 +135,7 @@ impl Workspace {
             self.seed_fleet_cells(cx);
             // Default left column of formation is herd. After that, you can switch using the rail explorer/Todo.
             self.chrome.show_left = true;
-            if !self.todo_panel.read(cx).open {
+            if !self.active_session_mut().todo_panel.read(cx).open {
                 self.chrome.show_herd = true;
             }
             self.ensure_fleet_clock(cx); // Prevent relative time (start/input) from becoming obsolete
@@ -269,7 +269,8 @@ impl Workspace {
             return;
         };
         let id = self.allocate_terminal_id();
-        self.project_sessions.sessions[index]
+        self.project_sessions.projects[index]
+            .session
             .terminal_dock
             .update(cx, |dock, cx| {
                 dock.start_session(id, cx);
@@ -282,7 +283,8 @@ impl Workspace {
         match self.chrome.fleet_cells.get(cell)? {
             FleetPane::Agent { panel, .. } => Some(panel.clone()),
             FleetPane::Task { space } => self.session_index_for_space(space).and_then(|index| {
-                self.project_sessions.sessions[index]
+                self.project_sessions.projects[index]
+                    .session
                     .fleet_agents
                     .first()
                     .cloned()
@@ -315,7 +317,8 @@ impl Workspace {
             return;
         };
         if let Some(index) = self.session_index_for_space(&space) {
-            self.project_sessions.sessions[index]
+            self.project_sessions.projects[index]
+                .session
                 .tests_dock
                 .update(cx, |dock, cx| {
                     dock.ensure_active(cx);
@@ -521,7 +524,10 @@ impl Workspace {
             .and_then(|slot| slot.branch.clone())
             .unwrap_or_else(|| "main".to_string());
         let prompt = conflict_prompt(&base, &paths);
-        let panel = self.project_sessions.sessions[index].agent_panel.clone();
+        let panel = self.project_sessions.projects[index]
+            .session
+            .agent_panel
+            .clone();
         let sent = panel.update(cx, |panel, cx| {
             let thread = panel.active_thread();
             panel.send_user_prompt_to(thread, prompt.clone(), cx)
@@ -565,10 +571,11 @@ impl Workspace {
             });
         }
         cx.subscribe(&panel, Workspace::on_panel_event).detach();
-        self.project_sessions.sessions[index]
+        self.project_sessions.projects[index]
+            .session
             .fleet_agents
             .push(panel.clone());
-        self.project_sessions.sessions[index].agent_panel = panel.clone();
+        self.project_sessions.projects[index].session.agent_panel = panel.clone();
         self.update_agent_destination_for(index, cx);
         self.add_fleet_cell(FleetPane::Agent { space, panel }, cx);
     }
@@ -879,7 +886,12 @@ impl Workspace {
         let Some(session_index) = session_index else {
             return;
         };
-        for panel in &self.project_sessions.sessions[session_index].fleet_agents {
+        for panel in &self
+            .project_sessions
+            .session(session_index)
+            .expect("session index")
+            .fleet_agents
+        {
             panel.update(cx, |panel, cx| panel.cancel_all_turns(cx));
         }
         self.transition_task_space(
@@ -1236,7 +1248,7 @@ impl Workspace {
         // IntegrationSpace (main) can also be sent to cell (2026-07-24 "Protection" toast has been removed as pointed out by the user.
         // What we really need to protect is to deny the transition between Git = integrated radar + human gate and ledger, not to police the screen).
         let space_id = slot.task_space.id.clone();
-        let session = &self.project_sessions.sessions[space];
+        let session = self.project_sessions.session(space).expect("session index");
         let target = if session.fleet_agents.first() == Some(&session.agent_panel) {
             FleetPane::Task {
                 space: space_id.clone(),
@@ -1247,7 +1259,7 @@ impl Workspace {
                 panel: session.agent_panel.clone(),
             }
         };
-        if let Some(session) = self.project_sessions.sessions.get(space) {
+        if let Some(session) = self.project_sessions.session(space) {
             session
                 .agent_panel
                 .update(cx, |panel, cx| panel.focus_thread(thread, cx));
@@ -1292,7 +1304,7 @@ impl Workspace {
             if slot.task_space.phase == TaskPhase::Archived {
                 continue; // Archived information is not displayed in graphs/cells (middle of 3 layers/2026-07-24)
             }
-            let Some(session) = self.project_sessions.sessions.get(index) else {
+            let Some(session) = self.project_sessions.session(index) else {
                 continue;
             };
             let branch = slot
@@ -1394,7 +1406,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        if self.todo_panel.read(cx).open {
+        if self.active_session().todo_panel.read(cx).open {
             self.render_todo_board(cx)
         } else if !self.chrome.show_herd {
             self.render_explorer(window, cx).into_any_element()
@@ -1642,9 +1654,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.switch_project(space, window, cx);
-        if let Some(session) = self.project_sessions.sessions.get(space) {
+        if let Some(session) = self.project_sessions.session(space) {
             if let Some((panel, thread, _)) = session.agent_statuses(cx).into_iter().nth(thread) {
-                self.project_sessions.sessions[space].agent_panel = panel.clone();
+                self.project_sessions.projects[space].session.agent_panel = panel.clone();
                 panel.update(cx, |panel, cx| panel.focus_thread(thread, cx));
             }
         }
@@ -2569,7 +2581,9 @@ impl Workspace {
             cell = cell.capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
                 this.switch_project(session_index, window, cx);
                 if let Some(panel) = &agent {
-                    this.project_sessions.sessions[session_index].agent_panel = panel.clone();
+                    this.project_sessions.projects[session_index]
+                        .session
+                        .agent_panel = panel.clone();
                 }
                 // After clicking a Fleet cell, the selection settles on exactly one of Agents or a file tab.
                 this.select_surface(if agent_surface {
@@ -2730,8 +2744,7 @@ impl Workspace {
                 FleetBottomView::News => self.render_newsfeed(cx),
                 FleetBottomView::Terminal => {
                     self.project_sessions
-                        .sessions
-                        .get(self.project_sessions.active)
+                        .session(self.project_sessions.active)
                         .map(|session| {
                             div()
                                 .flex_1()
@@ -2771,11 +2784,7 @@ impl Workspace {
             self.chrome.bottom_height = BOTTOM_DOCK_HEIGHT; // clicking a tab while collapsed opens it
         }
         if view == FleetBottomView::Terminal {
-            if let Some(session) = self
-                .project_sessions
-                .sessions
-                .get(self.project_sessions.active)
-            {
+            if let Some(session) = self.project_sessions.session(self.project_sessions.active) {
                 session
                     .terminal_dock
                     .clone()
@@ -3122,7 +3131,7 @@ mod tests {
             Workspace::new(vec![first.clone(), second.clone()], Theme::dark(), None, cx)
         });
         workspace.update_in(cx, |workspace, window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -3205,7 +3214,7 @@ mod tests {
             Workspace::new(vec![repo.clone(), task.clone()], Theme::dark(), None, cx)
         });
         let space = workspace.update_in(cx, |workspace, _window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -3327,7 +3336,7 @@ mod tests {
         });
         let integrate = |root: &Path, cx: &mut gpui::VisualTestContext| {
             workspace.update_in(cx, |workspace, _window, cx| {
-                for session in &mut workspace.project_sessions.sessions {
+                for session in workspace.project_sessions.sessions_mut() {
                     session._watch = None;
                     session._watch_pump = None;
                 }
@@ -3500,7 +3509,7 @@ mod tests {
         let (workspace, cx) =
             cx.add_window_view(|_, cx| Workspace::new(vec![repo.clone()], Theme::dark(), None, cx));
         workspace.update_in(cx, |workspace, _window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -3555,7 +3564,7 @@ mod tests {
         let (workspace, cx) =
             cx.add_window_view(|_, cx| Workspace::new(vec![root.clone()], Theme::dark(), None, cx));
         workspace.update_in(cx, |workspace, _window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }

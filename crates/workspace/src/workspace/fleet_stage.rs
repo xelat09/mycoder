@@ -46,8 +46,7 @@ impl Workspace {
         let state = (
             self.chrome.fleet_mode,
             self.project_sessions
-                .sessions
-                .iter()
+                .sessions()
                 .map(|session| session.fleet_agents.len())
                 .sum(),
         );
@@ -57,8 +56,7 @@ impl Workspace {
         self.chrome.embedded_synced = Some(state);
         let panels: Vec<_> = self
             .project_sessions
-            .sessions
-            .iter()
+            .sessions()
             .flat_map(|session| session.fleet_agents.iter().cloned())
             .collect();
         for panel in panels {
@@ -185,7 +183,10 @@ impl Workspace {
 
     /// The panel shown in a card's conversation pane. Even with a side pane open, the operation target (`agent_panel`) does not move.
     pub(super) fn conversation_panel(&self, session_index: usize) -> Entity<AgentPanel> {
-        let session = &self.project_sessions.sessions[session_index];
+        let session = self
+            .project_sessions
+            .session(session_index)
+            .expect("session index");
         if let Some(FleetPane::Agent { panel, .. }) = self
             .chrome
             .stage_tabs
@@ -261,12 +262,18 @@ impl Workspace {
                 .task_space
                 .id
                 .clone();
-            let session = &mut self.project_sessions.sessions[session_index];
+            let session = self
+                .project_sessions
+                .session_mut(session_index)
+                .expect("session index");
             if session.fleet_agents.first() != Some(panel) {
                 session.fleet_agents.retain(|candidate| candidate != panel);
                 self.chrome.fleet_cells.retain(|pane| !matches!(pane, FleetPane::Agent { panel: candidate, .. } if candidate == panel));
             }
-            let session = &mut self.project_sessions.sessions[session_index];
+            let session = self
+                .project_sessions
+                .session_mut(session_index)
+                .expect("session index");
             if let Some(next) = session
                 .fleet_agents
                 .iter()
@@ -464,7 +471,10 @@ impl Workspace {
         session_index: usize,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let session = &self.project_sessions.sessions[session_index];
+        let session = self
+            .project_sessions
+            .session(session_index)
+            .expect("session index");
         let space = self.project_sessions.projects[session_index]
             .task_space
             .id
@@ -599,8 +609,9 @@ impl Workspace {
                             this.switch_project(session_index, window, cx);
                             this.chrome.captain_appointing = false;
                             panel.update(cx, |panel, cx| panel.focus_thread(thread, cx));
-                            this.project_sessions.sessions[session_index].agent_panel =
-                                panel.clone();
+                            this.project_sessions.projects[session_index]
+                                .session
+                                .agent_panel = panel.clone();
                             let space = this.project_sessions.projects[session_index]
                                 .task_space
                                 .id
@@ -656,7 +667,10 @@ impl Workspace {
         session_index: usize,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
-        let session = &self.project_sessions.sessions[session_index];
+        let session = self
+            .project_sessions
+            .session(session_index)
+            .expect("session index");
         let space = self.project_sessions.projects[session_index]
             .task_space
             .id
@@ -811,7 +825,10 @@ impl Workspace {
         side: FleetPane,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        let session = &self.project_sessions.sessions[session_index];
+        let session = self
+            .project_sessions
+            .session(session_index)
+            .expect("session index");
         let slot = &self.project_sessions.projects[session_index];
         let space = slot.task_space.id.clone();
         let mut extras: Vec<gpui::AnyElement> = Vec::new();
@@ -1096,7 +1113,10 @@ impl Workspace {
         let base = self.project_sessions.projects[session]
             .task_space
             .diff_base();
-        let files = &self.project_sessions.sessions[session]
+        let files = &self
+            .project_sessions
+            .session(session)
+            .expect("session index")
             .repository
             .task_files;
         if files.is_empty() {
@@ -1188,7 +1208,12 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let slot = &self.project_sessions.projects[session];
-        let status = &self.project_sessions.sessions[session].repository.status;
+        let status = &self
+            .project_sessions
+            .session(session)
+            .expect("session index")
+            .repository
+            .status;
         let mut tree = div()
             .id(("stage-files", session))
             .size_full()
@@ -1347,11 +1372,11 @@ impl Workspace {
                             TaskPhase::MergeReady => this.integrate_task(space, cx),
                             TaskPhase::Integrated | TaskPhase::Integrating => this.open_fleet_cell_menu(cell, event.position, cx),
                             TaskPhase::Failed | TaskPhase::ChangesRequested => {
-                                let panel = this.project_sessions.sessions[index].agent_panel.clone();
+                                let panel = this.project_sessions.projects[index].session.agent_panel.clone();
                                 panel.update(cx, |panel, cx| panel.focus_composer(window, cx));
                             }
                             TaskPhase::Blocked => {
-                                let pending = this.project_sessions.sessions[index].agent_statuses(cx).into_iter().find_map(|(panel, thread, _)| {
+                                let pending = this.project_sessions.projects[index].session.agent_statuses(cx).into_iter().find_map(|(panel, thread, _)| {
                                     let card = panel.read(cx).permission_card(thread)?;
                                     let option = card.options.iter().find(|(_, kind, _)| *kind == agent_panel::AgentPermissionKind::Allow)?.0;
                                     Some((panel, thread, option))
@@ -1360,7 +1385,7 @@ impl Workspace {
                                     panel.update(cx, |panel, cx| panel.respond_permission(thread, option, cx));
                                     this.transition_task_space(index, TaskPhase::Working, "permission_resolved", None, cx);
                                 } else if let Some((panel, thread)) = this.question_only_thread(index, cx) {
-                                    this.project_sessions.sessions[index].agent_panel = panel.clone();
+                                    this.project_sessions.projects[index].session.agent_panel = panel.clone();
                                     panel.update(cx, |panel, cx| panel.focus_thread(thread, cx));
                                 }
                             },

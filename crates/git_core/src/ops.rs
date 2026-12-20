@@ -4,20 +4,33 @@
 //! All of them go through [`command`] so hardening / hook policy stays in one
 //! place, and all report Git's own stderr on failure.
 
-use crate::command::{self, run, run_network, run_user_action};
+use crate::command::{self, run, run_network, run_user_action, GitTrigger};
 use anyhow::{Context as _, Result};
 use host::Host;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-fn finish(host: &dyn Host, root: &Path, parts: Vec<String>, user_action: bool) -> Result<()> {
+fn finish_with(
+    host: &dyn Host,
+    root: &Path,
+    parts: Vec<String>,
+    trigger: GitTrigger,
+) -> Result<()> {
     let refs: Vec<&str> = parts.iter().map(String::as_str).collect();
-    let output = if user_action {
-        run_user_action(host, root, &refs)?
-    } else {
-        run(host, root, &refs)?
+    let output = match trigger {
+        GitTrigger::Automatic => run(host, root, &refs)?,
+        GitTrigger::UserAction => run_user_action(host, root, &refs)?,
     };
     command::ensure_success(&output, "git command failed")
+}
+
+fn finish(host: &dyn Host, root: &Path, parts: Vec<String>, user_action: bool) -> Result<()> {
+    let trigger = if user_action {
+        GitTrigger::UserAction
+    } else {
+        GitTrigger::Automatic
+    };
+    finish_with(host, root, parts, trigger)
 }
 
 fn finish_network(host: &dyn Host, root: &Path, parts: Vec<String>) -> Result<()> {
@@ -266,6 +279,65 @@ pub fn push_set_upstream(host: &dyn Host, root: &Path) -> Result<()> {
         root,
         vec!["push".into(), "-u".into(), "origin".into(), "HEAD".into()],
     )
+}
+
+/// Switch branches without running repository hooks (background / automatic work).
+pub fn switch_branch_automatic(host: &dyn Host, root: &Path, name: &str) -> Result<()> {
+    finish_with(
+        host,
+        root,
+        vec!["switch".into(), name.to_string()],
+        GitTrigger::Automatic,
+    )
+}
+
+/// Create a branch and switch to it without running repository hooks.
+pub fn create_and_switch_branch_automatic(host: &dyn Host, root: &Path, name: &str) -> Result<()> {
+    finish_with(
+        host,
+        root,
+        vec!["switch".into(), "-c".into(), name.to_string()],
+        GitTrigger::Automatic,
+    )
+}
+
+/// Pull fast-forward only without running repository hooks.
+pub fn pull_ff_only_automatic(host: &dyn Host, root: &Path) -> Result<()> {
+    finish_with(
+        host,
+        root,
+        vec!["pull".into(), "--ff-only".into()],
+        GitTrigger::Automatic,
+    )
+}
+
+/// Push the current branch; when it has no upstream, retry with `origin <branch>`.
+pub fn push_or_set_upstream(host: &dyn Host, root: &Path) -> Result<()> {
+    let output = run_user_action(host, root, &["push"])?;
+    if output.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if stderr.contains("has no upstream") || stderr.contains("--set-upstream") {
+        let head = run(host, root, &["rev-parse", "--abbrev-ref", "HEAD"])?;
+        let branch = String::from_utf8_lossy(&head.stdout).trim().to_string();
+        anyhow::ensure!(
+            head.success() && !branch.is_empty() && branch != "HEAD",
+            "push: can't get the current branch (detached HEAD?)"
+        );
+        return finish_with(
+            host,
+            root,
+            vec![
+                "push".into(),
+                "--set-upstream".into(),
+                "origin".into(),
+                branch,
+            ],
+            GitTrigger::UserAction,
+        );
+    }
+    command::ensure_success(&output, "push failed")
 }
 
 // ── branches ──
@@ -580,176 +652,4 @@ pub fn stash_drop(host: &dyn Host, root: &Path, selector: &str) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn git(root: &Path, args: &[&str]) -> bool {
-        std::process::Command::new("git")
-            .current_dir(root)
-            .args(args)
-            .env("GIT_AUTHOR_NAME", "t")
-            .env("GIT_AUTHOR_EMAIL", "t@example.com")
-            .env("GIT_COMMITTER_NAME", "t")
-            .env("GIT_COMMITTER_EMAIL", "t@example.com")
-            .output()
-            .map(|output| output.status.success())
-            .unwrap_or(false)
-    }
-
-    fn cached_diff(root: &Path) -> String {
-        let output = std::process::Command::new("git")
-            .current_dir(root)
-            .args(["diff", "--cached", "--", "a.txt"])
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&output.stdout).into_owned()
-    }
-
-    #[test]
-    fn stages_and_unstages_one_hunk() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        if !git(root, &["init", "-q"]) {
-            return; // no git in this environment
-        }
-        std::fs::write(root.join("a.txt"), "1\n2\n3\n4\n5\n").unwrap();
-        assert!(git(root, &["add", "-A"]));
-        assert!(git(root, &["commit", "-qm", "init"]));
-        std::fs::write(root.join("a.txt"), "1\n2\nthree\n4\n5\n").unwrap();
-
-        let patch = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,5 +1,5 @@\n 1\n 2\n-3\n+three\n 4\n 5\n";
-        let host = host::LocalHost::shared();
-        apply_to_index(host.as_ref(), root, patch.as_bytes()).unwrap();
-        let staged = cached_diff(root);
-        assert!(
-            staged.contains("-3") && staged.contains("+three"),
-            "{staged}"
-        );
-        // The working tree keeps the edit.
-        assert_eq!(
-            std::fs::read_to_string(root.join("a.txt")).unwrap(),
-            "1\n2\nthree\n4\n5\n"
-        );
-
-        apply_to_index_reverse(host.as_ref(), root, patch.as_bytes()).unwrap();
-        assert!(cached_diff(root).trim().is_empty(), "index restored");
-    }
-
-    #[test]
-    fn pushes_up_to_a_commit() {
-        let dir = tempfile::tempdir().unwrap();
-        let work = dir.path().join("work");
-        std::fs::create_dir_all(&work).unwrap();
-        let remote = dir.path().join("remote.git");
-        let git = |cwd: &Path, args: &[&str]| {
-            std::process::Command::new("git")
-                .current_dir(cwd)
-                .args(args)
-                .env("GIT_AUTHOR_NAME", "t")
-                .env("GIT_AUTHOR_EMAIL", "t@example.com")
-                .env("GIT_COMMITTER_NAME", "t")
-                .env("GIT_COMMITTER_EMAIL", "t@example.com")
-                .output()
-                .map(|output| output.status.success())
-                .unwrap_or(false)
-        };
-        if !git(
-            dir.path(),
-            &["init", "-q", "--bare", remote.to_str().unwrap()],
-        ) || !git(&work, &["init", "-q"])
-        {
-            return; // no git in this environment
-        }
-        assert!(git(&work, &["checkout", "-q", "-b", "main"]));
-        std::fs::write(work.join("a.txt"), "one\n").unwrap();
-        assert!(git(&work, &["add", "-A"]) && git(&work, &["commit", "-qm", "one"]));
-        assert!(git(
-            &work,
-            &["remote", "add", "origin", remote.to_str().unwrap()]
-        ));
-        assert!(git(&work, &["push", "-q", "-u", "origin", "main"]));
-
-        std::fs::write(work.join("a.txt"), "two\n").unwrap();
-        assert!(git(&work, &["commit", "-qam", "two"]));
-        let second = String::from_utf8_lossy(
-            &std::process::Command::new("git")
-                .current_dir(&work)
-                .args(["rev-parse", "HEAD"])
-                .output()
-                .unwrap()
-                .stdout,
-        )
-        .trim()
-        .to_string();
-
-        let host = host::LocalHost::shared();
-        push_up_to(host.as_ref(), &work, &second).unwrap();
-        let remote_head = std::process::Command::new("git")
-            .current_dir(&remote)
-            .args(["rev-parse", "main"])
-            .output()
-            .unwrap();
-        assert_eq!(
-            String::from_utf8_lossy(&remote_head.stdout).trim(),
-            second,
-            "the upstream branch moved to the selected commit"
-        );
-
-        // An older commit is not a fast-forward: Git must refuse it.
-        let first = format!("{second}~1");
-        assert!(push_up_to(host.as_ref(), &work, &first).is_err());
-    }
-
-    #[test]
-    fn interactive_rebase_follows_the_todo() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        if !git(root, &["init", "-q"]) {
-            return; // no git in this environment
-        }
-        assert!(git(root, &["commit", "-q", "--allow-empty", "-m", "base"]));
-        for (file, content) in [("a.txt", "a\n"), ("b.txt", "b\n"), ("c.txt", "c\n")] {
-            std::fs::write(root.join(file), content).unwrap();
-            assert!(git(root, &["add", "-A"]));
-            assert!(git(root, &["commit", "-qm", file]));
-        }
-        let base = String::from_utf8_lossy(
-            &std::process::Command::new("git")
-                .current_dir(root)
-                .args(["rev-parse", "HEAD~3"])
-                .output()
-                .unwrap()
-                .stdout,
-        )
-        .trim()
-        .to_string();
-
-        let output = std::process::Command::new("git")
-            .current_dir(root)
-            .args(["rev-list", "--reverse", "HEAD~3..HEAD"])
-            .output()
-            .unwrap();
-        let oids: Vec<String> = String::from_utf8_lossy(&output.stdout)
-            .lines()
-            .map(str::to_string)
-            .collect();
-        assert_eq!(oids.len(), 3);
-        let todo = vec![
-            ("pick".to_string(), oids[0].clone()),
-            ("squash".to_string(), oids[1].clone()),
-            ("pick".to_string(), oids[2].clone()),
-        ];
-        let host = host::LocalHost::shared();
-        interactive_rebase(host.as_ref(), root, "HEAD~3", &todo).unwrap();
-
-        let count = std::process::Command::new("git")
-            .current_dir(root)
-            .args(["rev-list", "--count", &format!("{base}..HEAD")])
-            .output()
-            .unwrap();
-        assert_eq!(String::from_utf8_lossy(&count.stdout).trim(), "2");
-        for file in ["a.txt", "b.txt", "c.txt"] {
-            assert!(root.join(file).exists(), "{file} survived the rebase");
-        }
-    }
-}
+mod tests;

@@ -221,8 +221,7 @@ impl Workspace {
             let _ = workspace.update(cx, |workspace, cx| {
                 let still_blocked = workspace
                     .project_sessions
-                    .sessions
-                    .get(session_index)
+                    .session(session_index)
                     .is_some_and(|session| {
                         session
                             .agent_panel
@@ -288,8 +287,7 @@ impl Workspace {
             .to_string();
         let panel = self
             .project_sessions
-            .sessions
-            .get(integration)?
+            .session(integration)?
             .fleet_agents
             .first()?
             .clone();
@@ -597,7 +595,9 @@ impl Workspace {
                 slot.repository_key() == repository && !slot.task_space.is_integration()
             })
             .map(|(index, slot)| {
-                let statuses = self.project_sessions.sessions[index].agent_statuses(cx);
+                let statuses = self.project_sessions.projects[index]
+                    .session
+                    .agent_statuses(cx);
                 let digest = statuses
                     .iter()
                     .filter_map(|(_, _, status)| status.digest.as_deref())
@@ -811,8 +811,7 @@ impl Workspace {
         let integration = self.captain_integration_index(&repository)?;
         let panel = self
             .project_sessions
-            .sessions
-            .get(integration)?
+            .session(integration)?
             .fleet_agents
             .first()?
             .read(cx);

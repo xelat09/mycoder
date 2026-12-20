@@ -122,7 +122,9 @@ impl Workspace {
                 continue;
             }
             // Delivery to open buffer (regardless of gitignore).
-            if let Some(tab) = self.project_sessions.sessions[session_index]
+            if let Some(tab) = self.project_sessions.projects[session_index]
+                .session
+                .editor_area
                 .tabs
                 .iter()
                 .find(|tab| &tab.path == path)
@@ -182,10 +184,14 @@ impl Workspace {
         if git_changed {
             self.refresh_git_status_for(session_index, cx);
             self.mark_review_outdated(session_index, cx);
-            let session = &self.project_sessions.sessions[session_index];
+            let session = self
+                .project_sessions
+                .session(session_index)
+                .expect("session index");
             if let Some(editor) = session
+                .editor_area
                 .tabs
-                .get(session.active_tab)
+                .get(session.editor_area.active_tab)
                 .and_then(|tab| tab.editor().cloned())
             {
                 editor.update(cx, |view, cx| view.refresh_diff(cx));
@@ -210,15 +216,15 @@ impl Workspace {
         let (font_size, tab_size) = (current.font_size, current.tab_size);
         let editors: Vec<Entity<EditorView>> = self
             .project_sessions
-            .sessions
-            .iter()
+            .sessions()
             .chain(self.project_sessions.chat.iter())
             .flat_map(|session| {
                 session
+                    .editor_area
                     .tabs
                     .iter()
                     .filter_map(|tab| tab.editor().cloned())
-                    .chain(session.split_editor.clone())
+                    .chain(session.editor_area.split_editor.clone())
             })
             .collect();
         for editor in editors {

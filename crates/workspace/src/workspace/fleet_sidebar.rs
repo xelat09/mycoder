@@ -564,7 +564,7 @@ impl Workspace {
         let Some((panel, thread)) = self.ensure_captain_thread(index, cx) else {
             return;
         };
-        self.project_sessions.sessions[index].agent_panel = panel.clone();
+        self.project_sessions.projects[index].session.agent_panel = panel.clone();
         panel.update(cx, |panel, cx| panel.focus_thread(thread, cx));
         self.reveal_agent_in_fleet(index, thread, window, cx);
     }
@@ -751,7 +751,7 @@ impl Workspace {
             if slot.task_space.phase == TaskPhase::Integrated {
                 integrated_today += 1;
             }
-            let Some(session) = self.project_sessions.sessions.get(index) else {
+            let Some(session) = self.project_sessions.session(index) else {
                 continue;
             };
             let statuses = session.agent_statuses(cx);
@@ -780,8 +780,7 @@ impl Workspace {
                     .sum(),
                 shortstat: self
                     .project_sessions
-                    .sessions
-                    .get(index)
+                    .session(index)
                     .and_then(|session| session.repository.shortstat()),
                 last_input_at_ms: statuses
                     .iter()
@@ -1748,7 +1747,7 @@ mod tests {
         let (workspace, cx) =
             cx.add_window_view(|_, cx| Workspace::new(vec![main.clone()], Theme::dark(), None, cx));
         workspace.update_in(cx, |workspace, _window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -1780,7 +1779,7 @@ mod tests {
                 .expect("open to rail");
             // Switching to the imported Task (a reservation to be used when drawing), it appears on stage. Without the tag, the center remained empty.
             // (2026-09-29: "pressing Adopt shows nothing").
-            if let Some(pending) = workspace.overlays.pending_project_switch.take() {
+            if let Some(pending) = workspace.take_pending_project_switch() {
                 workspace.switch_project(pending, window, cx);
             }
             assert_eq!(
@@ -1971,7 +1970,7 @@ mod tests {
         let (workspace, cx) =
             cx.add_window_view(|_, cx| Workspace::new(folders.clone(), Theme::dark(), None, cx));
         workspace.update_in(cx, |workspace, window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -2093,7 +2092,7 @@ mod tests {
         let (workspace, cx) =
             cx.add_window_view(|_, cx| Workspace::new(folders.clone(), Theme::dark(), None, cx));
         workspace.update_in(cx, |workspace, window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -2236,7 +2235,7 @@ mod tests {
         let (workspace, cx) =
             cx.add_window_view(|_, cx| Workspace::new(roots.clone(), Theme::dark(), None, cx));
         workspace.update_in(cx, |workspace, window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -2273,7 +2272,7 @@ mod tests {
                 panel.debug_set_thread_tokens(0, 5_000, 200_000, cx);
                 panel.debug_set_thread_tokens(captain, 3_000, 200_000, cx);
             });
-            workspace.project_sessions.sessions[1]
+            workspace.project_sessions.projects[1].session
                 .agent_panel
                 .update(cx, |panel, cx| {
                     panel.debug_set_thread_tokens(0, 8_000, 200_000, cx)
@@ -2327,7 +2326,7 @@ mod tests {
         let (workspace, cx) =
             cx.add_window_view(|_, cx| Workspace::new(roots.clone(), Theme::dark(), None, cx));
         workspace.update_in(cx, |workspace, window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }

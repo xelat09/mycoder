@@ -12,7 +12,12 @@ use crate::workspace::*;
 impl Workspace {
     /// Number of pinned tabs. That many tabs from the left end are pinned.
     pub(crate) fn pinned_tab_count(&self) -> usize {
-        self.tabs.iter().take_while(|tab| tab.pinned).count()
+        self.active_session()
+            .editor_area
+            .tabs
+            .iter()
+            .take_while(|tab| tab.pinned)
+            .count()
     }
 
     /// ⌘K ⇧⏎ / palette: pin or unpin the active tab.
@@ -22,23 +27,24 @@ impl Workspace {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.toggle_tab_pin(self.active_tab, cx);
+        let index = self.active_session().editor_area.active_tab;
+        self.toggle_tab_pin(index, cx);
     }
 
     /// Pin or unpin the tab at `index`. When pinning, move it to the end of the pinned group; when unpinning, move it to
     /// the start of the unpinned group (both keep the left-edge grouping intact).
     pub(crate) fn toggle_tab_pin(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get(index) else {
+        let Some(tab) = self.active_session().editor_area.tabs.get(index) else {
             return;
         };
         if tab.transient {
             return;
         }
-        let pinned_count = self.pinned_tab_count();
         let pin = !tab.pinned;
-        self.tabs[index].pinned = pin;
+        let pinned_count = self.pinned_tab_count();
+        self.active_session_mut().editor_area.tabs[index].pinned = pin;
         // Pinned tabs also stop being preview tabs (they won't be replaced and vanish).
-        self.tabs[index].preview = false;
+        self.active_session_mut().editor_area.tabs[index].preview = false;
         let target = if pin {
             pinned_count
         } else {
@@ -53,31 +59,32 @@ impl Workspace {
     /// Move a tab from `from` to `to` (the pinned boundary isn't checked — the caller enforces it). The active tab
     /// keeps pointing at the same tab.
     pub(crate) fn reorder_tab(&mut self, from: usize, to: usize) {
-        let count = self.tabs.len();
+        let count = self.active_session_mut().editor_area.tabs.len();
         if from >= count || to >= count || from == to {
             return;
         }
-        let tab = self.tabs.remove(from);
-        self.tabs.insert(to, tab);
+        let tab = self.active_session_mut().editor_area.tabs.remove(from);
+        self.active_session_mut().editor_area.tabs.insert(to, tab);
         // Keep the active pointer following its tab (correct the index shift from remove→insert).
-        self.active_tab = if self.active_tab == from {
-            to
-        } else {
-            let mut active = self.active_tab;
-            if from < active {
-                active -= 1;
-            }
-            if to <= active {
-                active += 1;
-            }
-            active
-        };
+        self.active_session_mut().editor_area.active_tab =
+            if self.active_session_mut().editor_area.active_tab == from {
+                to
+            } else {
+                let mut active = self.active_session_mut().editor_area.active_tab;
+                if from < active {
+                    active -= 1;
+                }
+                if to <= active {
+                    active += 1;
+                }
+                active
+            };
     }
 
     /// Clamp a drag target: pinned tabs stay within the pinned group, unpinned tabs stay outside it.
     pub(crate) fn clamp_tab_move(&self, from: usize, to: usize) -> usize {
         let pinned_count = self.pinned_tab_count();
-        match self.tabs.get(from) {
+        match self.active_session().editor_area.tabs.get(from) {
             Some(tab) if tab.pinned => to.min(pinned_count.saturating_sub(1)),
             Some(_) => to.max(pinned_count),
             None => to,
@@ -90,20 +97,30 @@ impl Workspace {
         if pinned.is_empty() {
             return;
         }
-        let active_path = self.tabs.get(self.active_tab).map(|tab| tab.path.clone());
-        for tab in self.tabs.iter_mut() {
+        let active_tab = self.active_session().editor_area.active_tab;
+        let active_path = self
+            .active_session()
+            .editor_area
+            .tabs
+            .get(active_tab)
+            .map(|tab| tab.path.clone());
+        for tab in self.active_session_mut().editor_area.tabs.iter_mut() {
             tab.pinned = !tab.transient && pinned.contains(&tab.path);
         }
         // Stable partition (pins first, preserving order within each group).
-        let tabs = std::mem::take(&mut self.tabs);
+        let tabs = std::mem::take(&mut self.active_session_mut().editor_area.tabs);
         let (mut front, back): (Vec<EditorTab>, Vec<EditorTab>) =
             tabs.into_iter().partition(|tab| tab.pinned);
         front.extend(back);
-        self.tabs = front;
-        if let Some(index) =
-            active_path.and_then(|path| self.tabs.iter().position(|tab| tab.path == path))
-        {
-            self.active_tab = index;
+        self.active_session_mut().editor_area.tabs = front;
+        if let Some(index) = active_path.and_then(|path| {
+            self.active_session_mut()
+                .editor_area
+                .tabs
+                .iter()
+                .position(|tab| tab.path == path)
+        }) {
+            self.active_session_mut().editor_area.active_tab = index;
         }
         self.sync_active_slot();
     }
@@ -136,7 +153,7 @@ mod tests {
             Workspace::new(vec![project.clone()], Theme::dark(), None, cx)
         });
         workspace.update_in(cx, |workspace, window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -152,6 +169,8 @@ mod tests {
 
     fn names(workspace: &Workspace) -> Vec<String> {
         workspace
+            .active_session()
+            .editor_area
             .tabs
             .iter()
             .map(|tab| {
@@ -171,6 +190,8 @@ mod tests {
 
     fn index_of(workspace: &Workspace, name: &str) -> usize {
         workspace
+            .active_session()
+            .editor_area
             .tabs
             .iter()
             .position(|tab| tab.path.ends_with(name))
@@ -259,7 +280,10 @@ mod tests {
                 cx,
             );
             assert_eq!(names(workspace), ["📌b.txt", "a.txt"]);
-            assert!(workspace.tabs[workspace.active_tab].path.ends_with("a.txt"));
+            let active_tab = workspace.active_session().editor_area.active_tab;
+            assert!(workspace.active_session().editor_area.tabs[active_tab]
+                .path
+                .ends_with("a.txt"));
         });
         std::fs::remove_dir_all(&root).ok();
     }

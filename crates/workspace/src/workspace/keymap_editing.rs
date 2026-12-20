@@ -315,7 +315,7 @@ mod tests {
         });
         let keymap_path = root.join("keymap.json");
         workspace.update_in(cx, |workspace, window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }

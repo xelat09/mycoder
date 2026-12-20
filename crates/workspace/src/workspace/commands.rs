@@ -447,7 +447,7 @@ mod command_registry_tests {
             Workspace::new(vec![root.clone()], Theme::dark(), None, cx)
         });
         workspace.update_in(cx, |workspace, window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -469,10 +469,18 @@ mod command_registry_tests {
             assert!(!shown.contains(&index_of("workspace::NewThreadKimi")));
             assert!(shown.contains(&index_of("workspace::NewThreadCodex")));
 
-            let before = workspace.agent_panel.read(cx).active_thread();
+            let before = workspace
+                .active_session_mut()
+                .agent_panel
+                .read(cx)
+                .active_thread();
             workspace.new_agent_thread_with("Kimi CLI", cx);
             assert_eq!(
-                workspace.agent_panel.read(cx).active_thread(),
+                workspace
+                    .active_session_mut()
+                    .agent_panel
+                    .read(cx)
+                    .active_thread(),
                 before,
                 "does not open"
             );

@@ -2,7 +2,11 @@ use crate::workspace::*;
 
 impl Workspace {
     pub(crate) fn render_hot_exit_bar(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let pending = self.hot_exit_pending.as_ref()?;
+        let pending = self
+            .active_session()
+            .editor_area
+            .hot_exit_pending
+            .as_ref()?;
         let theme = self.theme.clone();
         let count = pending.len();
         let button = |id: &'static str, label: String| {
@@ -129,7 +133,7 @@ impl Workspace {
     /// hover popup (LSP hover result/M10). Put it out in code letters above (or below if it doesn't fit) the anchor.
     /// Does not take focus. Since it is occlude, it will not disappear while the mouse is over the popup.
     pub(crate) fn render_hover(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let state = self.hover.as_ref()?;
+        let state = self.active_session().editor_area.hover.as_ref()?;
         let theme = self.theme.clone();
         const HOVER_LINE_HEIGHT: f32 = 17.0;
         let estimated_height = px(state.lines.len() as f32 * HOVER_LINE_HEIGHT + 18.0);
@@ -183,7 +187,7 @@ impl Workspace {
     /// LSP completion popup (Ctrl-Space / auto-trigger). Prefix filtered candidates directly under the caret.
     /// Continue narrowing down by type-through for Up/Down/Enter/Tab/Esc/Print keys.
     pub(crate) fn render_completion(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let state = self.completion.as_ref()?;
+        let state = self.active_session().editor_area.completion.as_ref()?;
         let theme = self.theme.clone();
         let accent = self.accent();
         let focus = state.focus.clone();
@@ -241,7 +245,9 @@ impl Workspace {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, _, window, cx| {
-                            if let Some(state) = this.completion.as_mut() {
+                            if let Some(state) =
+                                this.active_session_mut().editor_area.completion.as_mut()
+                            {
                                 state.selected = row;
                             }
                             this.confirm_completion(window, cx)

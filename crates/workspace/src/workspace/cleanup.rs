@@ -354,7 +354,12 @@ impl Workspace {
                 continue;
             };
             // Stop agents running there before deleting (prevents writes to the worktree during deletion).
-            for panel in &self.project_sessions.sessions[index].fleet_agents {
+            for panel in &self
+                .project_sessions
+                .session(index)
+                .expect("session index")
+                .fleet_agents
+            {
                 panel.update(cx, |panel, cx| panel.cancel_all_turns(cx));
             }
             let slot = &self.project_sessions.projects[index];
@@ -836,7 +841,7 @@ mod tests {
         let (workspace, cx) =
             cx.add_window_view(|_, cx| Workspace::new(folders.clone(), Theme::dark(), None, cx));
         workspace.update_in(cx, |workspace, window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }

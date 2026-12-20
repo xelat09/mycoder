@@ -270,7 +270,7 @@ impl Workspace {
         let theme = self.theme.clone();
         let color = slot.color;
         let selected = slot.explorer.selected.clone();
-        let git_status = &self.repository.status;
+        let git_status = &self.active_session().repository.status;
         let root = slot.worktree.root().to_path_buf(); // for the relative path in drag @-mentions
         range
             .map(|display_index| match display_rows.get(display_index) {
@@ -429,7 +429,7 @@ impl Workspace {
                 })
                 // Files touched by an agent = a thread-colored dot (color link, M12-4).
                 .when_some(
-                    self.agent_touched.get(&row.path).copied(),
+                    self.active_session().agent_touched.get(&row.path).copied(),
                     |element, color| {
                         element.child(div().flex_none().size(px(7.)).rounded_full().bg(color))
                     },
@@ -1279,7 +1279,7 @@ impl Workspace {
         let change = if is_dir {
             None
         } else {
-            self.repository.status.get(&path).copied()
+            self.active_session().repository.status.get(&path).copied()
         };
         if let Some(status) = change {
             let stage_path = path.clone();
@@ -1423,7 +1423,7 @@ impl Workspace {
         &self,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        let confirm = self.explorer.read(cx).discard_confirm()?;
+        let confirm = self.active_session().explorer.read(cx).discard_confirm()?;
         let theme = self.theme.clone();
         let name = confirm
             .path
@@ -1547,7 +1547,8 @@ impl Workspace {
     // Project-wide search panel (overlay, Cmd+Shift+F). Results are grouped by file;
     // clicking one or pressing Enter jumps to it.
     pub(crate) fn render_search_panel(&self, _cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        self.search_panel
+        self.active_session()
+            .search_panel
             .as_ref()
             .map(|panel| panel.clone().into_any_element())
     }

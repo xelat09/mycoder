@@ -277,7 +277,7 @@ impl Workspace {
             )
             .collect();
 
-        let panel = self.agent_panel.clone();
+        let panel = self.active_session_mut().agent_panel.clone();
         let agent = panel.read(cx).history_agent(cx);
         let listing = panel.update(cx, |panel, cx| panel.list_agent_sessions(&agent, cx));
         let agent_sessions = if listing.is_some() {
@@ -381,7 +381,7 @@ impl Workspace {
         let panel = if self.chat_mode() {
             self.chat_panel()
         } else {
-            Some(self.agent_panel.clone())
+            Some(self.active_session_mut().agent_panel.clone())
         };
         let continued = panel.is_some_and(|panel| {
             panel.update(cx, |panel, cx| {
@@ -641,12 +641,11 @@ impl Workspace {
     ) {
         if self.chrome.fleet_mode {
             if let Some(thread_index) = thread_index {
-                if let Some(space) = self
+                let space = self
                     .project_sessions
-                    .sessions
-                    .iter()
-                    .position(|session| session.agent_panel == panel)
-                {
+                    .sessions()
+                    .position(|session| session.agent_panel == panel);
+                if let Some(space) = space {
                     self.reveal_agent_in_fleet(space, thread_index, window, cx);
                 }
             }
@@ -716,8 +715,7 @@ impl Workspace {
         }
         let Some(panel) = self
             .project_sessions
-            .sessions
-            .get(index)
+            .session(index)
             .map(|session| session.agent_panel.clone())
         else {
             return;
@@ -1323,7 +1321,7 @@ mod tests {
             storage
                 .archive_thread("found")
                 .expect("can write the closed flag");
-            let panel = workspace.agent_panel.clone();
+            let panel = workspace.active_session_mut().agent_panel.clone();
             panel.update(cx, |panel, cx| {
                 panel.set_storage_for_scope(storage.clone(), scope, &legacy, cx)
             });
@@ -1376,7 +1374,7 @@ mod tests {
                 "show the Agent dock"
             );
             assert!(
-                workspace.agent_active,
+                workspace.active_session_mut().agent_active,
                 "opening a thread selects the Agents tab (the right dock uses permanent tabs)"
             );
         });
@@ -1384,6 +1382,7 @@ mod tests {
         workspace.update_in(cx, |workspace, window, cx| {
             assert_eq!(
                 workspace
+                    .active_session_mut()
                     .agent_panel
                     .read(cx)
                     .active_thread_name()
@@ -1399,7 +1398,7 @@ mod tests {
         cx.run_until_parked();
         workspace.update_in(cx, |workspace, _window, _cx| {
             assert!(workspace.overlays.thread_history.is_none(), "closes on esc");
-            for session in workspace.project_sessions.sessions.iter_mut() {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }

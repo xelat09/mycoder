@@ -274,7 +274,7 @@ impl Workspace {
             .iter()
             .find(|slot| &slot.task_space.id == task)
             .and_then(|slot| self.captain_integration_index(slot.repository_key()))
-            .and_then(|integration| self.project_sessions.sessions.get(integration))
+            .and_then(|integration| self.project_sessions.session(integration))
             .and_then(|session| session.fleet_agents.first())
             .and_then(|panel| {
                 let panel = panel.read(cx);
@@ -290,7 +290,7 @@ impl Workspace {
         index: usize,
         cx: &App,
     ) -> Vec<(SharedString, agent_panel::PermissionCard)> {
-        let Some(session) = self.project_sessions.sessions.get(index) else {
+        let Some(session) = self.project_sessions.session(index) else {
             return Vec::new();
         };
         session
@@ -628,7 +628,7 @@ mod tests {
         });
         cx.run_until_parked();
         let repository = workspace.update(cx, |workspace, _| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -655,7 +655,7 @@ mod tests {
         futures::channel::mpsc::UnboundedReceiver<usize>,
     ) {
         let panel = workspace.update(cx, |workspace, _| {
-            workspace.project_sessions.sessions[1].fleet_agents[0].clone()
+            workspace.project_sessions.projects[1].session.fleet_agents[0].clone()
         });
         let answers = panel.update(cx, |panel, cx| panel.debug_request_permission(title, cx));
         cx.run_until_parked();
@@ -765,7 +765,7 @@ mod tests {
         // A human approves (recommendations don't answer; the answer is only the index the human
         // clicked) → the recommendation disappears.
         let panel = workspace.update(cx, |workspace, _| {
-            workspace.project_sessions.sessions[1].fleet_agents[0].clone()
+            workspace.project_sessions.projects[1].session.fleet_agents[0].clone()
         });
         panel.update(cx, |panel, cx| {
             let thread = panel.active_thread();
@@ -891,7 +891,7 @@ mod tests {
         });
         settle(cx);
         let panel = workspace.update(cx, |workspace, _| {
-            workspace.project_sessions.sessions[0].fleet_agents[0].clone()
+            workspace.project_sessions.projects[0].session.fleet_agents[0].clone()
         });
         panel.read_with(cx, |panel, _| {
             let seat = panel

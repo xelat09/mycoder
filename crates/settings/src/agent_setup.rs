@@ -14,7 +14,9 @@ use super::*;
 use acp_client::setup::{LoginSession, SetupError, SetupStage};
 use acp_client::AgentKind;
 use editor_view::ComposerEvent;
+use gpui::{Div, MouseButton, Stateful};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use std::time::Instant;
 
 /// Interval for redrawing progress.

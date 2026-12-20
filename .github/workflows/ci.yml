@@ -50,7 +50,7 @@ jobs:
         run: |
           cargo test -p editor_core --lib tests::bench_insert_and_undo_throughput -- --ignored --exact
           cargo test -p editor_core --lib tests::bench_edit_on_large_buffer -- --ignored --exact
-          cargo test -p acp_client --lib tests::connect_times_out_on_silent_hang -- --ignored --exact
+          cargo test -p acp_client --lib tests::turn::connect_times_out_on_silent_hang -- --ignored --exact
       - name: Performance budget guard (editing core, release)
         run: cargo run --release -p editor_core --example bench_editor
 

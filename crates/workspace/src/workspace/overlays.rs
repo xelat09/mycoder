@@ -220,7 +220,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.picker_worktree_rows = Vec::new();
+        self.active_session_mut().picker_worktree_rows = Vec::new();
         let items = self.build_switcher_items(&[], cx).0;
         self.open_picker(
             PickerMode::Projects,
@@ -276,7 +276,7 @@ impl Workspace {
                     return;
                 };
                 let (items, rows) = workspace.build_switcher_items(&collected, cx);
-                workspace.picker_worktree_rows = rows;
+                workspace.active_session_mut().picker_worktree_rows = rows;
                 picker.update(cx, |picker, cx| picker.set_items(items, cx));
             });
         })
@@ -366,7 +366,7 @@ impl Workspace {
         if id < 1000 {
             return (id < projects.len()).then_some(id);
         }
-        let (path, parent) = self.picker_worktree_rows.get(id - 1000)?;
+        let (path, parent) = self.active_session().picker_worktree_rows.get(id - 1000)?;
         projects
             .iter()
             .position(|slot| slot.worktree.root() == path.as_path())
@@ -498,7 +498,7 @@ impl Workspace {
             rows.push(OpenRow::RecentLocal(path));
         }
 
-        self.picker_open_rows = rows;
+        self.active_session_mut().picker_open_rows = rows;
         self.open_picker(
             PickerMode::OpenLauncher,
             i18n::t!("launcher.placeholder"),
@@ -579,12 +579,11 @@ impl Workspace {
         // Chat sessions have no slot and live outside the indices (the search panel's color lookup gets `None` from `get(index)`).
         let sessions = self
             .project_sessions
-            .sessions
-            .iter()
+            .sessions()
             .chain(self.project_sessions.chat.iter())
             .enumerate();
         for (index, session) in sessions {
-            for tab in &session.tabs {
+            for tab in &session.editor_area.tabs {
                 match &tab.content {
                     TabContent::Editor { editor, .. } => {
                         editor.update(cx, |editor, cx| editor.set_theme(theme.clone(), cx));
@@ -614,7 +613,7 @@ impl Workspace {
             if let Some(review) = &session.review {
                 review.update(cx, |review, cx| review.set_theme(theme.clone(), cx));
             }
-            if let Some(split) = &session.split_editor {
+            if let Some(split) = &session.editor_area.split_editor {
                 split.update(cx, |editor, cx| editor.set_theme(theme.clone(), cx));
             }
             // The Git workspace's input fields (commit message / branch name) are EditorViews too.
@@ -858,7 +857,8 @@ impl Workspace {
             PickerEvent::ConfirmedSecondary(id) => {
                 let id = *id;
                 if self.overlays.picker_mode == PickerMode::OpenLauncher {
-                    if let Some(OpenRow::RecentLocal(path)) = self.picker_open_rows.get(id).cloned()
+                    if let Some(OpenRow::RecentLocal(path)) =
+                        self.active_session_mut().picker_open_rows.get(id).cloned()
                     {
                         self.close_picker(window, cx);
                         let host: Arc<dyn Host> = host::LocalHost::shared();
@@ -920,8 +920,11 @@ impl Workspace {
                     PickerMode::Projects => {
                         // id >= 1000 is a worktree row (M12-12): switch rails or open in a new window.
                         if id >= 1000 {
-                            if let Some((path, _)) =
-                                self.picker_worktree_rows.get(id - 1000).cloned()
+                            if let Some((path, _)) = self
+                                .active_session_mut()
+                                .picker_worktree_rows
+                                .get(id - 1000)
+                                .cloned()
                             {
                                 self.open_worktree_target(path, None, window, cx);
                             }
@@ -932,7 +935,11 @@ impl Workspace {
                     PickerMode::Themes => self.commit_theme(id, cx),
                     PickerMode::Symbols => {
                         if let (Some(row), Some(editor)) = (
-                            self.picker_symbol_rows.get(id).copied(),
+                            self.active_session_mut()
+                                .editor_area
+                                .picker_symbol_rows
+                                .get(id)
+                                .copied(),
                             self.active_editor(),
                         ) {
                             self.record_nav_position(cx);
@@ -940,8 +947,12 @@ impl Workspace {
                         }
                     }
                     PickerMode::WorkspaceSymbols => {
-                        if let Some((path, line, character)) =
-                            self.picker_workspace_symbols.get(id).cloned()
+                        if let Some((path, line, character)) = self
+                            .active_session_mut()
+                            .editor_area
+                            .picker_workspace_symbols
+                            .get(id)
+                            .cloned()
                         {
                             self.record_nav_position(cx);
                             self.open_file_then(path, window, cx, move |editor, cx| {
@@ -972,12 +983,14 @@ impl Workspace {
                             }
                         }
                     }
-                    PickerMode::OpenLauncher => match self.picker_open_rows.get(id).cloned() {
-                        Some(OpenRow::OpenFolder) => self.add_project_via_dialog(cx),
-                        Some(OpenRow::OpenFile) => self.open_file_from_launcher(cx),
-                        Some(OpenRow::RecentLocal(path)) => self.add_project_slot(path, cx),
-                        None => {}
-                    },
+                    PickerMode::OpenLauncher => {
+                        match self.active_session_mut().picker_open_rows.get(id).cloned() {
+                            Some(OpenRow::OpenFolder) => self.add_project_via_dialog(cx),
+                            Some(OpenRow::OpenFile) => self.open_file_from_launcher(cx),
+                            Some(OpenRow::RecentLocal(path)) => self.add_project_slot(path, cx),
+                            None => {}
+                        }
+                    }
                 }
             }
             PickerEvent::Dismissed => {
@@ -1021,7 +1034,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         PanelRegistry::bind_search(&panel, cx);
-        self.search_panel = Some(panel.clone());
+        self.active_session_mut().search_panel = Some(panel.clone());
         // Focus the real input field, not the overlay's focus handle.
         panel.update(cx, |panel, cx| panel.focus_input(window, cx));
         cx.notify();
@@ -1056,18 +1069,31 @@ impl Workspace {
     ) {
         let session_index = self
             .project_sessions
-            .sessions
-            .iter()
+            .sessions()
             .position(|session| session.search_panel.as_ref() == Some(&panel))
             .unwrap_or(self.project_sessions.active);
         match event {
             SearchPanelEvent::OpenMatch { path, line, column } => {
-                self.project_sessions.sessions[session_index].pending_navigation =
-                    Some((path.clone(), *line, *column));
-                self.project_sessions.sessions[session_index].search_panel = None;
+                let target = SessionTarget::Slot(
+                    self.project_sessions.projects[session_index]
+                        .task_space
+                        .id
+                        .clone(),
+                );
+                self.queue_shell_effect(ShellEffect::Navigation {
+                    target,
+                    path: path.clone(),
+                    line: *line,
+                    column: *column,
+                });
+                self.project_sessions.projects[session_index]
+                    .session
+                    .search_panel = None;
             }
             SearchPanelEvent::Dismissed => {
-                self.project_sessions.sessions[session_index].search_panel = None
+                self.project_sessions.projects[session_index]
+                    .session
+                    .search_panel = None
             }
             // Results arrive on a foreground task; notify the shell view as well so the
             // overlay's retained subtree is rebuilt even if the panel's own notify is
@@ -1083,7 +1109,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(panel) = &self.search_panel {
+        if let Some(panel) = &self.active_session_mut().search_panel {
             panel.update(cx, |panel, cx| panel.focus_input(window, cx));
             return;
         }
@@ -1108,10 +1134,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.hide_context_menu(cx);
-        if self.search_panel.is_none() {
+        if self.active_session_mut().search_panel.is_none() {
             self.open_project_search(&ProjectSearch, window, cx);
         }
-        let Some(panel) = self.search_panel.clone() else {
+        let Some(panel) = self.active_session_mut().search_panel.clone() else {
             return;
         };
         panel.update(cx, |panel, cx| panel.set_scope(Some(folder), cx));
@@ -1160,7 +1186,7 @@ impl Workspace {
                 .map(|selection| view.buffer().text_range(selection.range()))
                 .filter(|text| !text.contains('\n') && text.len() <= 200)
         };
-        match &mut self.buffer_search {
+        match &mut self.active_session_mut().editor_area.buffer_search {
             Some(state) => {
                 state.show_replace |= with_replace;
                 state.editing_replace = with_replace;
@@ -1169,7 +1195,7 @@ impl Workspace {
                 }
             }
             None => {
-                self.buffer_search = Some(BufferSearchState {
+                self.active_session_mut().editor_area.buffer_search = Some(BufferSearchState {
                     query: seed.unwrap_or_default(),
                     replace: String::new(),
                     case_sensitive: false,
@@ -1186,7 +1212,7 @@ impl Workspace {
                 });
             }
         }
-        if let Some(state) = self.buffer_search.as_ref() {
+        if let Some(state) = self.active_session_mut().editor_area.buffer_search.as_ref() {
             window.focus(&state.focus.clone(), cx);
         }
         self.refresh_buffer_search(true, cx);
@@ -1200,7 +1226,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(state) = self.buffer_search.take() else {
+        let Some(state) = self.active_session_mut().editor_area.buffer_search.take() else {
             return;
         };
         if let Some(editor) = self.active_editor() {
@@ -1221,8 +1247,14 @@ impl Workspace {
     /// On operations that change the active editor (tab switch, tab close, project switch/reload),
     /// collapse the ⌘F bar (matches are per-editor state, so they are not carried over, nor is the position restored).
     pub(crate) fn dismiss_buffer_search(&mut self, cx: &mut Context<Self>) {
-        if self.buffer_search.take().is_some() {
-            for tab in &self.tabs {
+        if self
+            .active_session_mut()
+            .editor_area
+            .buffer_search
+            .take()
+            .is_some()
+        {
+            for tab in &self.active_session_mut().editor_area.tabs {
                 if let Some(editor) = tab.editor() {
                     editor.update(cx, |editor, cx| editor.set_search_ranges(Vec::new(), cx));
                 }
@@ -1248,7 +1280,7 @@ impl Workspace {
         let Some(editor) = self.active_editor() else {
             return;
         };
-        let Some(state) = self.buffer_search.as_ref() else {
+        let Some(state) = self.active_session_mut().editor_area.buffer_search.as_ref() else {
             return;
         };
         let (version, caret, text) = {
@@ -1299,7 +1331,7 @@ impl Workspace {
                 position
             }
         };
-        if let Some(state) = self.buffer_search.as_mut() {
+        if let Some(state) = self.active_session_mut().editor_area.buffer_search.as_mut() {
             state.matches = ranges.clone();
             state.truncated = truncated;
             state.error = error;
@@ -1319,6 +1351,8 @@ impl Workspace {
             return;
         };
         let Some(range) = self
+            .active_session_mut()
+            .editor_area
             .buffer_search
             .as_ref()
             .and_then(|state| state.matches.get(state.current).cloned())
@@ -1331,7 +1365,7 @@ impl Workspace {
     /// Go to the next/previous match (Enter / ⇧Enter, ‹ ›; wraps at the ends).
     pub(crate) fn step_buffer_match(&mut self, delta: isize, cx: &mut Context<Self>) {
         self.refresh_buffer_search(false, cx);
-        let Some(state) = self.buffer_search.as_mut() else {
+        let Some(state) = self.active_session_mut().editor_area.buffer_search.as_mut() else {
             return;
         };
         let len = state.matches.len();
@@ -1349,13 +1383,19 @@ impl Workspace {
         let Some(editor) = self.active_editor() else {
             return;
         };
-        let Some((range, replacement)) = self.buffer_search.as_ref().and_then(|state| {
-            state
-                .matches
-                .get(state.current)
-                .cloned()
-                .map(|range| (range, state.replace.clone()))
-        }) else {
+        let Some((range, replacement)) = self
+            .active_session_mut()
+            .editor_area
+            .buffer_search
+            .as_ref()
+            .and_then(|state| {
+                state
+                    .matches
+                    .get(state.current)
+                    .cloned()
+                    .map(|range| (range, state.replace.clone()))
+            })
+        else {
             return;
         };
         editor.update(cx, |editor, cx| {
@@ -1370,8 +1410,12 @@ impl Workspace {
         let Some(editor) = self.active_editor() else {
             return;
         };
-        let Some((query_text, is_regex, case_sensitive, replacement)) =
-            self.buffer_search.as_ref().map(|state| {
+        let Some((query_text, is_regex, case_sensitive, replacement)) = self
+            .active_session_mut()
+            .editor_area
+            .buffer_search
+            .as_ref()
+            .map(|state| {
                 (
                     state.query.clone(),
                     state.is_regex,
@@ -1401,7 +1445,7 @@ impl Workspace {
 
     /// Case-sensitivity toggle (⌘F bar; re-searches immediately after toggling).
     pub(crate) fn toggle_buffer_search_case(&mut self, cx: &mut Context<Self>) {
-        if let Some(state) = self.buffer_search.as_mut() {
+        if let Some(state) = self.active_session_mut().editor_area.buffer_search.as_mut() {
             state.case_sensitive = !state.case_sensitive;
         }
         self.refresh_buffer_search(true, cx);
@@ -1409,7 +1453,7 @@ impl Workspace {
 
     /// Regex toggle (⌘F bar; re-searches immediately after toggling).
     pub(crate) fn toggle_buffer_search_regex(&mut self, cx: &mut Context<Self>) {
-        if let Some(state) = self.buffer_search.as_mut() {
+        if let Some(state) = self.active_session_mut().editor_area.buffer_search.as_mut() {
             state.is_regex = !state.is_regex;
         }
         self.refresh_buffer_search(true, cx);
@@ -1423,7 +1467,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(state) = self.buffer_search.as_ref() else {
+        let Some(state) = self.active_session_mut().editor_area.buffer_search.as_ref() else {
             return;
         };
         let show_replace = state.show_replace;
@@ -1447,13 +1491,13 @@ impl Workspace {
                 }
             }
             "tab" if show_replace => {
-                if let Some(state) = self.buffer_search.as_mut() {
+                if let Some(state) = self.active_session_mut().editor_area.buffer_search.as_mut() {
                     state.editing_replace = !state.editing_replace;
                 }
                 cx.notify();
             }
             "backspace" => {
-                if let Some(state) = self.buffer_search.as_mut() {
+                if let Some(state) = self.active_session_mut().editor_area.buffer_search.as_mut() {
                     if editing_replace {
                         state.replace.pop();
                         cx.notify();
@@ -1468,7 +1512,7 @@ impl Workspace {
                 let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
                     return;
                 };
-                if let Some(state) = self.buffer_search.as_mut() {
+                if let Some(state) = self.active_session_mut().editor_area.buffer_search.as_mut() {
                     if editing_replace {
                         state.replace.push_str(&text);
                         cx.notify();
@@ -1488,7 +1532,7 @@ impl Workspace {
                 if text.is_empty() || text.chars().any(char::is_control) {
                     return;
                 }
-                if let Some(state) = self.buffer_search.as_mut() {
+                if let Some(state) = self.active_session_mut().editor_area.buffer_search.as_mut() {
                     if editing_replace {
                         state.replace.push_str(text);
                         cx.notify();

@@ -45,7 +45,11 @@ impl Workspace {
     pub(crate) fn render_usage_chip(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         // If there is no source of values, don't even build the key (avoid extra render work).
         cx.try_global::<UsageLimits>()?;
-        let key = self.agent_panel.read(cx).active_usage_key(cx)?;
+        let key = self
+            .active_session()
+            .agent_panel
+            .read(cx)
+            .active_usage_key(cx)?;
         let limits = cx.try_global::<UsageLimits>()?.get(&key)?.clone();
         let now_secs = agent_panel::now_unix_ms() / 1000;
         let headline = limits.headline(now_secs);
@@ -162,7 +166,11 @@ impl Workspace {
         let state = self.overlays.usage_popover.as_ref()?;
         let theme = self.theme.clone();
         let now_ms = agent_panel::now_unix_ms();
-        let active_key = self.agent_panel.read(cx).active_usage_key(cx);
+        let active_key = self
+            .active_session()
+            .agent_panel
+            .read(cx)
+            .active_usage_key(cx);
         let (mut agents, codex_read, codex_key, codex_installed) =
             match cx.try_global::<UsageLimits>() {
                 Some(limits) => (
@@ -956,7 +964,7 @@ mod tests {
                 workspace.chrome.rail_focus.is_focused(window),
                 "Returns focus to where it was before the popover opened"
             );
-            for session in workspace.project_sessions.sessions.iter_mut() {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }

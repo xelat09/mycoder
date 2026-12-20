@@ -60,13 +60,13 @@ impl Workspace {
     ) {
         let Some(session_index) = self
             .project_sessions
-            .sessions
-            .iter()
+            .sessions()
             .position(|session| session.git_panel.read(cx).service == service)
         else {
             return;
         };
-        let Some(root) = self.project_sessions.sessions[session_index]
+        let Some(root) = self.project_sessions.projects[session_index]
+            .session
             .git_panel
             .read(cx)
             .root
@@ -77,7 +77,10 @@ impl Workspace {
         let Some(snapshot) = service.read(cx).snapshot_at(&root).cloned() else {
             return;
         };
-        let session = &mut self.project_sessions.sessions[session_index];
+        let session = self
+            .project_sessions
+            .session_mut(session_index)
+            .expect("session index");
         session.repository.status = snapshot
             .changes
             .iter()
@@ -105,16 +108,25 @@ impl Workspace {
     ) {
         let Some(session_index) = self
             .project_sessions
-            .sessions
-            .iter()
+            .sessions()
             .position(|session| session.explorer == explorer)
         else {
             return;
         };
         match event {
             explorer::ExplorerEvent::OpenPath(path) => {
-                self.project_sessions.sessions[session_index].pending_navigation =
-                    Some((path.clone(), 0, 0));
+                let target = SessionTarget::Slot(
+                    self.project_sessions.projects[session_index]
+                        .task_space
+                        .id
+                        .clone(),
+                );
+                self.queue_shell_effect(ShellEffect::Navigation {
+                    target,
+                    path: path.clone(),
+                    line: 0,
+                    column: 0,
+                });
             }
             explorer::ExplorerEvent::FilesChanged => {
                 self.refresh_explorer_for(session_index, cx);
@@ -136,8 +148,7 @@ impl Workspace {
     ) {
         let Some(session_index) = self
             .project_sessions
-            .sessions
-            .iter()
+            .sessions()
             .position(|session| session.git_panel == panel)
         else {
             return;
@@ -145,8 +156,16 @@ impl Workspace {
         match event {
             git_ui::GitPanelEvent::Refresh => self.refresh_git_status_for(session_index, cx),
             git_ui::GitPanelEvent::OpenDiff(path) => {
-                self.project_sessions.sessions[session_index].pending_open_git_diff =
-                    Some(path.clone());
+                let target = SessionTarget::Slot(
+                    self.project_sessions.projects[session_index]
+                        .task_space
+                        .id
+                        .clone(),
+                );
+                self.queue_shell_effect(ShellEffect::OpenGitDiff {
+                    target,
+                    path: path.clone(),
+                });
                 // The Git surface covers the editor: step out of it so the diff is visible.
                 self.chrome.show_git = false;
             }
@@ -169,57 +188,81 @@ impl Workspace {
                 self.push_toast(message.clone(), color, cx);
             }
             git_ui::GitPanelEvent::ClearCommitSelection => {
-                self.git_panel
+                self.active_session_mut()
+                    .git_panel
                     .update(cx, |panel, cx| panel.clear_commit_selection(cx));
             }
             git_ui::GitPanelEvent::ToggleBlame => {
-                self.git_panel
+                self.active_session_mut()
+                    .git_panel
                     .update(cx, |panel, cx| panel.toggle_blame(cx));
             }
             git_ui::GitPanelEvent::ToggleFileHistory => {
-                self.git_panel
+                self.active_session_mut()
+                    .git_panel
                     .update(cx, |panel, cx| panel.toggle_file_history(cx));
             }
             git_ui::GitPanelEvent::ToggleDiffFind => {
-                self.git_panel
+                self.active_session_mut()
+                    .git_panel
                     .update(cx, |panel, cx| panel.toggle_diff_find(cx));
             }
             git_ui::GitPanelEvent::MoreDiffContext => {
-                self.git_panel
+                self.active_session_mut()
+                    .git_panel
                     .update(cx, |panel, cx| panel.more_diff_context(cx));
             }
             git_ui::GitPanelEvent::OpenRebasePlan(name) => {
-                self.git_panel.update(cx, |panel, cx| {
+                self.active_session_mut().git_panel.update(cx, |panel, cx| {
                     panel.start_interactive_rebase(name.clone(), cx)
                 });
             }
             git_ui::GitPanelEvent::PreparePushUp(oid) => {
-                self.git_panel.update(cx, |panel, cx| {
+                self.active_session_mut().git_panel.update(cx, |panel, cx| {
                     panel.push_up_confirm = Some(oid.clone());
                     cx.notify();
                 });
             }
             git_ui::GitPanelEvent::ToggleConflict => {
-                self.git_panel
+                self.active_session_mut()
+                    .git_panel
                     .update(cx, |panel, cx| panel.toggle_conflict(cx));
             }
             git_ui::GitPanelEvent::OpenPathAt { path, line } => {
-                self.project_sessions.sessions[session_index].pending_navigation =
-                    Some((path.clone(), line.saturating_sub(1), 0));
+                let target = SessionTarget::Slot(
+                    self.project_sessions.projects[session_index]
+                        .task_space
+                        .id
+                        .clone(),
+                );
+                self.queue_shell_effect(ShellEffect::Navigation {
+                    target,
+                    path: path.clone(),
+                    line: line.saturating_sub(1),
+                    column: 0,
+                });
                 // The Git surface covers the editor: step out of it so the file is visible.
                 self.chrome.show_git = false;
             }
             git_ui::GitPanelEvent::PrepareWorktreeSync(path) => {
-                self.git_panel
+                self.active_session_mut()
+                    .git_panel
                     .update(cx, |panel, cx| panel.start_worktree_sync(path.clone(), cx));
             }
             git_ui::GitPanelEvent::CancelWorktreeSync => {
-                self.git_panel
+                self.active_session_mut()
+                    .git_panel
                     .update(cx, |panel, cx| panel.cancel_worktree_sync(cx));
             }
             other => {
                 if let Some(action) = PendingGitAction::from_event(other) {
-                    self.project_sessions.sessions[session_index].pending_git_action = Some(action);
+                    let target = SessionTarget::Slot(
+                        self.project_sessions.projects[session_index]
+                            .task_space
+                            .id
+                            .clone(),
+                    );
+                    self.queue_shell_effect(ShellEffect::RunGitAction { target, action });
                 }
             }
         }
@@ -234,8 +277,7 @@ impl Workspace {
     ) {
         let session_index = self
             .project_sessions
-            .sessions
-            .iter()
+            .sessions()
             .position(|session| session.terminal_dock == dock || session.tests_dock == dock)
             .unwrap_or(self.project_sessions.active);
         match event {
@@ -257,8 +299,18 @@ impl Workspace {
                     };
                     worktree.root().join(path)
                 };
-                self.project_sessions.sessions[session_index].pending_navigation =
-                    Some((resolved, line.saturating_sub(1) as usize, 0));
+                let target = SessionTarget::Slot(
+                    self.project_sessions.projects[session_index]
+                        .task_space
+                        .id
+                        .clone(),
+                );
+                self.queue_shell_effect(ShellEffect::Navigation {
+                    target,
+                    path: resolved,
+                    line: line.saturating_sub(1) as usize,
+                    column: 0,
+                });
             }
             TerminalDockEvent::OpenUrl(url) => self.open_terminal_url(session_index, url, cx),
             TerminalDockEvent::Dismissed if session_index == self.project_sessions.active => {
@@ -270,7 +322,7 @@ impl Workspace {
             }
             // The picker needs a window, so open it in a deferred step (`process_pending_shell_effects`).
             TerminalDockEvent::ChooseShell => {
-                self.chrome.pending_terminal_shell_menu = Some(dock.clone())
+                self.queue_shell_effect(ShellEffect::OpenTerminalShellMenu(dock.clone()))
             }
             // Floating-terminal-only events: the project dock never renders that chrome (the
             // buttons exist only behind `with_float_chrome`), so these cannot arrive here.

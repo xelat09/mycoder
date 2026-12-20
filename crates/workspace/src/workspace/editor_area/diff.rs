@@ -218,13 +218,13 @@ impl Workspace {
         position: Point<gpui::Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.hunk_menu = Some((hunk, position));
+        self.active_session_mut().editor_area.hunk_menu = Some((hunk, position));
         cx.notify();
     }
 
     /// Stage a hunk (only this hunk into the index).
     pub(crate) fn stage_hunk(&mut self, hunk: project::DiffHunk, cx: &mut Context<Self>) {
-        self.hunk_menu = None;
+        self.active_session_mut().editor_area.hunk_menu = None;
         let Some(editor) = self.active_editor() else {
             return;
         };
@@ -275,7 +275,7 @@ impl Workspace {
 
     /// Revert a hunk (restore HEAD's content in the buffer; undoable).
     pub(crate) fn revert_hunk(&mut self, hunk: project::DiffHunk, cx: &mut Context<Self>) {
-        self.hunk_menu = None;
+        self.active_session_mut().editor_area.hunk_menu = None;
         let Some(editor) = self.active_editor() else {
             return;
         };
@@ -325,7 +325,7 @@ impl Workspace {
 
     /// Copy the buffer-side text of a hunk.
     pub(crate) fn copy_hunk(&mut self, hunk: project::DiffHunk, cx: &mut Context<Self>) {
-        self.hunk_menu = None;
+        self.active_session_mut().editor_area.hunk_menu = None;
         let Some(editor) = self.active_editor() else {
             return;
         };
@@ -343,7 +343,7 @@ impl Workspace {
 
     /// Hunk action popover (opened by a gutter click, M11-10).
     pub(crate) fn render_hunk_menu(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let (hunk, position) = self.hunk_menu.clone()?;
+        let (hunk, position) = self.active_session().editor_area.hunk_menu.clone()?;
         let theme = self.theme.clone();
         let item = |id: &'static str, label: String| {
             div()
@@ -369,7 +369,7 @@ impl Workspace {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, _window, cx| {
-                        this.hunk_menu = None;
+                        this.active_session_mut().editor_area.hunk_menu = None;
                         cx.notify();
                     }),
                 )
@@ -412,7 +412,7 @@ impl Workspace {
                         .child(item("hunk-diff", i18n::t!("hunk.open_diff")).on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, window, cx| {
-                                this.hunk_menu = None;
+                                this.active_session_mut().editor_area.hunk_menu = None;
                                 this.open_diff_tab(&OpenDiff, window, cx)
                             }),
                         )),
@@ -447,12 +447,22 @@ impl Workspace {
             let row = view.buffer().snapshot().byte_to_point(head).row;
             (path, row)
         };
-        if self.last_blame_target.as_ref() == Some(&target) {
+        if self
+            .active_session_mut()
+            .editor_area
+            .last_blame_target
+            .as_ref()
+            == Some(&target)
+        {
             return; // do not recompute for the same line (blink or horizontal movement)
         }
-        self.last_blame_target = Some(target.clone());
-        self.blame_gen = self.blame_gen.wrapping_add(1);
-        let generation = self.blame_gen;
+        self.active_session_mut().editor_area.last_blame_target = Some(target.clone());
+        self.active_session_mut().editor_area.blame_gen = self
+            .active_session_mut()
+            .editor_area
+            .blame_gen
+            .wrapping_add(1);
+        let generation = self.active_session_mut().editor_area.blame_gen;
         let host = worktree.host().clone();
         let editor = editor.clone();
         let (path, row) = target;
@@ -461,7 +471,9 @@ impl Workspace {
                 .timer(std::time::Duration::from_millis(400))
                 .await;
             let latest = workspace
-                .update(cx, |workspace, _| workspace.blame_gen == generation)
+                .update(cx, |workspace, _| {
+                    workspace.active_session_mut().editor_area.blame_gen == generation
+                })
                 .unwrap_or(false);
             if !latest {
                 return;
@@ -471,7 +483,9 @@ impl Workspace {
                 .spawn(async move { project::blame_line_on(host.as_ref(), &path, row as u32 + 1) })
                 .await;
             let still_latest = workspace
-                .update(cx, |workspace, _| workspace.blame_gen == generation)
+                .update(cx, |workspace, _| {
+                    workspace.active_session_mut().editor_area.blame_gen == generation
+                })
                 .unwrap_or(false);
             if !still_latest {
                 return;

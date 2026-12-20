@@ -14,7 +14,10 @@
 //! (there is no registry launch to fall back to).
 
 use super::*;
+use crate::agents_page::releases_captain;
+use crate::settings_global::write_user_file;
 use gpui::Focusable as _;
+use gpui::{Div, FontWeight, MouseButton};
 use settings_core::{env_lines, parse_arg_lines, parse_env_lines, AgentServerSetting};
 
 /// The dialog for editing a launch override.

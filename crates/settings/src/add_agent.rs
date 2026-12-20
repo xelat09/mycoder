@@ -9,7 +9,9 @@
 //! defined by `acp_client::registry`).
 
 use super::*;
+use crate::rows::agent_logo;
 use gpui::Focusable as _;
+use gpui::{Div, FontWeight, MouseButton};
 use std::sync::Arc;
 
 /// The open "Add Agent" dialog.

@@ -10,7 +10,8 @@ impl Workspace {
     pub fn debug_tab_rename(&mut self, cx: &mut Context<Self>) {
         // With the right dock gone, select the Agents tab to show the Agent surface.
         self.select_surface(SurfaceSelection::Agent);
-        self.agent_panel
+        self.active_session_mut()
+            .agent_panel
             .update(cx, |panel, cx| panel.debug_start_rename(cx));
         cx.notify();
     }
@@ -27,9 +28,11 @@ impl Workspace {
     ) {
         // With the right dock gone, select the Agents tab to show the Agent surface.
         self.select_surface(SurfaceSelection::Agent);
-        self.agent_panel.update(cx, |panel, cx| {
-            panel.debug_slash_probe(text, fake, window, cx)
-        });
+        self.active_session_mut()
+            .agent_panel
+            .update(cx, |panel, cx| {
+                panel.debug_slash_probe(text, fake, window, cx)
+            });
         cx.notify();
     }
 
@@ -54,7 +57,8 @@ impl Workspace {
             _ => {
                 // With the right dock gone, select the Agents tab to show the Agent surface.
                 self.select_surface(SurfaceSelection::Agent);
-                self.agent_panel
+                self.active_session_mut()
+                    .agent_panel
                     .update(cx, |panel, cx| panel.debug_shell_probe(mode, window, cx));
             }
         }
@@ -85,7 +89,8 @@ impl Workspace {
                 "limits" | "near" | "blocked" => {
                     // With the right dock gone, select the Agents tab to show the Agent surface.
                     self.select_surface(SurfaceSelection::Agent);
-                    self.agent_panel
+                    self.active_session_mut()
+                        .agent_panel
                         .update(cx, |panel, cx| panel.debug_seed_rate_limits(command, cx));
                 }
                 "codex" => agent_panel::usage::debug_seed_codex_limits(cx),
@@ -189,11 +194,12 @@ impl Workspace {
     pub fn debug_set_activities(&mut self, cx: &mut Context<Self>) {
         // With the right dock gone, select the Agents tab to show the Agent surface.
         self.select_surface(SurfaceSelection::Agent);
-        self.agent_panel
+        self.active_session_mut()
+            .agent_panel
             .update(cx, |panel, cx| panel.debug_set_activities(cx));
         // News feed (P2) paint verification: add demo rows using the same mapping as real transitions (news_text_for_phase).
         if self.notifications.news.is_empty() {
-            let statuses = self.agent_panel.read(cx).statuses();
+            let statuses = self.active_session_mut().agent_panel.read(cx).statuses();
             let demo = [
                 (TaskPhase::Blocked, Some("Allow writing to workspace.rs?")),
                 (
@@ -225,7 +231,7 @@ impl Workspace {
         if !self.chrome.fleet_mode {
             self.toggle_fleet_mode(&ToggleFleet, window, cx);
         }
-        let panel = self.agent_panel.clone();
+        let panel = self.active_session_mut().agent_panel.clone();
         panel.update(cx, |panel, cx| panel.debug_ask_question(cx));
     }
 
@@ -262,7 +268,7 @@ impl Workspace {
                 self.debug_history_counts()
             ),
             "handoff" => {
-                let panel = self.agent_panel.clone();
+                let panel = self.active_session_mut().agent_panel.clone();
                 let continued = panel.update(cx, |panel, cx| {
                     let index = panel.active_thread();
                     panel.continue_in_new_session(index, cx)
@@ -274,7 +280,7 @@ impl Workspace {
                 }
             }
             "menu" => {
-                let panel = self.agent_panel.clone();
+                let panel = self.active_session_mut().agent_panel.clone();
                 let position = point(window.viewport_size().width - px(380.), px(76.));
                 panel.update(cx, |panel, cx| {
                     let index = panel.active_thread();
@@ -282,7 +288,7 @@ impl Workspace {
                 });
             }
             "linkmenu" => {
-                let panel = self.agent_panel.clone();
+                let panel = self.active_session_mut().agent_panel.clone();
                 let position = point(window.viewport_size().width - px(380.), px(220.));
                 let path = self
                     .active_worktree()
@@ -456,13 +462,34 @@ impl Workspace {
                 continue;
             };
             let color = base_color; // color model: Tasks inherit the repository color (thread color identifies the ACP)
-            let mut slot = ProjectSlot {
-                task_space: TaskSpace::for_worktree(&worktree, Some(branch)),
-                name: SharedString::from(title.to_string()),
+            let worktree = Rc::new(worktree);
+            let name = SharedString::from(title.to_string());
+            let mut task_space = TaskSpace::for_worktree(&worktree, Some(branch));
+            task_space.id = SpaceId(format!("probe-{branch}"));
+            task_space.title = SharedString::from(title.to_string());
+            task_space.phase = phase;
+            task_space.result_summary = summary.map(SharedString::from);
+            let seed = SessionSeed {
+                task_space: &task_space,
+                name: &name,
+                color,
+                worktree: &worktree,
+            };
+            let session = Self::create_project_session(
+                Some(seed),
+                self.theme.clone(),
+                self.explorer_mode(cx),
+                None,
+                cx,
+            );
+            let news_color = color;
+            self.project_sessions.projects.push(ProjectSlot {
+                task_space,
+                name,
                 branch: Some(branch.to_string()),
                 color,
                 identity_color: None,
-                worktree: Rc::new(worktree),
+                worktree,
                 explorer: ExplorerProject::default(),
                 open_files: Vec::new(),
                 active_file: 0,
@@ -470,23 +497,11 @@ impl Workspace {
                 icon: None,
                 icon_image: None,
                 worktree_branch: Some(branch.to_string()),
-            };
-            slot.task_space.id = SpaceId(format!("probe-{branch}"));
-            slot.task_space.title = SharedString::from(title.to_string());
-            slot.task_space.phase = phase;
-            slot.task_space.result_summary = summary.map(SharedString::from);
-            let session = Self::create_project_session(
-                Some(&slot),
-                self.theme.clone(),
-                self.explorer_mode(cx),
-                None,
-                cx,
-            );
-            let news_color = slot.color;
-            self.project_sessions.projects.push(slot);
-            self.project_sessions.sessions.push(session);
+                session,
+            });
             let index = self.project_sessions.projects.len() - 1;
-            self.project_sessions.sessions[index]
+            self.project_sessions.projects[index]
+                .session
                 .agent_panel
                 .update(cx, |panel, cx| panel.debug_set_state(style, cx));
             // Also add demo rows to news using the same mapping as real transitions (silent for Planned/Working).
@@ -917,30 +932,38 @@ impl Workspace {
             }
             "row" => {
                 let index = argument.parse::<usize>().unwrap_or(0);
-                let path = self.git_panel.read(cx).snapshot(cx).and_then(|snapshot| {
-                    snapshot
-                        .changes
-                        .iter()
-                        .filter(|change| change.unstaged.is_some())
-                        .nth(index)
-                        .map(|change| change.path.clone())
-                });
+                let path = self
+                    .active_session_mut()
+                    .git_panel
+                    .read(cx)
+                    .snapshot(cx)
+                    .and_then(|snapshot| {
+                        snapshot
+                            .changes
+                            .iter()
+                            .filter(|change| change.unstaged.is_some())
+                            .nth(index)
+                            .map(|change| change.path.clone())
+                    });
                 match path {
-                    Some(path) => self.pending_open_git_diff = Some(path),
+                    Some(path) => {
+                        let target = self.session_target();
+                        self.queue_shell_effect(ShellEffect::OpenGitDiff { target, path });
+                    }
                     None => eprintln!("GIT_PROBE: no change row {index}"),
                 }
             }
             "type" => {
                 self.focus_git_input(window, cx);
-                let editor = self.git_panel.read(cx).message.clone();
+                let editor = self.active_session_mut().git_panel.read(cx).message.clone();
                 editor.update(cx, |editor, cx| editor.insert_text(argument, cx));
             }
             "commit" => self.submit_git_input(window, cx),
-            "select-lines" => self.git_panel.update(cx, |panel, cx| {
+            "select-lines" => self.active_session_mut().git_panel.update(cx, |panel, cx| {
                 panel.diff_selection = Some((2, 4));
                 cx.notify();
             }),
-            "text-select" => self.git_panel.update(cx, |panel, cx| {
+            "text-select" => self.active_session_mut().git_panel.update(cx, |panel, cx| {
                 panel.text_selection = Some(git_ui::TextSelection {
                     anchor: git_ui::TextPosition {
                         file: 0,
@@ -957,30 +980,32 @@ impl Workspace {
                 });
                 cx.notify();
             }),
-            "image-blend" => self.git_panel.update(cx, |panel, cx| {
+            "image-blend" => self.active_session_mut().git_panel.update(cx, |panel, cx| {
                 panel.image_blend = true;
                 cx.notify();
             }),
-            "find" => self.git_panel.update(cx, |panel, cx| {
+            "find" => self.active_session_mut().git_panel.update(cx, |panel, cx| {
                 panel.diff_find_open = true;
                 panel.diff_find = argument.to_string();
                 panel.recompute_diff_matches(cx);
                 cx.notify();
             }),
-            "split" => self.git_panel.update(cx, |panel, cx| {
+            "split" => self.active_session_mut().git_panel.update(cx, |panel, cx| {
                 panel.split_diff = true;
                 cx.notify();
             }),
-            "remote" => self.git_panel.update(cx, |panel, cx| {
+            "remote" => self.active_session_mut().git_panel.update(cx, |panel, cx| {
                 panel.remote_menu = true;
                 cx.notify();
             }),
             "shelf" => {
-                let first =
-                    self.git_panel.read(cx).snapshot(cx).and_then(|snapshot| {
-                        snapshot.shelf.first().map(|entry| entry.name.clone())
-                    });
-                self.git_panel.update(cx, |panel, cx| {
+                let first = self
+                    .active_session_mut()
+                    .git_panel
+                    .read(cx)
+                    .snapshot(cx)
+                    .and_then(|snapshot| snapshot.shelf.first().map(|entry| entry.name.clone()));
+                self.active_session_mut().git_panel.update(cx, |panel, cx| {
                     panel.stash_view = git_ui::StashView::Shelf;
                     panel.selected_shelf = first.clone();
                     if let (Some(name), Some(host), Some(root)) =
@@ -993,10 +1018,10 @@ impl Workspace {
                     cx.notify();
                 });
             }
-            "rebase" => self.git_panel.update(cx, |panel, cx| {
+            "rebase" => self.active_session_mut().git_panel.update(cx, |panel, cx| {
                 panel.start_interactive_rebase(argument.to_string(), cx)
             }),
-            "menu" => self.git_panel.update(cx, |panel, cx| {
+            "menu" => self.active_session_mut().git_panel.update(cx, |panel, cx| {
                 let path = panel.selected_change.clone().unwrap_or_default();
                 panel.change_menu = Some(git_ui::ChangeContextMenu {
                     position: gpui::point(gpui::px(500.), gpui::px(420.)),
@@ -1008,51 +1033,66 @@ impl Workspace {
                 cx.notify();
             }),
             "worktree-sync" => {
-                let target =
-                    self.git_panel.read(cx).snapshot(cx).and_then(|snapshot| {
-                        snapshot.worktrees.get(1).map(|entry| entry.path.clone())
-                    });
+                let target = self
+                    .active_session_mut()
+                    .git_panel
+                    .read(cx)
+                    .snapshot(cx)
+                    .and_then(|snapshot| snapshot.worktrees.get(1).map(|entry| entry.path.clone()));
                 if let Some(target) = target {
-                    self.git_panel.update(cx, |panel, cx| {
+                    self.active_session_mut().git_panel.update(cx, |panel, cx| {
                         panel.selected_worktree = Some(target.clone());
                         panel.start_worktree_sync(target, cx);
                     });
                 }
             }
             "file-history" => self
+                .active_session_mut()
                 .git_panel
                 .update(cx, |panel, cx| panel.toggle_file_history(cx)),
             "pin" => {
-                let name = self.git_panel.read(cx).snapshot(cx).and_then(|snapshot| {
-                    snapshot.branches.first().map(|branch| branch.name.clone())
-                });
+                let name = self
+                    .active_session_mut()
+                    .git_panel
+                    .read(cx)
+                    .snapshot(cx)
+                    .and_then(|snapshot| {
+                        snapshot.branches.first().map(|branch| branch.name.clone())
+                    });
                 if let Some(name) = name {
-                    self.git_panel
+                    self.active_session_mut()
+                        .git_panel
                         .update(cx, |panel, cx| panel.toggle_favorite(name, cx));
                 }
             }
             "tag" => {
-                let oid =
-                    self.git_panel.read(cx).snapshot(cx).and_then(|snapshot| {
-                        snapshot.history.first().map(|commit| commit.oid.clone())
-                    });
+                let oid = self
+                    .active_session_mut()
+                    .git_panel
+                    .read(cx)
+                    .snapshot(cx)
+                    .and_then(|snapshot| snapshot.history.first().map(|commit| commit.oid.clone()));
                 if let Some(oid) = oid {
-                    self.git_panel
+                    self.active_session_mut()
+                        .git_panel
                         .update(cx, |panel, cx| panel.start_tag(oid, window, cx));
                 }
             }
             "resolve" => self
+                .active_session_mut()
                 .git_panel
                 .update(cx, |panel, cx| panel.toggle_conflict(cx)),
             "blame" => self
+                .active_session_mut()
                 .git_panel
                 .update(cx, |panel, cx| panel.toggle_blame(cx)),
-            "dock" => self.git_panel.update(cx, |panel, cx| {
+            "dock" => self.active_session_mut().git_panel.update(cx, |panel, cx| {
                 panel.detail_below = argument == "below";
                 cx.notify();
             }),
             "multi" => {
                 let oids: Vec<String> = self
+                    .active_session_mut()
                     .git_panel
                     .read(cx)
                     .snapshot(cx)
@@ -1065,7 +1105,7 @@ impl Workspace {
                             .collect()
                     })
                     .unwrap_or_default();
-                self.git_panel.update(cx, |panel, cx| {
+                self.active_session_mut().git_panel.update(cx, |panel, cx| {
                     panel.selected_commits = oids.clone();
                     panel.selected_commit = None;
                     if let (Some(host), Some(root)) = (panel.host.clone(), panel.root.clone()) {
@@ -1085,7 +1125,8 @@ impl Workspace {
                     "remotes" => git_ui::GitSection::Remotes,
                     _ => git_ui::GitSection::Changes,
                 };
-                self.git_panel
+                self.active_session_mut()
+                    .git_panel
                     .update(cx, |panel, cx| panel.set_section(section, cx));
             }
             "details" => self.debug_open_last_toast_details(window, cx),
@@ -1118,7 +1159,13 @@ impl Workspace {
                 return;
             }
             "close" => {
-                match self.tabs.iter().position(EditorTab::is_review) {
+                match self
+                    .active_session_mut()
+                    .editor_area
+                    .tabs
+                    .iter()
+                    .position(EditorTab::is_review)
+                {
                     Some(tab) => self.close_tab_at(tab, window, cx),
                     None => eprintln!("REVIEW_PROBE: no change-review tab"),
                 }
@@ -1201,8 +1248,7 @@ impl Workspace {
     fn debug_print_review_state(&self, index: usize, label: &str, cx: &App) {
         let Some(review) = self
             .project_sessions
-            .sessions
-            .get(index)
+            .session(index)
             .and_then(|session| session.review.as_ref())
         else {
             eprintln!("REVIEW_PROBE: session has no change review");
@@ -1271,9 +1317,11 @@ impl Workspace {
                 };
                 self.start_naming(kind, target, name == "newfile", window, cx);
                 let value = value.to_string();
-                self.explorer.update(cx, |explorer, cx| {
-                    explorer.update_naming(|naming| naming.value = value, cx)
-                });
+                self.active_session_mut()
+                    .explorer
+                    .update(cx, |explorer, cx| {
+                        explorer.update_naming(|naming| naming.value = value, cx)
+                    });
                 self.confirm_naming(window, cx);
             }
             // Show the right-click menu at the row's position (appearance check assuming an unscrolled tree).
@@ -1301,6 +1349,7 @@ impl Workspace {
             }
             "discard" => {
                 let status = self
+                    .active_session_mut()
                     .repository
                     .status
                     .get(&target)
@@ -1313,7 +1362,10 @@ impl Workspace {
             // Search inside a folder (`search:<dir>:<query>`, query may be omitted).
             "search" => {
                 self.open_folder_search(target, window, cx);
-                if let (Some(panel), false) = (self.search_panel.clone(), value.is_empty()) {
+                if let (Some(panel), false) = (
+                    self.active_session_mut().search_panel.clone(),
+                    value.is_empty(),
+                ) {
                     let query = value.to_string();
                     panel.update(cx, |panel, cx| panel.set_query(query, cx));
                 }
@@ -1358,7 +1410,7 @@ impl Workspace {
             "peek" => {
                 self.set_chat_mode(true, window, cx);
                 let index = argument.parse::<usize>().unwrap_or(0);
-                if let Some(session) = self.project_sessions.sessions.get(index) {
+                if let Some(session) = self.project_sessions.session(index) {
                     let panel = session.agent_panel.clone();
                     self.open_chat_peek(panel, 0, window, cx);
                 }
@@ -1560,7 +1612,7 @@ impl Workspace {
                 println!(
                     "chat: mode={} rows={rows} tabs={} dir={dir:?}",
                     self.chat_mode(),
-                    self.tabs.len()
+                    self.active_session_mut().editor_area.tabs.len()
                 );
             }
             other => eprintln!("CHAT_PROBE: unknown command {other}"),
@@ -1584,7 +1636,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.toggle_terminal(&ToggleTerminal, window, cx);
-        self.terminal_dock
+        self.active_session_mut()
+            .terminal_dock
             .update(cx, |dock, cx| dock.emit_open_path(path, line, cx));
     }
 
@@ -1610,10 +1663,11 @@ impl Workspace {
             self.open_shell_picker(window, cx);
         } else if name == "shell-menu" {
             // The terminal's "▾" (choose a shell and open a new one).
-            let dock = self.terminal_dock.clone();
+            let dock = self.active_session_mut().terminal_dock.clone();
             self.open_new_terminal_shell_picker(dock, window, cx);
         } else {
             let terminal = self
+                .active_session_mut()
                 .terminal_dock
                 .update(cx, |dock, cx| dock.ensure_active(cx));
             terminal.update(cx, |terminal, cx| {
@@ -1791,7 +1845,8 @@ impl Workspace {
     /// Development: open the Agents tab's ＋ context picker (`MYCODER_CONTEXT_PICKER=1`, paint verification).
     #[cfg(debug_assertions)]
     pub fn debug_open_context_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let panel = self.project_sessions.sessions[self.project_sessions.active]
+        let panel = self.project_sessions.projects[self.project_sessions.active]
+            .session
             .agent_panel
             .clone();
         panel.update(cx, |panel, cx| panel.debug_open_context_picker(window, cx));
@@ -1802,17 +1857,19 @@ impl Workspace {
     /// that line to AI via ▶ (automated round trip for the acceptance test "a check ticks by itself").
     #[cfg(debug_assertions)]
     pub fn debug_open_todo_board(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.todo_panel.read(cx).open {
+        if !self.active_session_mut().todo_panel.read(cx).open {
             self.toggle_todo_board(&ToggleTodoBoard, window, cx);
         }
         // With `MYCODER_TODOS_ADD=<text>`, open the add field via the same entry point as ＋ and enter the text (issue #29 paint verification).
         if let Ok(text) = std::env::var("MYCODER_TODOS_ADD") {
-            self.todo_panel.update(cx, |panel, cx| {
-                panel.start_add(window, cx);
-                if let Some(editor) = panel.add_input.clone() {
-                    editor.update(cx, |editor, cx| editor.set_plain_text(&text, cx));
-                }
-            });
+            self.active_session_mut()
+                .todo_panel
+                .update(cx, |panel, cx| {
+                    panel.start_add(window, cx);
+                    if let Some(editor) = panel.add_input.clone() {
+                        editor.update(cx, |editor, cx| editor.set_plain_text(&text, cx));
+                    }
+                });
         }
         if std::env::var("MYCODER_TODOS_PLAN").is_ok_and(|value| value == "1") {
             self.run_daily_plan_for(self.project_sessions.active, cx);
@@ -1829,6 +1886,7 @@ impl Workspace {
                         .await;
                     let _ = handle.update(cx, |workspace, _window, cx| {
                         let text = workspace
+                            .active_session_mut()
                             .todo_panel
                             .read(cx)
                             .items
@@ -1872,7 +1930,7 @@ impl Workspace {
             view.select_byte_range(0..end, cx);
         });
         self.open_inline_edit(&InlineEdit, window, cx);
-        let Some(state) = self.inline_edit.as_mut() else {
+        let Some(state) = self.active_session_mut().editor_area.inline_edit.as_mut() else {
             eprintln!("INLINE_PROBE: could not open (no editor / empty target)");
             return;
         };
@@ -1892,7 +1950,12 @@ impl Workspace {
                     .await;
                 let done = handle
                     .update(cx, |workspace, window, cx| {
-                        let Some(state) = workspace.inline_edit.as_ref() else {
+                        let Some(state) = workspace
+                            .active_session_mut()
+                            .editor_area
+                            .inline_edit
+                            .as_ref()
+                        else {
                             return true; // closed
                         };
                         if let Some(error) = &state.error {
@@ -1945,7 +2008,12 @@ impl Workspace {
     /// Development: press "Restore" on the restore bar (offscreen verification; does nothing if there is no pending state).
     #[cfg(debug_assertions)]
     pub fn debug_restore_hot_exit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.hot_exit_pending.is_some() {
+        if self
+            .active_session_mut()
+            .editor_area
+            .hot_exit_pending
+            .is_some()
+        {
             if std::env::var_os("MYCODER_HOTEXIT_DEBUG").is_some() {
                 eprintln!("hotexit: running automatic restore");
             }
@@ -2003,7 +2071,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.open_buffer_search_impl(replace.is_some(), window, cx);
-        if let Some(state) = self.buffer_search.as_mut() {
+        if let Some(state) = self.active_session_mut().editor_area.buffer_search.as_mut() {
             state.query = query;
             if let Some(replace) = replace {
                 state.replace = replace;

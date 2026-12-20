@@ -190,8 +190,7 @@ impl Workspace {
         let mut work = RunningWork::default();
         let sessions = self
             .project_sessions
-            .sessions
-            .iter()
+            .sessions()
             .chain(self.project_sessions.chat.as_ref());
         for session in sessions {
             for panel in &session.fleet_agents {
@@ -527,7 +526,10 @@ mod tests {
 
     fn start_an_agent(workspace: &Entity<Workspace>, cx: &mut gpui::VisualTestContext) {
         workspace.update_in(cx, |workspace, _window, cx| {
-            let panel = workspace.project_sessions.sessions[0].agent_panel.clone();
+            let panel = workspace.project_sessions.projects[0]
+                .session
+                .agent_panel
+                .clone();
             // Make the first thread Working.
             panel.update(cx, |panel, cx| panel.debug_set_activities(cx));
         });
@@ -625,7 +627,10 @@ mod tests {
         cx.run_until_parked();
         running
             .update(cx, |workspace, _window, cx| {
-                let panel = workspace.project_sessions.sessions[0].agent_panel.clone();
+                let panel = workspace.project_sessions.projects[0]
+                    .session
+                    .agent_panel
+                    .clone();
                 panel.update(cx, |panel, cx| panel.debug_set_activities(cx));
             })
             .unwrap();

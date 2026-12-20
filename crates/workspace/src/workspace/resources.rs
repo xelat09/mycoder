@@ -259,8 +259,7 @@ impl Workspace {
     /// The number of agents now stopped at that session (all panels).
     pub(crate) fn stoppable_agents_in(&self, session_index: usize, cx: &App) -> usize {
         self.project_sessions
-            .sessions
-            .get(session_index)
+            .session(session_index)
             .map(|session| {
                 session
                     .fleet_agents
@@ -286,8 +285,7 @@ impl Workspace {
     ) -> usize {
         let Some(panels) = self
             .project_sessions
-            .sessions
-            .get(session_index)
+            .session(session_index)
             .map(|session| session.fleet_agents.clone())
         else {
             return 0;

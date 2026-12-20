@@ -233,7 +233,7 @@ mod tests {
             Workspace::new(vec![project.clone()], Theme::dark(), None, cx)
         });
         workspace.update_in(cx, |workspace, window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -281,7 +281,7 @@ mod tests {
                     .is_some_and(|path| path.ends_with("notes.txt")),
                 "open dropped files in tabs"
             );
-            assert_eq!(workspace.tabs.len(), 2);
+            assert_eq!(workspace.active_session_mut().editor_area.tabs.len(), 2);
         });
         let _ = std::fs::remove_dir_all(&base);
     }

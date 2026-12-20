@@ -10,10 +10,9 @@
 //!   `AgentPanel` on the right (follow progress, approve, and reply without leaving Chat)
 //!   Operations that open files / diffs move to that project's Editor first.
 //!
-//! Chat does not belong to a project. So it is not mixed into `ProjectSessions`' `projects` / `sessions` (aligned
-//! with the rail frames) but kept as a single separate entry. During Chat, `Deref` returns that session, so
-//! existing code that works with "the active session" (tabs, previews, opening files) also works in Chat
-//! unchanged.
+//! Chat does not belong to a project. So it is not a rail slot but kept as a single separate entry.
+//! During Chat, `Workspace::active_session` returns it, so code that works with "the active session"
+//! (tabs, previews, opening files) also works in Chat.
 
 use super::system_notifications::AgentAlert;
 use crate::workspace::*;
@@ -93,7 +92,8 @@ impl Workspace {
             self.project_sessions.chat_active = false;
             self.chrome.chat_peek = None;
             self.chrome.chat_peek_active = false;
-            self.agent_panel
+            self.active_session_mut()
+                .agent_panel
                 .update(cx, |panel, cx| panel.parent_width_changed(cx));
             self.focus_session_surface(false, false, window, cx);
         }
@@ -173,8 +173,7 @@ impl Workspace {
     /// Project of the right-hand thread (session index). `None` if the project was closed.
     pub(crate) fn chat_peek_session(&self, panel: &Entity<AgentPanel>) -> Option<usize> {
         self.project_sessions
-            .sessions
-            .iter()
+            .sessions()
             .position(|session| session.fleet_agents.contains(panel))
     }
 
@@ -190,7 +189,7 @@ impl Workspace {
         };
         self.chrome.chat_peek = None;
         self.chrome.chat_peek_active = false;
-        self.project_sessions.sessions[index].agent_panel = panel.clone();
+        self.project_sessions.projects[index].session.agent_panel = panel.clone();
         // Leave Chat before switching (if it is the same project, just leave).
         self.set_chat_mode(false, window, cx);
         self.switch_project(index, window, cx);
@@ -234,21 +233,26 @@ impl Workspace {
                 self.queue_chat_preview(path.clone(), cx);
             }
             agent_panel::PanelEvent::OpenPathRequest { path, line, column } => {
-                let Some(chat) = self.project_sessions.chat.as_mut() else {
+                if self.chat_session().is_none() {
                     return;
-                };
+                }
                 if line.is_none() && chat_core::folder::is_previewable(path) {
-                    chat.pending_preview = Some(path.clone());
+                    self.queue_shell_effect(ShellEffect::Preview {
+                        target: SessionTarget::Chat,
+                        path: path.clone(),
+                        keeps_focus: false,
+                    });
                 } else if path.is_dir() {
                     if let Err(error) = project::open_with_default_app_local(path) {
                         eprintln!("cannot open with default application: {error:#}");
                     }
                 } else {
-                    chat.pending_navigation = Some((
-                        path.clone(),
-                        line.unwrap_or(1).saturating_sub(1) as usize,
-                        column.unwrap_or(1).saturating_sub(1) as usize,
-                    ));
+                    self.queue_shell_effect(ShellEffect::Navigation {
+                        target: SessionTarget::Chat,
+                        path: path.clone(),
+                        line: line.unwrap_or(1).saturating_sub(1) as usize,
+                        column: column.unwrap_or(1).saturating_sub(1) as usize,
+                    });
                 }
                 cx.notify();
             }
@@ -264,11 +268,14 @@ impl Workspace {
                 if let Some(diff_text) = project::unified_diff_texts(old_text, new_text, title) {
                     let mut buffer = Buffer::from_str(&diff_text);
                     buffer.set_read_only(true);
-                    if let Some(chat) = self.project_sessions.chat.as_mut() {
-                        chat.pending_transient_tab = Some((
-                            PathBuf::from(i18n::t!("difftab.proposal_title", "title" => title)),
-                            buffer,
-                        ));
+                    if self.chat_session().is_some() {
+                        let title =
+                            PathBuf::from(i18n::t!("difftab.proposal_title", "title" => title));
+                        self.queue_shell_effect(ShellEffect::TransientTab {
+                            target: SessionTarget::Chat,
+                            title,
+                            buffer: Box::new(buffer),
+                        });
                     }
                     cx.notify();
                 }
@@ -421,7 +428,7 @@ impl Workspace {
         let mut newest_artifact = None;
         for file in &touched {
             let color = chat.agent_touched.get(file).copied();
-            match chat.tabs.iter().find(|tab| &tab.path == file) {
+            match chat.editor_area.tabs.iter().find(|tab| &tab.path == file) {
                 Some(tab) => {
                     if let Some(editor) = tab.editor().cloned() {
                         editor.update(cx, |view, cx| {
@@ -443,9 +450,12 @@ impl Workspace {
 
     /// Open in the right editor area as a preview (actually opened on the next render, which has a window).
     fn queue_chat_preview(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if let Some(chat) = self.project_sessions.chat.as_mut() {
-            chat.pending_preview = Some(path);
-            chat.pending_preview_keeps_focus = true;
+        if self.chat_session().is_some() {
+            self.queue_shell_effect(ShellEffect::Preview {
+                target: SessionTarget::Chat,
+                path,
+                keeps_focus: true,
+            });
         }
         cx.notify();
     }
@@ -465,12 +475,30 @@ impl Workspace {
         }
         self.chrome.chat_shown = active_id;
         self.save_state(cx);
-        if let Some(chat) = self.project_sessions.chat.as_mut() {
-            chat.pending_close_clean_tabs = true;
-            chat.pending_preview = artifacts
+        if self.chat_session().is_some() {
+            self.queue_shell_effect(ShellEffect::CloseCleanTabs {
+                target: SessionTarget::Chat,
+            });
+            match artifacts
                 .into_iter()
-                .find(|path| chat_core::folder::is_previewable(path));
-            chat.pending_preview_keeps_focus = true;
+                .find(|path| chat_core::folder::is_previewable(path))
+            {
+                Some(path) => self.queue_shell_effect(ShellEffect::Preview {
+                    target: SessionTarget::Chat,
+                    path,
+                    keeps_focus: true,
+                }),
+                // The old field was assigned `None`: cancel a queued preview for Chat.
+                None => self.pending_shell_effects.retain(|effect| {
+                    !matches!(
+                        effect,
+                        ShellEffect::Preview {
+                            target: SessionTarget::Chat,
+                            ..
+                        }
+                    )
+                }),
+            }
         }
     }
 
@@ -531,8 +559,12 @@ impl Workspace {
                     neutral,
                     cx,
                 );
-                if let Some(chat) = self.project_sessions.chat.as_mut() {
-                    chat.pending_preview = Some(path);
+                if self.chat_session().is_some() {
+                    self.queue_shell_effect(ShellEffect::Preview {
+                        target: SessionTarget::Chat,
+                        path,
+                        keeps_focus: false,
+                    });
                 }
             }
             Err(message) => self.push_toast(message.into(), self.theme.err, cx),
@@ -583,7 +615,7 @@ impl Workspace {
 
     /// Chat mode body (between titlebar and statusbar).
     pub(crate) fn render_chat(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let artifact_open = !self.tabs.is_empty();
+        let artifact_open = !self.active_session().editor_area.tabs.is_empty();
         // Show the right-hand thread before artifacts (closing it reveals the artifact tabs again).
         let peek = self
             .chrome
@@ -744,7 +776,7 @@ impl Workspace {
             agent_panel::AgentStatus,
         )> = Vec::new();
         for (index, slot) in self.project_sessions.projects.iter().enumerate() {
-            let Some(session) = self.project_sessions.sessions.get(index) else {
+            let Some(session) = self.project_sessions.session(index) else {
                 continue;
             };
             // Archived tasks are not shown (same as the thread list).
@@ -895,7 +927,7 @@ impl Workspace {
 
     fn render_chat_center(&self, artifact_open: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme.clone();
-        let panel = self.agent_panel.clone();
+        let panel = self.active_session().agent_panel.clone();
         div()
             .flex_1()
             .min_w(px(380.))
@@ -978,8 +1010,12 @@ impl Workspace {
                         MouseButton::Left,
                         cx.listener(move |this, _, _window, cx| {
                             cx.stop_propagation();
-                            if let Some(chat) = this.project_sessions.chat.as_mut() {
-                                chat.pending_preview = Some(target.clone());
+                            if this.chat_session().is_some() {
+                                this.queue_shell_effect(ShellEffect::Preview {
+                                    target: SessionTarget::Chat,
+                                    path: target.clone(),
+                                    keeps_focus: false,
+                                });
                             }
                             cx.notify();
                         }),

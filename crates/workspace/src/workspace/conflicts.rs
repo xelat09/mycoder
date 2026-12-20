@@ -584,7 +584,7 @@ impl Workspace {
             }
             // No conflicts left and closed: do not wait for the next paint to return to the editor.
             None => {
-                if let Some(focus) = self.chrome.focus_next_frame.take() {
+                if let Some(focus) = self.take_pending_focus() {
                     window.focus(&focus, cx);
                 }
             }
@@ -610,7 +610,9 @@ impl Workspace {
         if shown.is_none() {
             self.chrome.conflict_view = None;
             if let Some(editor) = active {
-                self.chrome.focus_next_frame = Some(editor.read(cx).focus_handle(cx));
+                self.queue_shell_effect(ShellEffect::FocusNextFrame(
+                    editor.read(cx).focus_handle(cx),
+                ));
             }
             cx.notify();
             return;
@@ -1242,7 +1244,7 @@ mod tests {
             Workspace::new(vec![root.clone()], Theme::dark(), None, cx)
         });
         workspace.update_in(cx, |workspace, window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -1325,7 +1327,7 @@ mod tests {
             Workspace::new(vec![root.clone()], Theme::dark(), None, cx)
         });
         workspace.update_in(cx, |workspace, window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -1552,11 +1554,15 @@ mod tests {
                 "closes on the next paint"
             );
             let merge = workspace
+                .active_session_mut()
+                .editor_area
                 .tabs
                 .iter()
                 .position(|tab| tab.path.ends_with("merge.rs"))
                 .expect("merge.rs tab");
             let plain_tab = workspace
+                .active_session_mut()
+                .editor_area
                 .tabs
                 .iter()
                 .position(|tab| tab.path.ends_with("plain.rs"))
@@ -1716,7 +1722,7 @@ mod tests {
             Workspace::new(vec![root.clone()], Theme::dark(), None, cx)
         });
         workspace.update_in(cx, |workspace, window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }

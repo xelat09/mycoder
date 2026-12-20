@@ -31,18 +31,26 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(new_index) = self.tabs.iter().position(|tab| tab.path == path) else {
+        let Some(new_index) = self
+            .active_session_mut()
+            .editor_area
+            .tabs
+            .iter()
+            .position(|tab| tab.path == path)
+        else {
             return;
         };
-        self.tabs[new_index].preview = true;
+        self.active_session_mut().editor_area.tabs[new_index].preview = true;
         let previous = self
+            .active_session_mut()
+            .editor_area
             .tabs
             .iter()
             .position(|tab| tab.preview && tab.path != path);
         if let Some(previous) = previous {
-            if self.tabs[previous].is_dirty(cx) {
+            if self.active_session_mut().editor_area.tabs[previous].is_dirty(cx) {
                 // It should already have been cleared by editing, but just in case: keep tabs with unsaved changes open.
-                self.tabs[previous].preview = false;
+                self.active_session_mut().editor_area.tabs[previous].preview = false;
             } else if previous < new_index {
                 // Move to the previous preview's position, then close the old one (so it appears at the same spot in the tab bar).
                 self.reorder_tab(new_index, previous);
@@ -58,7 +66,13 @@ impl Workspace {
 
     /// Turns the tab at `index` into a normal tab (clears preview status).
     pub(crate) fn keep_preview_tab(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(tab) = self.tabs.get_mut(index).filter(|tab| tab.preview) {
+        if let Some(tab) = self
+            .active_session_mut()
+            .editor_area
+            .tabs
+            .get_mut(index)
+            .filter(|tab| tab.preview)
+        {
             tab.preview = false;
             cx.notify();
         }
@@ -71,6 +85,8 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let Some(index) = self
+            .active_session_mut()
+            .editor_area
             .tabs
             .iter()
             .position(|tab| tab.preview && tab.editor() == Some(editor))
@@ -113,7 +129,7 @@ mod tests {
             Workspace::new(vec![project.clone()], Theme::dark(), None, cx)
         });
         workspace.update_in(cx, |workspace, _window, _cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -125,6 +141,8 @@ mod tests {
     fn tabs(workspace: &Entity<Workspace>, cx: &mut gpui::VisualTestContext) -> Vec<String> {
         workspace.read_with(cx, |workspace, _| {
             workspace
+                .active_session()
+                .editor_area
                 .tabs
                 .iter()
                 .map(|tab| {
@@ -176,7 +194,10 @@ mod tests {
 
         // Editing makes it a normal tab, and the next preview opens separately.
         let editor = workspace.read_with(cx, |workspace, _| {
-            workspace.tabs[1].editor().cloned().expect("editor")
+            workspace.active_session().editor_area.tabs[1]
+                .editor()
+                .cloned()
+                .expect("editor")
         });
         editor.update(cx, |editor, cx| editor.insert_text("x", cx));
         cx.run_until_parked();
@@ -195,6 +216,8 @@ mod tests {
         // Pinning also clears it.
         workspace.update_in(cx, |workspace, _window, cx| {
             let index = workspace
+                .active_session_mut()
+                .editor_area
                 .tabs
                 .iter()
                 .position(|tab| tab.path.ends_with("b.txt"))

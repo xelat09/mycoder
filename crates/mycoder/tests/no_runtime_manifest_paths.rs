@@ -49,7 +49,7 @@ const ALLOWED: &[(&str, usize, &str)] = &[
         "Inside `#[cfg(test)]`. An integration test with a real rust-analyzer needs the repo root",
     ),
     (
-        "crates/project/src/project.rs",
+        "crates/project/src/git/blame/tests.rs",
         1,
         "Inside `#[cfg(test)]`. Verifies git blame using this repo's own commits",
     ),

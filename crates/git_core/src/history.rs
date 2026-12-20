@@ -402,7 +402,8 @@ pub fn changed_files(host: &dyn Host, dir: &Path, oid: &str) -> Result<Vec<Commi
     Ok(files)
 }
 
-fn parse_numstat(bytes: &[u8]) -> Vec<(usize, usize, PathBuf)> {
+/// `--numstat -z` rows: `<added>\t<deleted>\t<path>\0`. Binary files are `-` (held as 0).
+pub fn parse_numstat(bytes: &[u8]) -> Vec<(usize, usize, PathBuf)> {
     let mut rows = Vec::new();
     for entry in bytes.split(|byte| *byte == 0) {
         let entry = String::from_utf8_lossy(entry);
@@ -421,7 +422,8 @@ fn parse_numstat(bytes: &[u8]) -> Vec<(usize, usize, PathBuf)> {
     rows
 }
 
-fn parse_name_status(bytes: &[u8]) -> Vec<(StatusKind, PathBuf)> {
+/// `--name-status -z` rows: `<letter>\0<path>\0` (a `<letter>\t<path>` chunk is tolerated too).
+pub fn parse_name_status(bytes: &[u8]) -> Vec<(StatusKind, PathBuf)> {
     let mut rows = Vec::new();
     // With `-z` this is `M\0path\0`; tolerate a `M\tpath` chunk as well.
     let mut fields = bytes.split(|byte| *byte == 0);

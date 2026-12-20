@@ -7,9 +7,9 @@ const PROJECT_FLASH_HOLD_RATIO: f32 = 0.6;
 
 impl Workspace {
     pub(crate) fn close_hover(&mut self, cx: &mut Context<Self>) {
-        if self.session_mut().hover.take().is_some() {
+        if self.session_mut().editor_area.hover.take().is_some() {
             // Also invalidate any in-flight response.
-            let generation = &mut self.session_mut().hover_generation;
+            let generation = &mut self.session_mut().editor_area.hover_generation;
             *generation = generation.wrapping_add(1);
             cx.notify();
         }
@@ -43,12 +43,12 @@ impl Workspace {
                     if let Some(path) = self.active_tab_path() {
                         let position = (path, *from);
                         let area = self.session_mut();
-                        if area.nav_back.last() != Some(&position) {
-                            area.nav_back.push(position);
-                            if area.nav_back.len() > 100 {
-                                area.nav_back.remove(0);
+                        if area.editor_area.nav_back.last() != Some(&position) {
+                            area.editor_area.nav_back.push(position);
+                            if area.editor_area.nav_back.len() > 100 {
+                                area.editor_area.nav_back.remove(0);
                             }
-                            area.nav_forward.clear();
+                            area.editor_area.nav_forward.clear();
                         }
                     }
                 }
@@ -62,7 +62,7 @@ impl Workspace {
         // Clear hover when typing.
         self.close_hover(cx);
         // `/` at the start of a Markdown line = slash menu (O29; choose and insert a heading, list, code block, table, etc.).
-        if text == "/" && self.session().completion.is_none() {
+        if text == "/" && self.session().editor_area.completion.is_none() {
             let starts_line = {
                 let view = editor.read(cx);
                 view.is_markdown() && view.line_before_caret().trim_start() == "/"
@@ -81,7 +81,7 @@ impl Workspace {
         };
         match classify_completion_trigger(text, &before) {
             CompletionTrigger::Identifier => {
-                if let Some(state) = self.session_mut().completion.as_mut() {
+                if let Some(state) = self.session_mut().editor_area.completion.as_mut() {
                     // Open → filter client-side (no new LSP request).
                     if let Some(last) = text.chars().last() {
                         state.prefix.push(last);
@@ -94,22 +94,22 @@ impl Workspace {
                     return;
                 }
                 // Closed → auto-popup unless the word was dismissed with Esc.
-                if self.session().completion_suppressed_word == Some(word_start) {
+                if self.session().editor_area.completion_suppressed_word == Some(word_start) {
                     return;
                 }
-                self.session_mut().completion_suppressed_word = None;
+                self.session_mut().editor_area.completion_suppressed_word = None;
                 self.request_completion(window, cx);
             }
             CompletionTrigger::Fresh => {
                 // `.` / `::` request member/path completion anew (also clears the Esc suppression).
-                self.session_mut().completion_suppressed_word = None;
-                if self.session().completion.is_some() {
+                self.session_mut().editor_area.completion_suppressed_word = None;
+                if self.session().editor_area.completion.is_some() {
                     self.close_completion(window, cx);
                 }
                 self.request_completion(window, cx);
             }
             CompletionTrigger::None => {
-                if self.session().completion.is_some() {
+                if self.session().editor_area.completion.is_some() {
                     self.close_completion(window, cx);
                 }
             }
@@ -413,9 +413,9 @@ impl Workspace {
 
     /// Make the active session the displayed one. Don't discard existing entities/processes; restore tabs only on first use.
     pub(crate) fn load_active_slot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.session().loaded {
+        if !self.session().editor_area.loaded {
             self.open_slot_files(window, cx);
-            self.session_mut().loaded = true;
+            self.session_mut().editor_area.loaded = true;
         }
         self.refresh_git_status(cx);
         // Project settings (`.mycoder/settings.json`) follow the active rail slot. Without this,
@@ -447,14 +447,14 @@ impl Workspace {
         let active = self.project_sessions.active;
         // The Editor thread open to the right of Chat is also visible.
         let peek = self.chrome.chat_peek.as_ref().filter(|_| chat_active);
-        for (index, session) in self.project_sessions.sessions.iter().enumerate() {
+        for (index, session) in self.project_sessions.sessions().enumerate() {
             let project_on_screen = !chat_active && index == active;
             for panel in &session.fleet_agents {
                 let on_screen = project_on_screen || peek == Some(panel);
                 panel.update(cx, |panel, cx| panel.set_on_screen(on_screen, cx));
             }
         }
-        if let Some(chat) = &self.project_sessions.chat {
+        if let Some(chat) = self.chat_session() {
             for panel in &chat.fleet_agents {
                 panel.update(cx, |panel, cx| panel.set_on_screen(chat_active, cx));
             }
@@ -467,7 +467,7 @@ impl Workspace {
     }
 
     /// In Fleet, non-active TaskSpace composers can be used at the same time, so each AgentPanel gets
-    /// its own host/cwd/context baked in. Don't rely on implicit Deref through the active session.
+    /// its own host/cwd/context baked in. Don't rely on the active session at access time.
     ///
     /// The destination chip (name, branch, host, cwd) is determined solely by in-memory values, so update it immediately.
     /// The ＋context candidate file list needs a directory scan, so it's split out into
@@ -490,7 +490,7 @@ impl Workspace {
                 None,
             ),
         };
-        if let Some(session) = self.project_sessions.sessions.get(index) {
+        if let Some(session) = self.project_sessions.session(index) {
             for panel in &session.fleet_agents {
                 panel.update(cx, |panel, cx| {
                     panel.set_destination(
@@ -551,7 +551,7 @@ impl Workspace {
                 if !still_same {
                     return;
                 }
-                if let Some(session) = workspace.project_sessions.sessions.get(index) {
+                if let Some(session) = workspace.project_sessions.session(index) {
                     for panel in &session.fleet_agents {
                         panel.update(cx, |panel, cx| panel.set_context_files(files.clone(), cx));
                     }
@@ -605,7 +605,8 @@ mod tests {
         });
         cx.run_until_parked();
         let files = workspace.read_with(cx, |workspace, cx| {
-            workspace.project_sessions.sessions[0]
+            workspace.project_sessions.projects[0]
+                .session
                 .agent_panel
                 .read(cx)
                 .context_files()

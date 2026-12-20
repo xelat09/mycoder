@@ -65,7 +65,8 @@ impl Workspace {
             self.chrome.show_herd = true;
             self.chrome.show_left = true;
             self.chrome.show_git = false;
-            self.todo_panel
+            self.active_session_mut()
+                .todo_panel
                 .update(cx, |panel, cx| panel.set_open(false, cx));
             self.ensure_fleet_clock(cx); // keep relative times (started / last input) from going stale
         }
@@ -90,7 +91,7 @@ impl Workspace {
     pub(crate) fn herd_column_visible(&self, cx: &App) -> bool {
         self.chrome.show_left
             && self.chrome.show_herd
-            && (!self.chrome.fleet_mode || !self.todo_panel.read(cx).open)
+            && (!self.chrome.fleet_mode || !self.active_session().todo_panel.read(cx).open)
     }
 
     /// The thread list itself (UI-SPEC §8 "needs attention"). Shows threads from all workspaces, separated by frames
@@ -108,7 +109,7 @@ impl Workspace {
 
         let mut groups: Vec<HerdGroup> = Vec::new();
         for (index, slot) in self.project_sessions.projects.iter().enumerate() {
-            let Some(session) = self.project_sessions.sessions.get(index) else {
+            let Some(session) = self.project_sessions.session(index) else {
                 continue;
             };
             let statuses = session.agent_statuses(cx);
@@ -594,7 +595,7 @@ impl Workspace {
     fn herd_keyboard_rows(&self, cx: &App) -> Vec<(usize, Entity<AgentPanel>, usize)> {
         let mut rows = Vec::new();
         for (index, slot) in self.project_sessions.projects.iter().enumerate() {
-            let Some(session) = self.project_sessions.sessions.get(index) else {
+            let Some(session) = self.project_sessions.session(index) else {
                 continue;
             };
             if !slot.task_space.is_integration() && slot.task_space.phase == TaskPhase::Archived {
@@ -625,7 +626,7 @@ impl Workspace {
             "down" => self.move_herd_selection(1, window, cx),
             "up" => self.move_herd_selection(-1, window, cx),
             "enter" => {
-                let panel = self.agent_panel.clone();
+                let panel = self.active_session_mut().agent_panel.clone();
                 panel.update(cx, |panel, cx| panel.focus_composer(window, cx));
             }
             "escape" => self.focus_session_surface(false, false, window, cx),
@@ -642,7 +643,7 @@ impl Workspace {
         }
         let current = rows.iter().position(|(index, panel, thread)| {
             *index == self.project_sessions.active
-                && *panel == self.agent_panel
+                && *panel == self.active_session_mut().agent_panel
                 && panel.read(cx).active_thread() == *thread
         });
         let count = rows.len() as isize;
@@ -652,7 +653,7 @@ impl Workspace {
             None => count - 1,
         } as usize;
         let (index, panel, thread) = rows[next].clone();
-        self.project_sessions.sessions[index].agent_panel = panel.clone();
+        self.project_sessions.projects[index].session.agent_panel = panel.clone();
         self.switch_project(index, window, cx);
         // Merely passing over a row does not clear unreviewed (it clears once you settle; do not use `focus_thread`).
         panel.update(cx, |panel, cx| panel.select_thread(thread, cx));
@@ -706,7 +707,7 @@ impl Workspace {
         let attention = agent_panel::wants_attention(activity);
         let is_current_row = !self.chat_mode()
             && project_index == Some(self.project_sessions.active)
-            && *panel == self.agent_panel
+            && *panel == self.active_session().agent_panel
             && panel.read(cx).active_thread() == thread_index;
         let latest_time = agent_panel::relative_time_label(
             status.last_input_at_ms.unwrap_or(status.created_at_ms),
@@ -940,7 +941,9 @@ impl Workspace {
                         );
                         return;
                     };
-                    this.project_sessions.sessions[project_index].agent_panel = focus_panel.clone();
+                    this.project_sessions.projects[project_index]
+                        .session
+                        .agent_panel = focus_panel.clone();
                     // In Fleet show on the grid; in Editor show that project + thread.
                     this.jump_to_thread(project_index, thread_index, window, cx);
                     // Keep keys in the list so ↑↓ can continue switching (⏎ goes to the input field).
@@ -1191,16 +1194,11 @@ mod tests {
         });
         cx.simulate_resize(gpui::size(px(1200.), px(420.)));
         let list = workspace.update_in(cx, |workspace, window, cx| {
-            for session in workspace.project_sessions.sessions.iter_mut() {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
-            for session in workspace
-                .project_sessions
-                .sessions
-                .iter()
-                .take(projects.len())
-            {
+            for session in workspace.project_sessions.sessions().take(projects.len()) {
                 let panel = session.agent_panel.clone();
                 panel.update(cx, |panel, cx| {
                     panel.new_thread(cx);
@@ -1249,7 +1247,7 @@ mod tests {
                 .find(|(index, _, _)| *index == 8)
                 .expect("the ninth workspace's row")
                 .clone();
-            workspace.project_sessions.sessions[8].agent_panel = panel;
+            workspace.project_sessions.projects[8].session.agent_panel = panel;
             workspace.switch_project(8, window, cx);
             workspace.reveal_current_herd_row(window, cx);
         });
@@ -1280,11 +1278,11 @@ mod tests {
             Workspace::new(vec![project_a, project_b], Theme::dark(), None, cx)
         });
         workspace.update_in(cx, |workspace, window, cx| {
-            for session in workspace.project_sessions.sessions.iter_mut() {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
-            for session in workspace.project_sessions.sessions.iter().take(2) {
+            for session in workspace.project_sessions.sessions().take(2) {
                 let panel = session.agent_panel.clone();
                 panel.update(cx, |panel, cx| {
                     panel.new_thread(cx);
@@ -1299,7 +1297,11 @@ mod tests {
             let position = |workspace: &Workspace, cx: &App| {
                 (
                     workspace.project_sessions.active,
-                    workspace.agent_panel.read(cx).active_thread(),
+                    workspace
+                        .active_session()
+                        .agent_panel
+                        .read(cx)
+                        .active_thread(),
                 )
             };
             let rows = workspace.herd_keyboard_rows(cx);
@@ -1346,7 +1348,11 @@ mod tests {
             // Moving to the input field with ⏎ makes later arrows go to the field.
             workspace.on_threads_key_down(&key("enter"), window, cx);
             assert!(!workspace.chrome.threads_focus.is_focused(window));
-            assert!(workspace.agent_panel.read(cx).contains_focus(window, cx));
+            assert!(workspace
+                .active_session_mut()
+                .agent_panel
+                .read(cx)
+                .contains_focus(window, cx));
         });
         std::fs::remove_dir_all(&root).ok();
     }

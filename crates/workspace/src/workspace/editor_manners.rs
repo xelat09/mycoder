@@ -217,7 +217,7 @@ impl Workspace {
     /// Append a quote to the Agent panel composer and move focus there (an empty line below
     /// the quote, ready for a note — a human sends it).
     fn deliver_quote(&mut self, quote: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let panel = self.agent_panel.clone();
+        let panel = self.active_session_mut().agent_panel.clone();
         panel.update(cx, |panel, cx| panel.append_quote_to_composer(quote, cx));
         self.chat_mode();
         self.select_surface(SurfaceSelection::Agent);
@@ -240,7 +240,13 @@ impl Workspace {
     pub(crate) fn close_saved_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut kept = 0;
         let mut targets = Vec::new();
-        for (index, tab) in self.tabs.iter().enumerate() {
+        for (index, tab) in self
+            .active_session_mut()
+            .editor_area
+            .tabs
+            .iter()
+            .enumerate()
+        {
             if tab.pinned {
                 continue;
             }
@@ -461,7 +467,7 @@ mod tests {
             Workspace::new(vec![project.clone()], Theme::dark(), None, cx)
         });
         workspace.update_in(cx, |workspace, window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -481,7 +487,7 @@ mod tests {
         cx.run_until_parked();
         let first = "docs/PLAN.md:2-3\n```markdown\n## Steps\n1. Build\n```\n";
         workspace.update_in(cx, |workspace, window, cx| {
-            let panel = workspace.agent_panel.read(cx);
+            let panel = workspace.active_session_mut().agent_panel.read(cx);
             assert_eq!(panel.composer_text(cx), first);
             assert!(panel.contains_focus(window, cx), "focus moves to the input");
             assert!(
@@ -494,7 +500,11 @@ mod tests {
             editor.update(cx, |editor, cx| editor.select_byte_range(caret..caret, cx));
             workspace.quote_selection_in_thread(&QuoteSelectionInThread, window, cx);
             assert_eq!(
-                workspace.agent_panel.read(cx).composer_text(cx),
+                workspace
+                    .active_session_mut()
+                    .agent_panel
+                    .read(cx)
+                    .composer_text(cx),
                 format!(
                     "{}\n\ndocs/PLAN.md:4\n```markdown\n2. Try\n```\n",
                     first.trim_end()
@@ -525,7 +535,7 @@ mod tests {
             Workspace::new(vec![project.clone()], Theme::dark(), None, cx)
         });
         workspace.update_in(cx, |workspace, window, cx| {
-            for session in &mut workspace.project_sessions.sessions {
+            for session in workspace.project_sessions.sessions_mut() {
                 session._watch = None;
                 session._watch_pump = None;
             }
@@ -535,22 +545,30 @@ mod tests {
         });
         cx.run_until_parked();
         workspace.update_in(cx, |workspace, window, cx| {
-            assert_eq!(workspace.tabs.len(), 3);
+            assert_eq!(workspace.active_session_mut().editor_area.tabs.len(), 3);
             // Edit only b.txt to make it unsaved.
             let edited = workspace
+                .active_session_mut()
+                .editor_area
                 .tabs
                 .iter()
                 .position(|tab| tab.path.ends_with("b.txt"))
                 .expect("b.txt tab");
-            let editor = workspace.tabs[edited]
+            let editor = workspace.active_session_mut().editor_area.tabs[edited]
                 .editor()
                 .cloned()
                 .expect("editor tab");
             editor.update(cx, |editor, cx| editor.insert_text("edited ", cx));
-            assert!(workspace.tabs[edited].is_dirty(cx));
+            assert!(workspace.active_session_mut().editor_area.tabs[edited].is_dirty(cx));
             workspace.close_saved_tabs(window, cx);
-            assert_eq!(workspace.tabs.len(), 1, "only the unsaved tab remains");
-            assert!(workspace.tabs[0].path.ends_with("b.txt"));
+            assert_eq!(
+                workspace.active_session_mut().editor_area.tabs.len(),
+                1,
+                "only the unsaved tab remains"
+            );
+            assert!(workspace.active_session_mut().editor_area.tabs[0]
+                .path
+                .ends_with("b.txt"));
             let toast = workspace
                 .notifications
                 .toasts

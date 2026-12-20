@@ -32,8 +32,7 @@ impl Workspace {
         };
         let review = self
             .project_sessions
-            .sessions
-            .get(session_index)?
+            .session(session_index)?
             .review
             .clone()?;
         review.update(cx, |review, cx| {
@@ -72,7 +71,13 @@ impl Workspace {
         self.exit_agent_full_screen(cx);
         self.chrome.show_settings = false;
         self.select_surface(SurfaceSelection::Editor);
-        if let Some(index) = self.tabs.iter().position(EditorTab::is_review) {
+        if let Some(index) = self
+            .active_session_mut()
+            .editor_area
+            .tabs
+            .iter()
+            .position(EditorTab::is_review)
+        {
             self.select_tab(index, window, cx);
             return;
         }
@@ -88,14 +93,15 @@ impl Workspace {
         self.close_hover(cx);
         let handle = review.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
-        self.tabs.push(EditorTab {
+        self.active_session_mut().editor_area.tabs.push(EditorTab {
             path: root.join(REVIEW_TAB_NAME),
             content: TabContent::Review(review),
             transient: true,
             pinned: false,
             preview: false,
         });
-        self.active_tab = self.tabs.len() - 1;
+        self.active_session_mut().editor_area.active_tab =
+            self.active_session_mut().editor_area.tabs.len() - 1;
         self.select_surface(SurfaceSelection::Editor);
         cx.notify();
     }
@@ -108,8 +114,7 @@ impl Workspace {
     ) {
         let Some(session_index) = self
             .project_sessions
-            .sessions
-            .iter()
+            .sessions()
             .position(|session| session.review.as_ref() == Some(&review))
         else {
             return;
@@ -119,11 +124,21 @@ impl Workspace {
                 // Fleet has no editor of its own (same pattern as the Files tab): go out to the Editor to open it.
                 self.chrome.fleet_mode = false;
                 if session_index != self.project_sessions.active {
-                    self.overlays.pending_project_switch = Some(session_index);
+                    self.queue_shell_effect(ShellEffect::SwitchProject(session_index));
                 }
                 let row = line.map_or(0, |line| line.saturating_sub(1) as usize);
-                self.project_sessions.sessions[session_index].pending_navigation =
-                    Some((path.clone(), row, 0));
+                let target = SessionTarget::Slot(
+                    self.project_sessions.projects[session_index]
+                        .task_space
+                        .id
+                        .clone(),
+                );
+                self.queue_shell_effect(ShellEffect::Navigation {
+                    target,
+                    path: path.clone(),
+                    line: row,
+                    column: 0,
+                });
             }
             ReviewEvent::SendMenuRequested { resend } => {
                 let targets = self.review_send_targets(session_index, cx);
@@ -152,7 +167,7 @@ impl Workspace {
     /// then lists all threads in the session and "send in a new thread". Recipients are held as the panel Entity id and
     /// the persistent thread id (R07; indices can shift while the menu is open).
     fn review_send_targets(&self, session_index: usize, cx: &App) -> Vec<SendTarget> {
-        let Some(session) = self.project_sessions.sessions.get(session_index) else {
+        let Some(session) = self.project_sessions.session(session_index) else {
             return Vec::new();
         };
         let mut targets = Vec::new();
@@ -214,8 +229,7 @@ impl Workspace {
     ) {
         let panel = self
             .project_sessions
-            .sessions
-            .get(session_index)
+            .session(session_index)
             .and_then(|session| {
                 session
                     .fleet_agents
@@ -276,8 +290,7 @@ impl Workspace {
     /// going through the load entry [`Self::activate_review`]).
     fn review_shown_in_fleet(&self, review: &Entity<ReviewView>) -> bool {
         self.project_sessions
-            .sessions
-            .iter()
+            .sessions()
             .zip(&self.project_sessions.projects)
             .any(|(session, slot)| {
                 session.review.as_ref() == Some(review)
@@ -292,8 +305,7 @@ impl Workspace {
     pub(crate) fn mark_review_outdated(&mut self, session_index: usize, cx: &mut Context<Self>) {
         let review = self
             .project_sessions
-            .sessions
-            .get(session_index)
+            .session(session_index)
             .and_then(|session| session.review.clone());
         if let Some(review) = review {
             review.update(cx, |review, cx| review.mark_outdated(cx));
@@ -326,7 +338,10 @@ mod tests {
         });
         cx.run_until_parked();
         workspace.update_in(cx, |workspace, _window, cx| {
-            let panel = workspace.project_sessions.sessions[0].agent_panel.clone();
+            let panel = workspace.project_sessions.projects[0]
+                .session
+                .agent_panel
+                .clone();
             // Use five threads so index 4 is the running one (`debug_set_activities` marks index % 4 == 0 as
             // Working). Sending to a running thread only queues the message and does not start an agent.
             panel.update(cx, |panel, cx| {
@@ -341,7 +356,8 @@ mod tests {
                 .into_iter()
                 .find(|target| target.label == chosen_name)
                 .expect("there is a fifth recipient");
-            let review = workspace.project_sessions.sessions[0]
+            let review = workspace.project_sessions.projects[0]
+                .session
                 .review
                 .clone()
                 .expect("the session has a change review");
@@ -387,6 +403,8 @@ mod tests {
         cx: &mut Context<Workspace>,
     ) {
         let index = workspace
+            .active_session_mut()
+            .editor_area
             .tabs
             .iter()
             .position(EditorTab::is_review)
@@ -416,7 +434,8 @@ mod tests {
         });
         cx.run_until_parked();
         workspace.update_in(cx, |workspace, window, cx| {
-            let review = workspace.project_sessions.sessions[0]
+            let review = workspace.project_sessions.projects[0]
+                .session
                 .review
                 .clone()
                 .expect("the session has a change review");
@@ -432,7 +451,12 @@ mod tests {
             workspace.open_review_tab(&OpenReview, window, cx);
             assert_eq!(review.read(cx).load_progress().0, "loading");
             workspace.open_slot_files(window, cx);
-            assert!(!workspace.tabs.iter().any(EditorTab::is_review));
+            assert!(!workspace
+                .active_session_mut()
+                .editor_area
+                .tabs
+                .iter()
+                .any(EditorTab::is_review));
             assert_eq!(
                 review.read(cx).load_progress().0,
                 "idle",

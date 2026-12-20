@@ -5,7 +5,7 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.1.40"
 edition = "2021"
-license = "AGPL-3.0-or-later"
+rust-version = "1.100"
 
 [workspace.dependencies]
 # GPUI comes from longbridge/gpui-fast (a fork of Zed GPUI with retained rendering) on crates.io, pinned.
@@ -168,6 +168,20 @@ review_view = { path = "crates/review_view" }
 ui = { path = "crates/ui" }
 terminal_view = { path = "crates/terminal_view" }
 workspace = { path = "crates/workspace" }
+
+# Shared lint policy; crates opt in with `[lints] workspace = true`.
+# Conservative pedantic set: only lints measured at fewer than 10 workspace violations.
+# Left out for now (counts at the time of measuring): too_many_lines (209, threshold 150 in
+# clippy.toml) and struct_excessive_bools (16, max 7 in clippy.toml). Thresholds for the
+# enabled lints live in clippy.toml.
+[workspace.lints.clippy]
+comparison_chain = "warn"
+fn_params_excessive_bools = "warn"
+implicit_clone = "warn"
+manual_assert_eq = "warn"
+match_wildcard_for_single_variants = "warn"
+nonminimal_bool = "warn"
+range_plus_one = "warn"
 
 # Build artifact size control (2026-07-25). With cargo's default debug = 2 (full debug info),
 # target/debug grew to 95 GB with a GPUI-sized dependency tree (measured: 50 GB deps + 43 GB incremental).

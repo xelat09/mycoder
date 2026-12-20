@@ -1,3 +1,8 @@
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)
+)]
+
 use super::*;
 
 impl AgentPanel {
@@ -56,8 +61,8 @@ impl AgentPanel {
         if last_user >= top_item {
             return None;
         }
-        let prompt = match &entries[last_user] {
-            Entry::User(text) => text.clone(),
+        let prompt = match entries.get(last_user) {
+            Some(Entry::User(text)) => text.clone(),
             _ => return None,
         };
         let theme = self.theme.clone();
@@ -580,10 +585,12 @@ impl AgentPanel {
                 .into_any_element();
         }
 
+        let Some(entry) = thread.entries.get(index) else {
+            return div().into_any_element();
+        };
         let live_stream = index + 1 == entry_count
             && thread.running
-            && matches!(thread.entries[index], Entry::Agent(_) | Entry::Thinking(_));
-        let entry = &thread.entries[index];
+            && matches!(entry, Entry::Agent(_) | Entry::Thinking(_));
         // Draw subagent steps collapsed inside the parent Step (O17). Their own row has height 0.
         if matches!(
             entry,
@@ -1521,22 +1528,24 @@ impl AgentPanel {
                             .font_weight(FontWeight::SEMIBOLD)
                     })
                     .when(!header, |row| row.border_t_1().border_color(theme.border))
-                    .children(cells.into_iter().enumerate().map(|(index, cell)| {
-                        let mut element = div()
-                            .w(relative(layout[index].fraction))
-                            .min_w(px(layout[index].min_units * unit + 14.))
-                            .px(px(7.))
-                            .py(px(4.))
-                            .when(index > 0, |cell| {
-                                cell.border_l_1().border_color(theme.border)
-                            });
-                        element = match alignments.get(index) {
-                            Some(markdown::TableAlign::Center) => element.text_center(),
-                            Some(markdown::TableAlign::Right) => element.text_right(),
-                            _ => element,
-                        };
-                        element.child(self.push_markdown_text(cell.text, &cell.spans, cx))
-                    }))
+                    .children(cells.into_iter().zip(&layout).enumerate().map(
+                        |(index, (cell, column))| {
+                            let mut element = div()
+                                .w(relative(column.fraction))
+                                .min_w(px(column.min_units * unit + 14.))
+                                .px(px(7.))
+                                .py(px(4.))
+                                .when(index > 0, |cell| {
+                                    cell.border_l_1().border_color(theme.border)
+                                });
+                            element = match alignments.get(index) {
+                                Some(markdown::TableAlign::Center) => element.text_center(),
+                                Some(markdown::TableAlign::Right) => element.text_right(),
+                                _ => element,
+                            };
+                            element.child(self.push_markdown_text(cell.text, &cell.spans, cx))
+                        },
+                    ))
             };
         div()
             .my(px(2.))

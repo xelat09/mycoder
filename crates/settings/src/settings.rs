@@ -869,7 +869,8 @@ pub enum SettingsViewEvent {
 /// A settings-home page (one row in the left nav; declaration order is display order, UI-SPEC §12).
 ///
 /// The selected page is **view memory** and is not written to `settings.json` — "which page I was
-/// viewing" is not a setting (closing and reopening returns to [`SettingsPage::Agents`]).
+/// viewing" is not a setting. The view keeps the last page across close/reopen; a new window
+/// starts on [`SettingsPage::Agents`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsPage {
     Agents,

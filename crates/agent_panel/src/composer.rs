@@ -583,7 +583,7 @@ impl AgentPanel {
     /// (so it can be stripped from replayed conversations, `auto_prompt.rs`).
     pub fn set_prompt_context(&mut self, thread: usize, context: String) {
         if let Some(thread) = self.threads.get(thread) {
-            self.prompt_context.insert(thread.id.to_string(), context);
+            self.prompt_context.insert(thread.id.clone(), context);
         }
     }
 

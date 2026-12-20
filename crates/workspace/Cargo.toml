@@ -2,7 +2,7 @@
 name = "workspace"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+rust-version.workspace = true
 publish = false
 
 [dependencies]
@@ -58,3 +58,6 @@ silent = ["agent_panel/silent"]
 agent_panel = { workspace = true, features = ["silent"] }
 gpui = { workspace = true, features = ["test-support"] }
 terminal_view = { workspace = true, features = ["test-support"] }
+
+[lints]
+workspace = true

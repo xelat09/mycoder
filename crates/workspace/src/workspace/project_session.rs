@@ -887,9 +887,9 @@ impl Workspace {
                 },
                 fleet_clock: false,
                 show_settings: std::env::var_os("MYCODER_SETTINGS").is_some()
-                    || (!settings::get(cx).onboarded
-                        && !(cfg!(debug_assertions)
-                            && std::env::var_os("MYCODER_SCREENSHOT").is_some())),
+                    || !(settings::get(cx).onboarded
+                        || cfg!(debug_assertions)
+                            && std::env::var_os("MYCODER_SCREENSHOT").is_some()),
                 show_git: std::env::var_os("MYCODER_GIT_PANEL").is_some(),
                 settings_view,
                 pending_settings_command: None,

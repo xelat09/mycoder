@@ -2,7 +2,7 @@
 name = "search_ui"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+rust-version.workspace = true
 publish = false
 
 [dependencies]
@@ -14,3 +14,6 @@ keymap_core.workspace = true
 search.workspace = true
 theme_core.workspace = true
 ui.workspace = true
+
+[lints]
+workspace = true

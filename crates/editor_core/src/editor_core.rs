@@ -1369,7 +1369,7 @@ fn lines_with_ends(text: &str) -> (Vec<&str>, Vec<&str>) {
             content_end -= 1;
         }
         lines.push(&rest[..content_end]);
-        ends.push(&rest[content_end..newline + 1]);
+        ends.push(&rest[content_end..=newline]);
         rest = &rest[newline + 1..];
     }
     if !rest.is_empty() {

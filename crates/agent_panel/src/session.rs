@@ -655,7 +655,7 @@ impl AgentPanel {
                             .find(|config| config.category == ConfigCategory::Mode)
                             .map(|config| config.config_id.clone())
                             .unwrap_or_else(|| "mode".to_string());
-                        options.push((config_id, value.to_string()));
+                        options.push((config_id, value.clone()));
                     }
                     mode = None;
                 }

@@ -427,7 +427,7 @@ pub(crate) fn create_task(
     }
 }
 
-/// Turso takes an exclusive lock, so the DB cannot be opened directly while the GUI runs. Route through GUI IPC (single writer) instead.
+/// The database takes an exclusive lock, so the DB cannot be opened directly while the GUI runs. Route through GUI IPC (single writer) instead.
 fn is_lock_error(error: &anyhow::Error) -> bool {
     let text = format!("{error:#}");
     text.contains("Locking error") || text.contains("locked by another process")

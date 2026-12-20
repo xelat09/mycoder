@@ -991,6 +991,9 @@ pub fn path_to_uri(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    // Ignored tests here are environment-dependent (real LSP servers: rust-analyzer, /tmp/lsp-test,
+    // and jdtls which also needs network + Java). Opt-in only:
+    // cargo test -p lang --lib -- --ignored --nocapture
     use super::*;
 
     #[test]

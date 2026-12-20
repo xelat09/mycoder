@@ -305,7 +305,7 @@ pub(crate) fn ceil_char_boundary(text: &str, mut index: usize) -> usize {
 /// Highlight sources (tree-sitter, markdown, or selection offsets reused across renders) cannot be guaranteed
 /// to match the body exactly on every path, so right before passing to gpui we round each run's endpoints inward to
 /// character boundaries (start to the next boundary, end to the previous), and drop collapsed/out-of-range runs. gpui is a
-/// pinned dependency outside AGPL scope and cannot be modified, so the guard lives at this seam.
+/// pinned dependency outside our control and cannot be modified, so the guard lives at this seam.
 pub(crate) fn snap_highlights_to_char_boundaries(
     text: &str,
     highlights: Vec<(Range<usize>, HighlightStyle)>,

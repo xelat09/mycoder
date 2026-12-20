@@ -2,7 +2,7 @@
 name = "settings"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+rust-version.workspace = true
 publish = false
 
 [lib]
@@ -22,7 +22,6 @@ name = "settings_preview"
 required-features = ["settings-preview"]
 
 [dependencies]
-child_process.workspace = true
 acp_client.workspace = true
 # Skills section (list agent skill locations and install mycoder's skills; shared with the CLI)
 agent_skills.workspace = true
@@ -34,7 +33,6 @@ gpui.workspace = true
 # Read remote status on the AI Agents page (pass the connection of the SSH project open in the workspace)
 host.workspace = true
 i18n.workspace = true
-keymap_core.workspace = true
 # In Dev.app (verification build), do not overwrite the shared everyday locations (`mycodercli` shims and skills)
 paths.workspace = true
 settings_core.workspace = true
@@ -42,3 +40,6 @@ serde_json.workspace = true
 theme_core.workspace = true
 # Code font (for the sign-in and install commands on the AI Agents page)
 ui.workspace = true
+
+[lints]
+workspace = true

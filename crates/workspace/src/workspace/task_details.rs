@@ -155,7 +155,7 @@ impl Workspace {
                 if tokens == 0 {
                     dash()
                 } else {
-                    agent_panel::human_tokens(tokens).to_string()
+                    agent_panel::human_tokens(tokens)
                 },
             ),
         ]);

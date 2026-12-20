@@ -1074,8 +1074,8 @@ fn open_or_create(path: &Path) -> Result<Database> {
 
 impl Storage {
     /// Open the DB (creating it and initializing the schema if absent). Starts one worker thread.
-    /// A legacy turso/SQLite file at `path` is imported once before the redb store is created
-    /// (`migrate.rs`); the original is kept next to it as `*.sqlitemig`.
+    /// A legacy turso/SQLite file at `path` is not migrated: it is renamed to `*.unused-sqlite`
+    /// and a fresh redb store is created.
     pub fn open(path: &Path) -> Result<Storage> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)
@@ -4176,7 +4176,10 @@ mod tests {
         let hits = storage.search_turns("mycoder:chat", "100%", 10).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].0, "c2");
-        assert!(storage.search_turns("mycoder:chat", "%", 10).unwrap().len() == 1);
+        assert_eq!(
+            storage.search_turns("mycoder:chat", "%", 10).unwrap().len(),
+            1
+        );
 
         storage.archive_thread("c1").unwrap();
         assert!(

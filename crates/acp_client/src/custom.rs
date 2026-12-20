@@ -497,7 +497,7 @@ impl Agent {
         let _ = host;
         match self {
             Agent::Custom(custom) => custom.needs_deploy(registry),
-            _ => false,
+            Agent::Builtin(_) => false,
         }
     }
 

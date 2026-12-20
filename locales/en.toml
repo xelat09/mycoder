@@ -1736,7 +1736,7 @@ checking = "Checking for updates…"
 up_to_date = "You're up to date"
 update_available = "Version v%{version} is available"
 update_now = "Update Now"
-copyright = "© mycoder contributors · AGPL-3.0"
+copyright = "© mycoder contributors"
 [ipc]
 err_no_storage = "Ledger storage is unavailable"
 err_open_worktree = "Can't open the worktree: %{path}"

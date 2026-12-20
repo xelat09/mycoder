@@ -2,7 +2,7 @@
 name = "child_process"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+rust-version.workspace = true
 publish = false
 
 [lib]
@@ -11,3 +11,6 @@ path = "src/child_process.rs"
 # Zero dependencies (std only). Same lowest layer as paths. Every crate that spawns a child
 # process builds its `Command` from here (so no console window pops up on Windows).
 [dependencies]
+
+[lints]
+workspace = true

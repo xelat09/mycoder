@@ -2,7 +2,7 @@
 name = "mycoder"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+rust-version.workspace = true
 publish = false
 default-run = "mycoder" # `cargo run -p mycoder` runs the main app (hello is a separate bin kept for isolation)
 
@@ -54,3 +54,6 @@ image = { workspace = true, optional = true }
 
 [dev-dependencies]
 workspace = { workspace = true, features = ["silent"] }
+
+[lints]
+workspace = true

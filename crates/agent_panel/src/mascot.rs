@@ -259,6 +259,15 @@ pub struct MascotView {
     pub(crate) last_rendered_at: Option<std::time::Instant>,
 }
 
+/// Fleet-wide activity snapshot that selects the mascot pose.
+/// Priority: long-blocked > blocked > working > idle.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FleetActivity {
+    pub any_blocked: bool,
+    pub blocked_long: bool,
+    pub any_working: bool,
+}
+
 impl MascotView {
     pub fn new(height: f32) -> Self {
         Self {
@@ -298,19 +307,12 @@ impl MascotView {
         cx.notify();
     }
 
-    pub fn set_fleet_state(
-        &mut self,
-        any_blocked: bool,
-        blocked_long: bool,
-        any_working: bool,
-        active: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let motion = if blocked_long {
+    pub fn set_fleet_state(&mut self, fleet: FleetActivity, active: bool, cx: &mut Context<Self>) {
+        let motion = if fleet.blocked_long {
             MascotMotion::Worry
-        } else if any_blocked {
+        } else if fleet.any_blocked {
             MascotMotion::Plead
-        } else if any_working {
+        } else if fleet.any_working {
             MascotMotion::Typing
         } else {
             MascotMotion::Idle

@@ -171,8 +171,8 @@ const THREAD_TABS_HEIGHT: f32 = 30.0;
 const GUTTER_WIDTH: f32 = 248.0;
 /// Workbench: height of the mascot placed in the band (fits within the 30px band). Embedded (Fleet) stays at 46px as before.
 const BAND_MASCOT_HEIGHT: f32 = 26.0;
-/// Workbench: auto-collapse the gutter when the panel is narrower than this. Below readable width 820 + gutter 248 + margins,
-/// the centered body text would be squeezed (the boundary where the gutter disappears at demo B's narrow width).
+/// Workbench: auto-collapse the gutter when the panel is narrower than this (gutter + 600px of body text).
+/// Below that, the centered body text would be squeezed (the boundary where the gutter disappears at demo B's narrow width).
 const GUTTER_FOLD_BELOW: f32 = GUTTER_WIDTH + 600.0;
 /// Height of the composer input. Can be resized within [MIN, MAX] by dragging the top-edge handle.
 /// The default is about 3 lines (a fixed 68px, about 2 lines, was "too cramped and not resizable"; 104px, about 4 lines, was

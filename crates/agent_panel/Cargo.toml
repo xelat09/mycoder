@@ -2,7 +2,7 @@
 name = "agent_panel"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+rust-version.workspace = true
 publish = false
 
 [lib]
@@ -43,3 +43,6 @@ keymap_core.workspace = true
 # workspace / mycoder dev-dependencies and mycoder's screenshot feature; a shipping
 # `cargo build -p mycoder` does not include it.
 silent = []
+
+[lints]
+workspace = true

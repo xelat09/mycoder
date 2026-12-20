@@ -894,7 +894,7 @@ impl Workspace {
         )
     }
 
-    // ── hot exit (crash resilience, M10; storage = Turso storage crate) ──
+    // ── hot exit (crash resilience, M10; storage = redb storage crate) ──
 
     // Writes snapshots of dirty buffers to the DB (2-second debounce). Removes those that became clean.
     // Called on every edit notification, but only the last generation actually runs. Writes happen in the background.

@@ -2,7 +2,7 @@
 name = "terminal_view"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+rust-version.workspace = true
 publish = false
 
 [lib]
@@ -31,3 +31,6 @@ libc.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 # When testing a connected remote terminal, construct the "could not open" error (host's `Result` is anyhow).
 anyhow.workspace = true
+
+[lints]
+workspace = true

@@ -165,6 +165,8 @@ pub fn inherit_login_shell_path() -> Option<String> {
 
 #[cfg(all(test, unix))]
 mod tests {
+    // Ignored test: live_login_shell_path runs the host login shell ($SHELL + rc files), so it is not
+    // hermetic. Opt-in only: cargo test -p workspace --lib shell_env::tests::live_login_shell_path -- --ignored --nocapture
     use super::*;
     use std::sync::Mutex;
 

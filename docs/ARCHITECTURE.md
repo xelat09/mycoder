@@ -1,26 +1,28 @@
 # Architecture (current state)
 
+Kept true by `scripts/check-docs.sh` and reviewed with every structural change.
+
 ## Scope
 
-The build is Linux-only: Wayland/X11 through `gpui-fast` 0.1.19 (`gpui`, `gpui-fast-platform` in `Cargo.toml:11-17`). `paths::Platform::current()` is always `Linux` (`crates/paths/src/paths.rs:47-50`); there are no macOS or Windows code paths.
+The build is Linux-only: Wayland/X11 through `gpui-fast` 0.1.23 (`gpui`, `gpui-fast-platform` in `Cargo.toml:14,17`). `paths::Platform::current()` is always `Linux` (`crates/paths/src/paths.rs:54-56`); the macOS/Windows branches left in `paths`' pure path helpers are never selected.
 
 Not available on this build:
 
 - **Native WebView / PDF child views.** Removed outright: the `webview_view` crate never had a native backend (`is_supported()` was `const false` on every platform), so it and its consumers — Web tabs, the PDF tab, the editor HTML preview, Design Mode and the Web Inspector — are deleted. Opening an `.html` or `.pdf` file hands it to the system handler (`project::open_with_default_app_local`, i.e. `xdg-open`); every http(s) link opens in the default browser (`crash::open_url`). The GPUI Markdown rendered preview is unaffected.
 - **Keychain.** `SecretStore` returns `KeychainUnavailable`; settings report that keys cannot be saved (`crates/acp_client/src/connections/secrets.rs:37-63`).
-- **Dock badge, keep-awake, notification sounds.** They count state but have no OS target (`crates/workspace/src/workspace/dock_badge.rs:8-9`, `crates/workspace/src/workspace/keep_awake.rs:24-26`, `crates/agent_panel/src/sound.rs:5-23`).
-- **SSH / remote hosts.** `Host` has exactly one implementation, `LocalHost` (`crates/host/src/host.rs:533-740`). There is no daemon, wire protocol, reconnection, or askpass code.
+- **Dock badge, keep-awake, notification sounds.** They count state but have no OS target (`crates/workspace/src/workspace/dock_badge.rs:9-11`, `crates/workspace/src/workspace/keep_awake.rs:23-25`, `crates/agent_panel/src/sound.rs:5-23`).
+- **SSH / remote hosts.** `LocalHost` is the only production implementation of `Host` (`crates/host/src/host.rs:627-635`); tests use counting/audit hosts. There is no daemon, wire protocol, reconnection, or askpass code.
 
 ## Crate map
 
-All 28 members of `crates/*` (`Cargo.toml:1-3`), grouped by role:
+All 31 members of `crates/*` (`Cargo.toml:1-3`), grouped by role:
 
 | Crate | Role | Responsibility |
 |---|---|---|
-| `mycoder` | shell/bin | Startup, window creation, menus, CLI subcommands, control-IPC server (`crates/mycoder/src/`) |
+| `mycoder` | shell/bin | Startup, window creation, menus, CLI subcommands; starts the control-IPC server (`crates/mycoder/src/`) |
 | `cli_shim` | shell/bin | Generate and maintain the `mycodercli` shim |
 | `agent_skills` | shell/bin | Scan/install agent `SKILL.md` locations, `mycoder skills` |
-| `workspace` | view | Compositing shell: rail, docks, tabs, Fleet/Chat, persistence, updater |
+| `workspace` | view | Compositing shell: rail, docks, tabs, Fleet/Chat, persistence, updater, Git orchestration |
 | `editor_view` | view | GPUI buffer rendering: virtualized lines, gutter, caret, IME, one-line input |
 | `explorer` | view | File tree, file operations, context menus |
 | `git_ui` | view | Git panel, branch/worktree menu, repository snapshot |
@@ -30,12 +32,15 @@ All 28 members of `crates/*` (`Cargo.toml:1-3`), grouped by role:
 | `terminal_view` | view | Integrated terminal, dock, editor-area tabs, find, links |
 | `settings` | view | Settings screen, agent catalog/Add-agent, connections, onboarding |
 | `editor_core` | logic | GPUI-free buffer, byte-offset selections, undo transactions, snapshots |
-| `project` | logic | Worktree, Git CLI, file watcher, structured review diff, task spaces |
+| `project` | logic | Worktree, file watcher, structured review diff, task spaces; Git through `git_core` |
+| `diff_view` | logic | Unified-diff model: patch parsing, side-by-side rows, moved blocks, context gaps (pure Rust) |
+| `git_core` | logic | Git domain through `Host`: one command builder, typed readers (status, history, branches, worktrees, stash, diff, blame, remotes, conflict, ops, shelf), ref stamps |
+| `git_service` | logic | Background Git reads: per-repository slots with generation/cancellation fencing, ref stamps and cached snapshots that views read |
 | `acp_client` | logic | ACP sessions, agent catalog/registry, install/deploy, readiness, MCP, connections |
-| `chat_core` | logic | Chat presets, chat folders, policy, dating |
+| `chat_core` | logic | Chat presets, chat folders, policy, prompt dates |
 | `lang` | logic | tree-sitter highlighting and LSP client |
 | `search` | logic | Project text-search model |
-| `markdown` | logic | CommonMark events to GPUI elements for chat bodies |
+| `markdown` | logic | CommonMark+GFM events to a GPUI-independent block model (views render it) |
 | `settings_core` | foundation | Settings schema, deep three-layer merge, user-only keys |
 | `keymap_core` | foundation | `keymap.json` context predicates to GPUI key bindings |
 | `ui` | foundation | Shared GPUI widgets, picker, tooltip, fonts, text links |
@@ -44,81 +49,81 @@ All 28 members of `crates/*` (`Cargo.toml:1-3`), grouped by role:
 | `host` | OS seam | Blocking `Host` trait and `LocalHost`: FS, commands, processes, PTY |
 | `paths` | OS seam | Zero-dependency platform path authority (config/data/state/cache/runtime) |
 | `child_process` | OS seam | Single entry point for constructing child-process commands |
-| `storage` | storage | Turso DB, single worker thread, all SQL |
+| `storage` | storage | redb embedded store, single worker thread, all persistence |
 
 ## Boundaries and invariants
 
 - `editor_core` knows nothing about GPUI; its only dependencies are `ropey`, `host`, `anyhow` (`crates/editor_core/Cargo.toml`).
 - No view crate depends on `workspace`; only the `mycoder` binary does. Views expose typed events; the shell mounts them.
 - `ui` depends on `gpui` and `theme_core` only (`crates/ui/Cargo.toml`).
-- `Host` is a blocking API: call it from the background executor, never from `Render` or action handlers (`crates/host/src/host.rs:533`). FS/Git/DB work is cached in the session state.
+- `Host` is a blocking API: call it from the background executor, never from `Render` or action handlers (`crates/host/src/host.rs:534-535`). FS/Git/DB work is cached in the session state.
 - `Render` only composites; window-owning effects (opening files, switching projects, starting Git work) are applied in a separate `process_pending_shell_effects` step.
 - `CommandRegistry` (action id ↔ i18n key) and `PanelRegistry` (typed child→shell event subscriptions) are `pub(crate)` inside `workspace` (`crates/workspace/src/workspace/commands.rs:1-13`, `panels.rs:3-43`).
-- Turso is a dependency of `storage` only; no SQL appears in UI crates (`crates/storage/Cargo.toml:11`).
+- `redb` is a dependency of `storage` only; view crates go through `storage`'s API and never see redb types (`crates/storage/Cargo.toml:10`).
 
 ## Window and session model
 
-`Workspace` is the compositing hub: `project_sessions`, `theme`/`theme_base`, focus, `chrome`, `overlays`, `notifications`, `persistence`, `updater`, window/visibility flags and clocks (`crates/workspace/src/workspace.rs:1754-1790`). It dereferences to the active `ProjectSession`, so session-scoped code reads through the hub (`:1805-1817`).
+`Workspace` is the compositing hub: `project_sessions`, `theme`/`theme_base`, focus, `chrome`, `overlays`, `notifications`, `persistence`, `updater`, window/visibility flags and clocks (`crates/workspace/src/workspace.rs:1769-1802`). It dereferences to the active `ProjectSession`, so session-scoped code reads through the hub (`:1817-1829`).
 
-`ProjectSessions` owns `projects: Vec<ProjectSlot>`, `active`, `sessions: Vec<ProjectSession>` at matching indices, plus `chat: Option<ProjectSession>` and `chat_active` (`crates/workspace/src/workspace/project_session.rs:123-143`). While `chat_active`, the same deref returns the Chat session; rail-slot writes are skipped.
+`ProjectSessions` owns `projects: Vec<ProjectSlot>`, `active`, `sessions: Vec<ProjectSession>` at matching indices, plus `chat: Option<ProjectSession>` and `chat_active` (`crates/workspace/src/workspace/project_session.rs:123-133`). While `chat_active`, the same deref returns the Chat session; rail-slot writes are skipped.
 
-`ProjectSlot` holds the worktree, stable `TaskSpace` id, branch, color, icons, `open_files`, `active_file` and `pinned_files` (`:7-30`). Project color comes from `.mycoder/settings.json`, then manual choice, then an unused palette color via `next_free_color` (`crates/workspace/src/workspace/explorer_controller.rs:976`).
+`ProjectSlot` holds the worktree, stable `TaskSpace` id, branch, color, icons, `open_files`, `active_file` and `pinned_files` (`:7-30`). Project color comes from `.mycoder/settings.json`, then manual choice, then an unused palette color via `next_free_color` (`crates/workspace/src/workspace/explorer_controller.rs:975`).
 
-`ProjectSession` owns the long-lived entities: `editor_area`, the permanent `agent_tab`, `agent_panel`, `fleet_agents`, `explorer`, `search_panel`, `repository`, `git_panel`, `review`, `terminal_dock`, `tests_dock`, `todo_panel`, watchers (`project_session.rs:67-99`). Entities and processes survive rail switches; tabs of unseen sessions are restored on first view. Multi-agent reads go through `agent_statuses()` (`:101-119`), because a thread index is unique only inside its panel. `RunningRegistry` is the all-window thread ledger (`crates/agent_panel/src/agent_panel.rs:1039`).
+`ProjectSession` owns the long-lived entities: `editor_area`, the permanent `agent_tab`, `agent_panel`, `fleet_agents`, `explorer`, `search_panel`, `repository`, `git_panel`, `review`, `terminal_dock`, `tests_dock`, `todo_panel`, watchers (`project_session.rs:67-99`). Entities and processes survive rail switches; tabs of unseen sessions are restored on first view. Multi-agent reads go through `agent_statuses()` (`:103-119`), because a thread index is unique only inside its panel. `RunningRegistry` is the all-window thread ledger (`crates/agent_panel/src/events.rs:174`).
 
 The rail switches the active slot in place; a new window is an explicit action (`NewWindow`, `open_folder_in_rail`). Right-click rail menus (`render_rail_menu`, `crates/workspace/src/workspace/rail.rs:340`) carry color, open-in-new-window, remove, and confirmed worktree/branch deletion. Fleet mode composes Task cards around a protected integration target; see `FLEET.md`.
 
 ## Tabs
 
-`TabContent` has five variants: `Editor`, `Image`, `Review`, `Terminal`, `Agent` (`crates/workspace/src/workspace.rs:386-429`). `EditorTab` is `{ path, content, transient, pinned, preview }` (`:431-443`); `path` is the identity/persistence key, and terminal tabs use encoded keys in the same field. Image, Review and Terminal tabs are display-only: they have no buffer, LSP, saving or hot exit. There are no Web or PDF tabs: `.html` and `.pdf` files are handed to the system handler when opened.
+`TabContent` has five variants: `Editor`, `Image`, `Review`, `Terminal`, `Agent` (`crates/workspace/src/workspace.rs:376-405`). `EditorTab` is `{ path, content, transient, pinned, preview }` (`:408-419`); `path` is the identity/persistence key, and terminal tabs use encoded keys in the same field. Image, Review and Terminal tabs are display-only: they have no buffer, LSP, saving or hot exit. There are no Web or PDF tabs: `.html` and `.pdf` files are handed to the system handler when opened.
 
-The Agents tab is permanent: it lives outside `self.tabs`, is drawn alone at the head of the tab row, and cannot be closed. Editor-area terminal tabs hold only a view plus a session id; the PTY belongs to the session's `TerminalDock` and is shared by id (`crates/workspace/src/workspace/terminal_tabs.rs`, `crates/terminal_view/src/dock.rs:104`).
+The Agents tab is permanent: it lives outside `self.tabs`, is drawn alone at the head of the tab row, and cannot be closed. Editor-area terminal tabs hold only a view plus a session id; the PTY belongs to the session's `TerminalDock` and is shared by id (`crates/workspace/src/workspace/terminal_tabs.rs`, `crates/terminal_view/src/dock.rs:542`).
 
 ## Key types
 
-- `Buffer` holds `rope`, selections, undo `History`, `version`, `host: Arc<dyn Host>`, `file_revision`, `last_change`, `read_only`, `file` and `dirty` (`crates/editor_core/src/editor_core.rs:112-127`). `Selection` uses UTF-8 byte offsets; edits clip to char boundaries; rendering reads only the immutable `BufferSnapshot` (`:1241`).
-- `Theme` is the token set with `Appearance::{Dark,Light}`; `ThemeSource::{BuiltIn,User}` selects bundled JSON or a user override (`crates/theme_core/src/theme_core.rs:41,175`). `ProjectIdentity { color, icon }` and `IconSource::{Monogram,Emoji,Image}` drive rail identity (`:726-742`).
-- `GraphView::{Fan,Tree,Card,Hub}` selects the lineage diagram (`crates/workspace/src/workspace.rs:1347-1353`); `FleetPane` enumerates the surfaces a Task can show (`:1310-1343`).
-- `review_view::ReviewView` is the review surface; comparison bases live in `project::review::ReviewBase` (`crates/review_view/src/review_view.rs:227`, `crates/project/src/review.rs:80`).
+- `Buffer` holds `rope`, selections, undo `History`, `version`, `host: Arc<dyn Host>`, `file_revision`, `last_change`, `read_only`, `file` and `dirty` (`crates/editor_core/src/editor_core.rs:114-129`). `Selection` uses UTF-8 byte offsets; edits clip to char boundaries; rendering reads only the immutable `BufferSnapshot` (`:1449`).
+- `Theme` is the token set with `Appearance::{Dark,Light}`; `ThemeSource::{BuiltIn,User}` selects bundled JSON or a user override (`crates/theme_core/src/theme_core.rs:21,41,174`). `ProjectIdentity { color, icon }` and `IconSource::{Monogram,Emoji,Image}` drive rail identity (`:726-737`).
+- `GraphView::{Fan,Tree,Card,Hub}` selects the lineage diagram (`crates/workspace/src/workspace.rs:1352-1357`); `FleetPane` enumerates the surfaces a Task can show (`:1315-1347`).
+- `review_view::ReviewView` is the review surface; comparison bases live in `project::review::ReviewBase` (`crates/review_view/src/review_view.rs:229`, `crates/project/src/review.rs:80`).
 
 ## Persistence
 
-Turso is used only in `storage`; `Storage::open` starts one worker thread that owns the connection and serializes jobs (`crates/storage/src/storage.rs:606-643`). The DB path is `paths::data_dir()/mycoder.db`, i.e. `$XDG_DATA_HOME/mycoder/mycoder.db` by default (`crates/paths/src/paths.rs:352-360,150-152`). Files remain the human-readable truth: `settings.json`, `keymap.json`, theme JSON, `.mycoder/todos.md`; there is no search index.
+`storage` is redb, a pure-Rust embedded key-value store, and it is the only crate that depends on it (`crates/storage/Cargo.toml:10`). The app's DB path is `storage::default_db_path()` = `paths::db_file()` = `data_dir()/mycoder.db`, i.e. `$XDG_DATA_HOME/mycoder/mycoder.db` by default (`crates/paths/src/paths.rs:158-159`), and `Storage::open` starts one worker thread (`mycoder-storage`) that owns the `Database` and serializes jobs over a channel; callers get a blocking API and must call it from a background executor, never the UI thread (`crates/storage/src/storage.rs:1079-1103`). A file that is a legacy SQLite database is not migrated: on open it is renamed once to `*.unused-sqlite` and a fresh store is created (`:1043-1073`). Files remain the human-readable truth: `settings.json`, `keymap.json`, theme JSON, `.mycoder/todos.md`. There is no search index: thread search scans the turn rows in Rust (`:2485`).
 
-Tables by purpose (`crates/storage/src/storage.rs:3081-3480`):
+Tables by purpose (`crates/storage/src/storage.rs:637-678`) — keys are `\0`-joined strings or `u64`, values are JSON:
 
-- **Hot exit** — `hot_exit(scope, path, content, saved_at)`.
-- **Threads/turns** — `threads`, `turns`, `thread_sessions`, `thread_past_sessions`, `thread_custom_names`, `thread_mutes`, `thread_unseen`, `thread_chats`, `thread_chat_paths`.
-- **Usage** — `turn_usage` (tokens and estimated cost per turn), `RateLimits` kept only in memory.
-- **Window sessions** — `window_sessions`, one row per window; `WindowSessionWriter` coalesces background writes and `flush_for_quit` saves synchronously (`crates/workspace/src/persistence.rs:168-244,425-433`).
+- **Window sessions** — `window_sessions`, one row per window; `WindowSessionWriter` coalesces background writes and `flush_for_quit` saves synchronously (`crates/workspace/src/persistence.rs:168-244`).
+- **Hot exit** — `hot_exit`.
+- **Threads/turns** — `threads`, `turns`, `turns_by_thread` (secondary index), `thread_sessions`, `thread_past_sessions`, `thread_custom_names`, `thread_mutes`, `thread_unseen`, `thread_chats`.
+- **Usage** — `turn_usage` (tokens and estimated cost per turn); `RateLimits` are kept only in memory.
 - **Fleet ledger** — `task_spaces`, `task_events`, `task_deps`, `task_parents`, `captain_proposals`, `captain_proposal_rows`, `captain_cursors`.
 - **Review notes** — `review_notes`, one row per note with a JSON target.
-- **Checkpoints** — `checkpoints`, `checkpoint_files`.
-- Also `project_colors`, `local_projects`, `schema_version`.
+- **Checkpoints** — `checkpoints`, `checkpoint_files`; checkpoint bodies are content-addressed blobs under `paths::blobs_dir()` (`data_dir()/blobs`), one file per SHA-256 hash, deduplicated (`:531-555,2850-2926`).
+- Also `project_colors`, `local_projects`, `meta` (autoincrement counters and schema marker).
 
 ## Agent / ACP pipeline
 
-**Catalog and resolution.** Built-ins are the `AGENTS` catalog; `AgentKind::resolve_command_on` resolves settings → public registry → built-in defaults (`crates/acp_client/src/acp_client.rs:1152`, `crates/acp_client/src/custom.rs:522-533`). Only custom entries carry a command; registry entries add env. Keys in `agent_servers` that are not built-in ids become added agents; `settings::SettingsGlobal` rebuilds `acp_client::AgentCatalog` on store swaps (`crates/settings/src/settings.rs:178-216`). The registry cache is read at startup and refreshed in the background; the Settings screens read the cache only.
+**Catalog and resolution.** Built-ins are the `AGENTS` catalog (`crates/acp_client/src/acp_client.rs:1161`); `AgentKind::resolve_command_on` resolves settings → public registry → built-in defaults (`crates/acp_client/src/acp_client.rs:1770`, `crates/acp_client/src/custom.rs:520-534`). Only custom entries carry a command; registry entries add env. Keys in `agent_servers` that are not built-in ids become added agents; `settings::SettingsGlobal` rebuilds `acp_client::AgentCatalog` on store swaps (`crates/settings/src/settings.rs:182-219`). The registry cache is read at startup and refreshed in the background; the Settings screens read the cache only.
 
 **Install and deploy.** Built-in npm adapters are installed under `external_agents/npm/` with pinned specs; added agents' binaries are downloaded from the registry URL into `external_agents/binary/<id>/<version>/<os>-<arch>/`, verified with sha256 when present, and published by rename (`crates/acp_client/src/install.rs`, `deploy.rs`). Download and deployment happen on first send, in the background, with per-version retention and explicit failure messages.
 
 **Readiness.** `readiness::local_facts` gathers PATH, caches and launch markers; the pure `assess` function turns facts into `Readiness` and `Missing` values shown on Settings rows (`crates/acp_client/src/readiness.rs:27,213,327`). Nothing is launched just to display status.
 
-**Prewarm and session caps.** `AgentPanel::schedule_prewarm` establishes a session shortly after a thread becomes visible; only on-screen panels are prewarmed (`crates/agent_panel/src/agent_panel.rs:2822,3422`). `MAX_IDLE_PREWARMED_SESSIONS = 2` folds unseen sessions, and `settings.agent_prewarm` can disable the behavior (`:1112`). Fleet cells other than the active one launch on send.
+**Prewarm and session caps.** `AgentPanel::schedule_prewarm` establishes a session shortly after a thread becomes visible; only on-screen panels are prewarmed (`crates/agent_panel/src/session.rs:252,263`). `MAX_IDLE_PREWARMED_SESSIONS = 2` folds unseen sessions (`crates/agent_panel/src/events.rs:262`), and `settings.agent_prewarm` can disable the behavior (`crates/agent_panel/src/session.rs:295`). Fleet cells other than the active one launch on send.
 
 **MCP handoff.** `mcp_servers.<name>` in settings is the truth; discovery from other tools' config files is off by default. `transport_from_parts` resolves stdio/http/sse in one place, and unsupported transports or unset `${VAR}` produce a transcript notice instead of silently dropping a server (`crates/acp_client/src/mcp.rs:112`). Changes take effect on the next session.
 
-**Steering.** `steering_supported` reads `_meta.steering` from the initialize response; `SessionCommand::Steer` sends `_session/steering` as a branch of the turn's select and maps outcomes to injected / turn-over / started-turn / refused (`crates/acp_client/src/acp_client.rs:785`, `crates/agent_panel/src/agent_panel.rs`). UI cleanup (returning text to the queue) lives in the queue.
+**Steering.** `steering_supported` reads `_meta.steering` from the initialize response; `SessionCommand::Steer` sends `_session/steering` as a branch of the turn's select and maps outcomes to injected / turn-over / started-turn / refused (`crates/acp_client/src/acp_client.rs:787`, `crates/agent_panel/src/agent_panel.rs`). UI cleanup (returning text to the queue) lives in the queue.
 
-**Connections and keychain.** Connection endpoints live in `connections.<id>` in the user layer; API keys are addressed as `mycoder.connection.<id>` but cannot be stored on Linux. Handoff is via `providers/set` where advertised, otherwise launch env; a connection that cannot be handed over stops the launch with a reason in the transcript (`crates/acp_client/src/connections.rs`). `StockKey` and `UsageKey` keep model lists and usage figures separated by connection and login (`crates/agent_panel/src/agent_panel.rs:1085`).
+**Connections and keychain.** Connection endpoints live in `connections.<id>` in the user layer; API keys are addressed as `mycoder.connection.<id>` but cannot be stored on Linux. Handoff is via `providers/set` where advertised, otherwise launch env; a connection that cannot be handed over stops the launch with a reason in the transcript (`crates/acp_client/src/connections.rs`). `StockKey` and `UsageKey` keep model lists and usage figures separated by connection and login (`crates/agent_panel/src/events.rs:235`, `crates/agent_panel/src/usage.rs:229`).
 
-**Chat preset / Codex.** `chat_core::preset::codex_session_preset` supplies `CODEX_CONFIG` with instructions, tool restrictions and MCP; `acp_client::apply_codex_launch_model` merges the selected model into that JSON without dropping the restrictions (`crates/chat_core/src/preset.rs:97-141`, `crates/acp_client/src/acp_client.rs:2774-2800`).
+**Chat preset / Codex.** `chat_core::preset::codex_session_preset` supplies `CODEX_CONFIG` with instructions, tool restrictions and MCP; `acp_client::apply_codex_launch_model` merges the selected model into that JSON without dropping the restrictions (`crates/chat_core/src/preset.rs:97-144`, `crates/acp_client/src/acp_client.rs:2785-2811`).
 
 ## Settings and i18n
 
-Settings merge deeply defaults → user `settings.json` → the repository's `.mycoder/settings.json` (`settings_core::SettingsStore::load`). `USER_ONLY_KEYS` (connections, agent servers, MCP, permission defaults, shell settings, Captain, connectors, `chat`, `oneshot_templates`, `commit_message_prompt`, …) are stripped from the project layer before merging and reported in `ignored_project_keys` (`crates/settings_core/src/settings_core.rs:968-983,1046-1090`). Writers only touch user files.
+Settings merge deeply defaults → user `settings.json` → the repository's `.mycoder/settings.json` (`settings_core::SettingsStore::load`). `USER_ONLY_KEYS` (connections, agent servers, MCP, permission defaults, shell settings, Captain, connectors, `chat`, `oneshot_templates`, `commit_message_prompt`, …) are stripped from the project layer before merging and reported in `ignored_project_keys` (`crates/settings_core/src/settings_core.rs:987-1004,1006-1019`). Writers only touch user files.
 
-i18n is a thin crate embedding `locales/en.toml` with `include_str!`, flattening nested tables to `area.key`; `i18n::t!` interpolates `%{name}` and falls back to the key (`crates/i18n/src/i18n.rs:17-24,84-99`). English is the only bundled locale; another locale is added as `locales/xx.toml` plus registration.
+i18n is a thin crate embedding `locales/en.toml` with `include_str!`, flattening nested tables to `area.key`; `i18n::t!` interpolates `%{name}` and falls back to the key (`crates/i18n/src/i18n.rs:18-25,86-100`). English is the only bundled locale; another locale is added as `locales/xx.toml` plus registration.
 
 ## Pointers
 

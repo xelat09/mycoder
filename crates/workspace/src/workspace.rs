@@ -1093,12 +1093,10 @@ fn colors_close(a: Hsla, b: Hsla) -> bool {
 /// Active index after removing a slot from the rail (`new_len` = number of projects after removal, assumes >= 1).
 /// Removing before active shifts back one, removing after leaves it unchanged, removing active itself keeps the index (or one back at the end).
 fn active_index_after_removal(active: usize, removed: usize, new_len: usize) -> usize {
-    if active > removed {
-        active - 1
-    } else if active == removed {
-        active.min(new_len - 1)
-    } else {
-        active
+    match active.cmp(&removed) {
+        std::cmp::Ordering::Greater => active - 1,
+        std::cmp::Ordering::Equal => active.min(new_len - 1),
+        std::cmp::Ordering::Less => active,
     }
 }
 
@@ -4907,7 +4905,7 @@ mod tests {
             // Project session: one permanent tab, bound to agent_panel, absent from the closable tabs.
             assert_eq!(workspace.project_sessions.sessions.len(), 1);
             for session in &workspace.project_sessions.sessions {
-                assert!(session.agent_tab.path == agent_path);
+                assert_eq!(session.agent_tab.path, agent_path);
                 assert!(matches!(session.agent_tab.content, TabContent::Agent(_)));
                 assert!(!session.tabs.iter().any(|tab| tab.path == agent_path));
             }
@@ -4931,7 +4929,7 @@ mod tests {
                 .chat
                 .as_ref()
                 .expect("A Chat session is created");
-            assert!(chat.agent_tab.path == agent_path);
+            assert_eq!(chat.agent_tab.path, agent_path);
             assert!(matches!(chat.agent_tab.content, TabContent::Agent(_)));
             assert!(!chat.tabs.iter().any(|tab| tab.path == agent_path));
         });
@@ -5407,7 +5405,7 @@ mod tests {
                 captain_thread,
                 "⌘0 goes to Captain's conversation"
             );
-            assert!(workspace.conversation_panel(0) == panel);
+            assert_eq!(workspace.conversation_panel(0), panel);
 
             // Dismissal = remove the key (same path as "None" in settings).
             settings::set_user_value(cx, "captain_agent", serde_json::Value::Null)
@@ -5788,9 +5786,9 @@ mod tests {
             });
             workspace.add_fleet_agent(cx);
             assert_eq!(workspace.chrome.fleet_cells.len(), 3);
-            assert!(workspace.fleet_cell_agent(0).unwrap() == original);
-            assert!(workspace.fleet_cell_agent(1).unwrap() == added);
-            assert!(original != added);
+            assert_eq!(workspace.fleet_cell_agent(0).unwrap(), original);
+            assert_eq!(workspace.fleet_cell_agent(1).unwrap(), added);
+            assert_ne!(original, added);
             assert_eq!(
                 original.read(cx).active_thread_name().as_deref(),
                 Some("original")
@@ -5801,7 +5799,7 @@ mod tests {
             workspace.project_sessions.sessions[0].agent_panel = added.clone();
             workspace.reveal_agent_in_fleet(0, added.read(cx).active_thread(), window, cx);
             assert_eq!(workspace.chrome.fleet_cells.len(), 3);
-            assert!(workspace.fleet_cell_agent(2).unwrap() == added);
+            assert_eq!(workspace.fleet_cell_agent(2).unwrap(), added);
 
             // Stage (F2): however many cells there are, there is one Task card per Task. Pinning the same Task does not
             // duplicate it, and if the width cannot fit 420px × columns, reduce the columns (FLEET §3.4).
@@ -5878,7 +5876,7 @@ mod tests {
             );
             workspace.set_stage_side(0, None, cx);
             assert!(workspace.stage_side(&space).is_none());
-            assert!(workspace.conversation_panel(0) == added);
+            assert_eq!(workspace.conversation_panel(0), added);
         });
         cx.run_until_parked();
         cx.update(|window, cx| {

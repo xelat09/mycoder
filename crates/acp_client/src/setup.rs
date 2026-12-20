@@ -627,6 +627,8 @@ fn asks_for_code(output: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    // Ignored test: node_is_downloaded_verified_and_runnable downloads Node.js from the network.
+    // Opt-in only: cargo test -p acp_client --lib setup::tests::node_is_downloaded_verified_and_runnable -- --ignored
     use super::*;
 
     fn kind(id: &str) -> &'static AgentKind {

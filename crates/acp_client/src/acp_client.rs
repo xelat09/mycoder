@@ -4568,6 +4568,11 @@ async fn handle_elicitation_request(
 
 #[cfg(test)]
 mod tests {
+    // Ignored tests here are opt-in by default:
+    // - tests::connect_times_out_on_silent_hang is network-free (spawns `sleep`) and runs in CI:
+    //   cargo test -p acp_client --lib tests::connect_times_out_on_silent_hang -- --ignored --exact
+    // - live_* launch a real agent CLI (claude-agent-acp) and may make billed model calls:
+    //   cargo test -p acp_client --lib live_ -- --ignored --nocapture
     /// Separate only the connectors from SDK's `system/init` to claude.ai by state (does not count those turned off by the person).
     #[test]
     fn the_init_message_is_read_into_a_connector_report() {
@@ -8442,9 +8447,10 @@ for line in sys.stdin:
     /// Verification of a real process that hangs silently: For a child that does not read stdin and returns nothing to stdout (= hung agent),
     /// connect_and_initialize always returns an error in [`HANDSHAKE_TIMEOUT`] (does not wait infinitely). unit
     /// The test looks at the helper alone, but it also sees the timer firing over the real pipe ACP transport.
-    /// Normally ignored as it takes 30 seconds. `cargo test -p acp_client -- --ignored --nocapture times_out`
+    /// Ignored by default because it waits for HANDSHAKE_TIMEOUT (60 seconds). Network-free, so CI runs it:
+    /// `cargo test -p acp_client --lib tests::connect_times_out_on_silent_hang -- --ignored --exact`
     #[test]
-    #[ignore = "Real process verification that waits for HANDSHAKE_TIMEOUT (30 seconds)"]
+    #[ignore = "Real process verification that waits for HANDSHAKE_TIMEOUT (60 seconds)"]
     fn connect_times_out_on_silent_hang() {
         // `sleep` does not read stdin and does not write anything to stdout = the process remains alive and does not respond and hangs silently.
         let command = AgentCommand::new(
@@ -8462,9 +8468,10 @@ for line in sys.stdin:
             format!("{error:#}").contains("does not respond"),
             "The reason appears in the UI: {error}"
         );
+        let timeout = HANDSHAKE_TIMEOUT.as_secs();
         assert!(
-            (29..45).contains(&elapsed.as_secs()),
-            "Returns near HANDSHAKE_TIMEOUT: {elapsed:?}"
+            (timeout..timeout + 30).contains(&elapsed.as_secs()),
+            "Returns near HANDSHAKE_TIMEOUT ({timeout}s): {elapsed:?}"
         );
     }
 

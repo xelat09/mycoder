@@ -4,7 +4,7 @@
 //! This removes the **spawn gap** (`fleet_create_task` only created a worktree and could not
 //! launch agents), letting supervision (P6) actually drive the fleet.
 //!
-//! **Single-writer principle (Turso uses an exclusive lock)**: while the GUI is alive, all reads/writes of the Task ledger
+//! **Single-writer principle (the database uses an exclusive lock)**: while the GUI is alive, all reads/writes of the Task ledger
 //! go through the GUI's storage handle (one worker thread). A headless CLI/MCP with the DB
 //! locked reads/writes through this socket instead (direct DB as before when the GUI is absent).
 //!

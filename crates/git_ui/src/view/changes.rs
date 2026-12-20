@@ -1237,10 +1237,10 @@ fn conflict_resolver(
     let Some(path) = panel.selected_change.clone() else {
         return empty_detail(theme, "Select a conflicted file");
     };
-    if !snapshot
+    if snapshot
         .conflict
         .as_ref()
-        .is_some_and(|data| data.path == path)
+        .is_none_or(|data| data.path != path)
     {
         return empty_detail(theme, "Reading the conflict…");
     }

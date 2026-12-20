@@ -1,3 +1,8 @@
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)
+)]
+
 use crate::workspace::git_controller::PendingGitAction;
 use crate::workspace::*;
 
@@ -689,7 +694,7 @@ impl Workspace {
                             .flex_none()
                             .text_color(theme.fg2),
                     )
-                    .child(SharedString::from(branch.to_string()))
+                    .child(SharedString::from(branch.clone()))
                     .tooltip(Tooltip::text(
                         i18n::t!("git.branch_menu_tip"),
                         theme.clone(),
@@ -2039,7 +2044,9 @@ impl Workspace {
         ];
         let mut overlay = div().absolute().top_0().left_0().size_full();
         for i in 0..48usize {
-            let color = palette[i % palette.len()];
+            let Some(color) = palette.get(i % palette.len()).copied() else {
+                continue;
+            };
             let x = (i as f32 * 0.618_034) % 1.0; // scatter horizontally by the golden ratio
             let phase = i as f32;
             let wide = i % 2 == 0;

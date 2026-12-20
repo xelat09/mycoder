@@ -2,7 +2,7 @@
 name = "lang"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+rust-version.workspace = true
 publish = false
 
 [lib]
@@ -60,3 +60,6 @@ lang-sql = ["dep:tree-sitter-sequel"]
 lang-elixir = ["dep:tree-sitter-elixir"]
 lang-zig = ["dep:tree-sitter-zig"]
 lang-extra = ["lang-cpp", "lang-ruby", "lang-php", "lang-sql", "lang-elixir", "lang-zig"]
+
+[lints]
+workspace = true

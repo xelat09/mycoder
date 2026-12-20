@@ -722,6 +722,8 @@ mod live_tests {
 
 #[cfg(test)]
 mod fetch_tests {
+    // Ignored test: fetches the real registry over the network (cdn.agentclientprotocol.com).
+    // Opt-in only: cargo test -p acp_client --lib registry::fetch_tests::fetches_and_caches_the_real_registry -- --ignored
     use super::*;
 
     #[test]

@@ -712,6 +712,9 @@ fn io_error(context: &'static str) -> impl Fn(std::io::Error) -> DeployError {
 
 #[cfg(test)]
 mod tests {
+    // Ignored test: a_real_registry_binary_is_deployed_and_initializes downloads a registry binary
+    // over the network. Opt-in only:
+    // MYCODER_ACP_REGISTRY_CACHE=… cargo test -p acp_client --lib deploy::tests::a_real_registry_binary_is_deployed_and_initializes -- --ignored
     use super::*;
 
     /// A scratch install location (separate per test, removed afterwards).

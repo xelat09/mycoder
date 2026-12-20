@@ -3,7 +3,7 @@
 
 mycoder's sounds are **synthesized, not recorded**, for two reasons:
 
-- The rights are entirely our own (no explanation needed for AGPL distribution, and no growth of `THIRD_PARTY_NOTICES.md`).
+- The rights are entirely our own (no explanation needed for distribution, and no growth of `THIRD_PARTY_NOTICES.md`).
 - They can be retuned later. If a sound seems too high or too long, just change the numbers in this file and regenerate.
 
 The engine is **additive synthesis with a vocal-tract model**. What made the first version sound like a cat was not the

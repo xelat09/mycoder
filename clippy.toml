@@ -1,0 +1,7 @@
+# Project-wide clippy thresholds.
+# too_many_lines: 800-line file limit is a separate (file) rule; functions get 150 lines.
+# struct_excessive_bools / fn_params_excessive_bools: allow a struct up to 7 bools and a
+# function up to 3 bool parameters before the lint fires.
+too-many-lines-threshold = 150
+max-struct-bools = 7
+max-fn-params-bools = 3

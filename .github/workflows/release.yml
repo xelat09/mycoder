@@ -1,6 +1,6 @@
 name: Release
 
-# On a tag push (e.g. v1.2.3), create a GitHub Release with the matching CHANGELOG section as its body.
+# On a tag push (e.g. v1.2.3), create a GitHub Release with GitHub's auto-generated release notes.
 #
 # There is no Linux distribution of the mycoder desktop app; the Release carries notes only.
 # The old signed mac .dmg / Windows .zip jobs were removed when we became Linux-only
@@ -29,16 +29,19 @@ jobs:
             exit 1
           fi
           echo "version OK: v${CARGO_VERSION}"
-      # Generate the Release body from the matching CHANGELOG.md section (scripts/release-notes.sh).
-      # No section → fail here, so a release with an empty body is never published.
-      - name: Generate Release body from CHANGELOG
-        if: startsWith(github.ref, 'refs/tags/')
+      # This is the only place the shipping [profile.release] is validated (fat LTO, panic=abort,
+      # codegen-units=1, strip): CI only builds the dev profile. Tags are infrequent, so the slow
+      # fat-LTO build is acceptable here. No binary is attached yet (no distribution exists).
+      - name: GPUI Linux dependencies
         run: |
-          set -euo pipefail
-          mkdir -p dist
-          bash ./scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > dist/release-notes.md
-      - name: Attach to Release
+          sudo apt-get update
+          sudo apt-get install -y libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev \
+            libxcb1-dev libzstd-dev libasound2-dev libfontconfig1-dev libssl-dev
+      - name: Build shipping binary (release profile)
+        run: cargo build --release -p mycoder
+      # No body file: GitHub generates the notes from the commits and merged pull requests since the previous tag.
+      - name: Create Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          body_path: dist/release-notes.md
+          generate_release_notes: true

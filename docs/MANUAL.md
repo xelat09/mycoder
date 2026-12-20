@@ -24,11 +24,19 @@ mycoder is a Linux (Wayland/X11) GPUI editor built for working with AI agents. I
 ### Build
 
 ```sh
-git clone https://github.com/iKora128/mycoder.git && cd mycoder
+git clone https://github.com/xelat09/mycoder.git && cd mycoder
 cargo run -p mycoder          # toolchain pinned by rust-toolchain.toml
 ```
 
-The first build compiles GPUI and takes a while. Wayland and X11 backends are both enabled; a pure console starts headless. No packaged release build is provided yet.
+The first build compiles GPUI and takes a while. Wayland and X11 backends are both enabled; a pure console starts headless. Optional grammar packs (C++, Ruby, PHP, SQL, Elixir, Zig) are off by default; build with `--features lang-extra` for all of them.
+
+### Linux limits
+
+This build is Linux-only and three things have no Linux implementation yet:
+
+- **API keys cannot be saved.** There is no keychain backend (Secret Service), so Settings → Connections cannot store a provider key; hand the key to the agent through its launch environment instead. Agents that log in through their own CLI are unaffected.
+- **Notification sounds are silent.** The bundled sounds and their settings exist, but no playback mechanism is wired up, so `sound_done` / `sound_waiting` do nothing.
+- **There is no packaged build and no update path.** Install by building from source, and rebuild to upgrade: the app never offers or installs an update.
 
 ### Command-line command
 
@@ -53,7 +61,7 @@ Onboarding has three steps: enable AI agents, install `mycodercli`, and choose a
 
 ## 2. Screen tour
 
-- The rail is the narrow left column: open projects plus activity icons for threads / Explorer / Search / Git / Todo / Terminal. Only the displayed view uses the project color. A red circle counts things needing action; a white dot means unread. Clicking the rail focuses it; Up/Down cycles projects and Escape returns to the work surface.
+- The rail is the narrow left column: open projects plus activity icons for threads / Explorer / Search / Git / Todo / Fleet / Chat / Terminal (each can be hidden in `rail` settings). Only the displayed view uses the project color. A red circle counts things needing action; a white dot means unread. Clicking the rail focuses it; Up/Down cycles projects and Escape returns to the work surface.
 - The titlebar holds the project chip (name and branch), the `Editor | Fleet | Chat` switch, running-thread beacons, a bell, dock toggles and window controls. Click the name for the project switcher and the branch for the branch/worktree menu. The bell opens notification history (the latest 100 events for this window) with a count of unseen threads.
 - The statusbar shows branch, diagnostics, a terminal button, and on the right usage and cursor/encoding/language. Its center rollup reads `[n] Waiting for you · Unread n · Working n`, omitting zero values; click it or press `Ctrl+Shift+U` for the next item. Right-click the statusbar to show or hide items.
 - **Color means identity.** Project color runs through the window frame, rail, active tab, caret and selection bars; thread color through thread tabs, beacon, token meter, composer border and send button. Color never encodes state: Waiting for you has an error-colored surface and line, Unread a faint thread-color surface, Working a spinner, Read plain text.
@@ -109,18 +117,9 @@ Emacs-style `Ctrl+A/E/N/P/F/B` are not bound on this platform; use Home/End and 
 
 Select code, press `Ctrl+I`, type an instruction and Enter; Enter applies the diff and Escape discards it. `Ctrl+I` in a terminal generates a command. Auto-save is off by default; focus-change saves when you leave a tab or window, after-delay also saves after one second of inactivity. Externally changed tabs and mycoder's own settings files are not auto-saved, and auto-save never formats. Unsaved buffers survive a restart and can be restored.
 
-### Quick tools (`Ctrl+.`)
+### Quick tools (`Ctrl+.` / `Ctrl+'`)
 
-`Ctrl+.` opens one popup from any focus — an editor, the terminal or the agent thread — with or without a language server, and even without an editor tab (the Tools rows need no file): local rows first, LSP code actions appended as they arrive (in a language-aware file, Enter still applies the top quickfix). Type to filter, then Enter to run the selected row; `↑`/`↓` keep the selection in view and the list scrolls with the wheel and an auto-hiding scrollbar. Pressing `Ctrl+.` again closes the popup.
-
-| Section | Rows |
-|---|---|
-| Transform | `To UPPERCASE` / `To lowercase` — replaces every selection in place, one undo step; hidden when nothing is selected or the tab is read-only |
-| Lines | `Sort Lines (Whole File) A→Z` / `Z→A` — strict byte order, line endings and the final newline preserved, one undo step. Plus `Dedupe Lines` (keeps the first of every run of equal lines), `Reverse Lines`, `Trim Trailing Whitespace`, `Remove Blank Lines` and `Number Lines` — these map the whole lines a selection touches, or the whole file with just a caret |
-| Tools | Base64, URL, JWT, JSON, Regex, Timestamp, UUID, JSON↔YAML↔TOML, Converters and Cron modals |
-| Ask Agent | `Explain selection` / `Write tests for selection` / `Refactor selection` — quotes the selected lines into the current thread's composer under a ready-made instruction; the composer gets focus, nothing is sent until you send it |
-
-Every tool modal prefills the input with your selection (empty otherwise), recomputes as you type, and only hands text back through **Copy** — it never edits the file. `⇄` moves the result into the input for chained operations, and the direction is picked for you when the prefill already looks encoded (Base64, a JWT, `%XX` escapes). The JWT tool works like the jwt.io debugger in a single live view: edit the token on the left and the header/payload/dates decode; edit the header or payload on the right and the token re-encodes (and re-signs when a key is given); edit the key and the signature follows. There is no Decode/Encode switch. A `Bearer ` prefix is tolerated, each segment reports its own error, and no key is needed to decode. All twelve JOSE algorithms are supported: HS256/384/512 with an in-memory secret (optionally Base64, jwt.io's `b64` checkbox), RS/PS/ES/EdDSA with a pasted PEM key (public key verifies, private key signs). The signature and expiry verdicts sit in the footer. The Regex tool takes Rust `regex` syntax (`i`/`m`/`s`/`x` chips) and highlights matches in the test text. The Timestamp tool accepts 10/13/16/19-digit epochs, `YYYYMMDD` or a date and shows UTC, local, Unix s/ms, RFC 2822 and relative time; an empty input means now. The UUID generator makes v4 (random) or v7 (time-ordered) batches of 1/5/10 with a Generate button — no input pane. The JSON↔YAML↔TOML tool parses the input in any of the three formats (it tells you which it detected) and emits the chip-selected target; converting a format to itself normalizes it. The Converters modal packs three: number base (parse `0x`/`0b`/`0o`, show DEC/HEX/OCT/BIN), data size (byte counts ↔ `KiB`/`MB` and friends, IEC and SI) and color (`#rgb`/`#rrggbb[aa]` and `rgb()/rgba()` → HEX/RGB/RGBA/HSL). The Cron explainer parses 5-field expressions (names like `mon`, steps `*/5`, ranges, and `@daily` & co), says what the schedule means in plain English and lists the next five runs in local time.
+`Ctrl+.` or `Ctrl+'` opens the quick-tools gallery from any focus (editor, terminal or agent thread), with or without a language server or an editor tab. It holds the LSP code actions, the in-place case and line transforms, the copy-only tool modals and the Ask Agent rows. The full description is in §6 (Language features).
 
 ## 5. Search
 
@@ -136,7 +135,20 @@ Every tool modal prefills the input with your selection (empty otherwise), recom
 
 Language servers start automatically when installed (TypeScript uses `typescript-language-server`). Java uses Eclipse JDT LS: the first Java file downloads a pinned bundle unless `jdtls` is on `PATH` or `MYCODER_JDTLS` is set; Java 21+ and `JAVA_HOME` are honored. Workspace symbols open while indexing continues in the background.
 
-`F12` / `Shift+F12` / `F2` = definition / references / rename; `Ctrl+.` / `Ctrl+'` / the wrench statusbar button open the centered quick-tools gallery — the one code-actions surface: a searchable, grouped tile grid (three columns) holding everything (LSP quickfixes requested for the caret and merged in when the server answers, the in-place uppercase/lowercase and line utilities applying to the selection or the whole file, the ten copy-only tools Base64/URL/JWT/JSON/Regex/Timestamp/UUID/JSON↔YAML↔TOML/Converters/Cron, and the Ask Agent rows); inapplicable groups drop out (read-only or no editor → no in-place groups, no selection → no Transform); the selected tile's description shows in the footer; Enter applies the fix, edits in place, opens the tool modal prefilled with the selection, or quotes into a thread; the same binding toggles the gallery closed; `Ctrl+Space` completion; `Ctrl+K Ctrl+I` hover; `Ctrl+Shift+O` / `Ctrl+T` file / workspace symbols; `F8` / `Shift+F8` diagnostics; `Alt+Shift+F` format (also `format_on_save`). Clicking diagnostic icons in the statusbar opens the diagnostics list. Highlighting covers Rust, TypeScript/TSX, JavaScript, Python, Go, JSON, YAML, TOML, HTML, CSS, Markdown, Shell, C/C++, Java, Ruby, PHP, SQL, Dockerfile, Lua, Elixir, Zig, Makefile, CMake, Protocol Buffers and GraphQL.
+`F12` / `Shift+F12` / `F2` = definition / references / rename; `Ctrl+.` / `Ctrl+'` / the wrench statusbar button open the centered quick-tools gallery — the one code-actions surface: a searchable, grouped tile grid (three columns) holding everything (LSP quickfixes requested for the caret and merged in when the server answers, the in-place uppercase/lowercase and line utilities applying to the selection or the whole file, the ten copy-only tools Base64/URL/JWT/JSON/Regex/Timestamp/UUID/JSON↔YAML↔TOML/Converters/Cron, and the Ask Agent rows); inapplicable groups drop out (read-only or no editor → no in-place groups, no selection → no Transform); the selected tile's description shows in the footer; Enter applies the fix, edits in place, opens the tool modal prefilled with the selection, or quotes into a thread; the same binding toggles the gallery closed; `Ctrl+Space` completion; `Ctrl+K Ctrl+I` hover; `Ctrl+Shift+O` / `Ctrl+T` file / workspace symbols; `F8` / `Shift+F8` diagnostics; `Alt+Shift+F` format (also `format_on_save`). Clicking diagnostic icons in the statusbar opens the diagnostics list.
+
+The gallery's groups:
+
+| Group | Tiles |
+|---|---|
+| Transform | `To UPPERCASE` / `To lowercase` — replaces every selection in place, one undo step; hidden when nothing is selected or the tab is read-only |
+| Lines | `Sort Lines (Whole File) A→Z` / `Z→A` — strict byte order, line endings and the final newline preserved, one undo step. Plus `Dedupe Lines` (keeps the first of every run of equal lines), `Reverse Lines`, `Trim Trailing Whitespace`, `Remove Blank Lines` and `Number Lines` — these map the whole lines a selection touches, or the whole file with just a caret |
+| Tools | Base64, URL, JWT, JSON, Regex, Timestamp, UUID, JSON↔YAML↔TOML, Converters and Cron modals |
+| Ask Agent | `Explain selection` / `Write tests for selection` / `Refactor selection` — quotes the selected lines into the current thread's composer under a ready-made instruction; the composer gets focus, nothing is sent until you send it |
+
+Every tool modal prefills the input with your selection (empty otherwise), recomputes as you type, and only hands text back through **Copy** — it never edits the file. `⇄` moves the result into the input for chained operations, and the direction is picked for you when the prefill already looks encoded (Base64, a JWT, `%XX` escapes). The JWT tool works like the jwt.io debugger in a single live view: edit the token on the left and the header/payload/dates decode; edit the header or payload on the right and the token re-encodes (and re-signs when a key is given); edit the key and the signature follows. There is no Decode/Encode switch. A `Bearer ` prefix is tolerated, each segment reports its own error, and no key is needed to decode. All twelve JOSE algorithms are supported: HS256/384/512 with an in-memory secret (optionally Base64, jwt.io's `b64` checkbox), RS/PS/ES/EdDSA with a pasted PEM key (public key verifies, private key signs). The signature and expiry verdicts sit in the footer. The Regex tool takes Rust `regex` syntax (`i`/`m`/`s`/`x` chips) and highlights matches in the test text. The Timestamp tool accepts 10/13/16/19-digit epochs, `YYYYMMDD` or a date and shows UTC, local, Unix s/ms, RFC 2822 and relative time; an empty input means now. The UUID generator makes v4 (random) or v7 (time-ordered) batches of 1/5/10 with a Generate button — no input pane. The JSON↔YAML↔TOML tool parses the input in any of the three formats (it tells you which it detected) and emits the chip-selected target; converting a format to itself normalizes it. The Converters modal packs three: number base (parse `0x`/`0b`/`0o`, show DEC/HEX/OCT/BIN), data size (byte counts ↔ `KiB`/`MB` and friends, IEC and SI) and color (`#rgb`/`#rrggbb[aa]` and `rgb()/rgba()` → HEX/RGB/RGBA/HSL). The Cron explainer parses 5-field expressions (names like `mon`, steps `*/5`, ranges, and `@daily` & co), says what the schedule means in plain English and lists the next five runs in local time.
+
+Highlighting covers Rust, TypeScript/TSX, JavaScript, Python, Go, JSON, YAML, TOML, HTML, CSS, Markdown, Shell, C, Java, Dockerfile, Lua, Makefile, CMake, Protocol Buffers and GraphQL. C++, Ruby, PHP, SQL, Elixir and Zig are highlighted only in a build with `--features lang-extra` (their files still open without it).
 
 ## 7. Git & terminal
 
@@ -186,7 +198,7 @@ The statusbar usage chip shows rate limits; its popover separates values by agen
 
 ### Integrations and idle agents
 
-Settings → Connectors enables discovered MCP servers; Settings → AI Agents → Skills installs a SKILL.md entry point, and `mycodercli skills get --full` prints the generated command reference. Settings → Connections stores provider API keys in the OS keychain, which is not available on Linux: keys cannot be saved here and are passed through launch environment instead. Idle agents stop after 15 minutes in the editor and 10 minutes in Chat, resuming the conversation on the next send; `agent_prewarm` keeps pills populated and `agent_auto_name` names threads from the first exchange.
+Settings → Connectors enables discovered MCP servers; Settings → AI Agents → Skills installs a SKILL.md entry point, and `mycodercli skills get --full` prints the generated command reference. Settings → Connections stores provider API keys in the OS keychain, which is unavailable on Linux (see §1): keys are passed through the launch environment instead. Idle agents stop after 15 minutes in the editor and 10 minutes in Chat, resuming the conversation on the next send; `agent_prewarm` keeps pills populated and `agent_auto_name` names threads from the first exchange.
 
 ## 9. Fleet
 
@@ -202,30 +214,38 @@ Chat is for conversations not tied to a project. Press `Ctrl+Shift+J` or the tit
 
 ## 11. Settings & themes
 
-Press `Ctrl+,` or choose Settings from the app menu. The left navigation has five pages: **AI Agents / Connections / Connectors / Appearance / Behavior & editor**. "Connectors" holds claude.ai connectors and MCP servers; "MCP servers" is a search term. The search field above the nav gathers matching settings from all pages. Settings opens on AI Agents each time.
+Press `Ctrl+,` or choose Settings from the app menu. The left navigation has five pages: **AI Agents / Connections / Connectors / Appearance / Behavior & editor**. "Connectors" holds claude.ai connectors and MCP servers; "MCP servers" is a search term. The search field above the nav gathers matching settings from all pages. The selected page is view memory, not a setting: closing and reopening Settings returns to the last page you viewed, a new window starts on AI Agents, and nothing is written to `settings.json`.
 
-User settings are `~/.config/mycoder/settings.json`; a project's `.mycoder/settings.json` can override appearance and behavior but never connections, launch methods, MCP, permission defaults or shell settings. Hand edits propagate within about a second; invalid JSON is never overwritten. The palette's "Settings: Open settings.json" opens the file.
+User settings are `~/.config/mycoder/settings.json`; a project's `.mycoder/settings.json` can override appearance and behavior but never security-sensitive keys (connections, launch commands, MCP, permission defaults, shell settings, Chat settings, connectors). Hand edits propagate within about a second; invalid JSON is never overwritten. The palette's "Settings: Open settings.json" opens the file.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `theme`, `density` | `mycoder-dark`, `compact` | Theme name, row spacing (`compact` / `cozy`) |
-| `font_size`, `tab_size` | `13`, `4` | Editor font size and tab width |
+| `theme`, `theme_overrides`, `density` | `mycoder-dark`, `{}`, `compact` | Theme, per-theme color overrides, row spacing (`compact` / `cozy`) |
+| `font_size`, `tab_size`, `agent_user_font_size`, `agent_font_size` | `13`, `4`, `15`, `13` | Editor font size, tab width, AI message and reply font sizes |
 | `ui_font_family`, `code_font_family` | empty | Font names (empty = bundled fonts) |
-| `preview_tabs`, `auto_save` | `true`, `off` | Preview tabs; `focus_change` / `after_delay` |
-| `submit_on_enter`, `soft_wrap`, `format_on_save` | `false` | Enter sends; wrapping; format on save |
-| `enabled_agents`, `default_agent` | `[]`, empty | Agents in use; default for new threads |
-| `agent_prewarm`, `agent_auto_name` | `true` | Prewarm pills, auto-name threads |
-| `agent_permission_default` | `default` | `bypass` starts in a no-ask mode where available |
-| `agent_servers`, `agent_connections`, `connections` | empty | Launch overrides and provider connections |
-| `rail` | Explorer, Search, Git, Agent, Terminal on | Visible activity icons |
+| `soft_wrap`, `format_on_save`, `preview_tabs` | `false`, `false`, `true` | Wrapping, format on save, preview tabs |
+| `auto_save` | `off` | `off` / `focus_change` / `after_delay` |
+| `submit_on_enter` | `false` | Enter sends in the composer (default: `Ctrl+Enter` sends, Enter inserts a newline) |
+| `agent_auto_name`, `agent_prewarm` | `true` | Auto-name threads, prewarm agent sessions |
+| `sound_done`, `sound_waiting`, `sound_volume` | `nyaan`, `nyaan`, `100` | Notification sounds and volume (silent on Linux, §1) |
+| `system_notifications` | `true` | OS notifications when the window is not being viewed |
+| `update_check`, `reduce_motion`, `tier2_summaries` | `true`, `false`, `true` | Automatic network checks, still animations, Fleet one-line summaries |
+| `default_agent`, `enabled_agents`, `agent_permission_default` | empty, `[]`, `default` | Default agent, agents in use, `bypass` starts in a no-ask mode where available |
+| `agent_config_defaults` | `{}` | Remembered model / effort / mode per agent |
+| `agent_servers`, `connections`, `agent_connections` | `{}` | Launch overrides, provider connections, connection per agent |
+| `oneshot_templates`, `commit_message_prompt` | `{}`, empty | Helper-task command templates, AI commit-message instruction |
+| `mcp_servers`, `connectors` | `{}` | MCP servers, claude.ai connector settings |
+| `claude_ai_connectors` | `true` | Load a Claude account's connectors into Claude threads |
+| `confirm_worktree_delete`, `confirm_quit`, `keep_awake` | `true`, `running`, `working` | Worktree-delete dialog, quit confirmation, keep awake while working |
+| `rail` | all `true` | Rail icons: `explorer`, `search`, `git`, `terminal`, `todos`, `threads`, `fleet`, `chat` |
 | `statusbar_hidden` | `[]` | Items hidden by statusbar right-click |
-| `terminal_font_size`, `terminal_font_family`, `terminal_scrollback`, `terminal_cursor` | `12.5`, empty, `10000`, `block` | Terminal font, scrollback, cursor |
+| `terminal_font_size`, `terminal_font_family`, `terminal_scrollback`, `terminal_cursor`, `terminal_color_scheme` | `12.5`, empty, `10000`, `block`, empty | Terminal font, scrollback, cursor and color scheme |
 | `terminal_shell`, `terminal_shell_args`, `quick_commands` | empty | Shell, its arguments, ▶ commands |
+| `terminal_float_opacity`, `terminal_float_auto_hide`, `terminal_float_geometry` | `1.0`, `false`, `null` | Floating terminal opacity, auto-hide, remembered geometry |
 | `allow_terminal_send` | `false` | Permit `mycodercli terminal send` |
-| `confirm_quit` | `running` | Quit confirmation |
-| `system_notifications`, `sound_done`, `sound_waiting` | `true`, `nyaan`, `nyaan` | OS notices and sounds |
-| `agent_idle_stop_minutes`, `chat.idle_stop_minutes` | `15`, `10` | Idle agent shutdown |
-| `update_check`, `reduce_motion` | `true`, `false` | Update checks, animations |
+| `agent_idle_stop_minutes`, `chat.idle_stop_minutes` | `15`, `10` | Idle agent shutdown (`0` = never) |
+| `chat.directory`, `chat.instructions`, `chat.connectors`, `chat.permission_mode`, `chat.agent` | empty, empty, `false`, empty, empty | Chat folder, extra instructions, claude.ai connectors, starting permission mode, last AI |
+| `work_tabs_position`, `captain_agent` | `top`, unset | Work pane position, Captain appointment |
 
 `Ctrl+K Ctrl+T` opens the theme selector with live preview. Bundled themes: mycoder Dark/Light, Solarized Dark/Light, Gruvbox Dark, Catppuccin Mocha, High Contrast Dark. Custom themes are JSON token overrides in `~/.config/mycoder/themes/`; "Change individual colors" writes `theme_overrides`, and "Save as my theme" creates a theme from current colors. Chat surface colors are optional theme tokens. The UI is English only.
 
@@ -243,7 +263,7 @@ User settings are `~/.config/mycoder/settings.json`; a project's `.mycoder/setti
 | OS notifications don't appear | They fire only when the window is not being viewed; check `system_notifications` |
 | Report a problem | Help → Report a Bug |
 
-Logs are in `~/.local/state/mycoder/logs/` and crash reports in `~/.local/state/mycoder/crashes/` (also via Help → Open Logs Folder). mycoder sends no telemetry; its automatic network activity is the update check and ACP registry refresh, both controlled in **Settings → Behavior & editor**.
+Logs are in `~/.local/state/mycoder/logs/` and crash reports in `~/.local/state/mycoder/crashes/` (also via Help → Open Logs Folder). mycoder sends no telemetry; its automatic network activity is the ACP registry refresh, controlled by `update_check` in **Settings → Behavior & editor** (there is no update path on Linux, so nothing is ever downloaded or installed).
 
 ## 13. Key list
 

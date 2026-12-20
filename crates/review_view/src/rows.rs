@@ -282,7 +282,7 @@ pub fn build_rows(inputs: &RowInputs) -> Vec<Row> {
                 for (position, new_line) in context_lines.into_iter().rev() {
                     let mut extra = Vec::new();
                     attach(&mut extra, NoteSide::New, Some(new_line));
-                    rows.splice(position + 1..position + 1, extra);
+                    rows.splice(position + 1..=position, extra);
                 }
             }
             let Some(hunk) = file.hunks.get(hunk_index) else {
@@ -314,7 +314,7 @@ pub fn build_rows(inputs: &RowInputs) -> Vec<Row> {
                 None => Row::Draft { file: file_index },
             })
             .collect();
-        rows.splice(header + 1..header + 1, orphans);
+        rows.splice(header + 1..=header, orphans);
     }
     rows
 }

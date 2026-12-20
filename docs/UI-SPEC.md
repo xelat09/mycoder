@@ -32,7 +32,7 @@ Theme-independent colors: editor selection `#7d9bd8` at 28%, folder icon `#7d9bd
 - Compact (default): list row 23px, padding 6, UI 12.5px, code 13px. Cozy: 27 / 9 / 13 / 13.5.
 - Density changes list row heights only: Explorer, pickers, search results and Fleet rows.
 - `ui_font_family` / `code_font_family` select UI and code fonts (empty = bundled IBM Plex Sans JP / Guguru Sans Code). `terminal_font_family` falls back to the code font.
-- Fixed dimensions: rail 46, left dock 218, titlebar 32, tab row 34, breadcrumbs 26, statusbar 26, bottom dock 240 (drag 60–900), code gutter 46 plus a 3px git bar, transcript column capped at 820px.
+- Fixed dimensions: rail 46, left dock 218, titlebar 32, tab row 34, breadcrumbs 26, statusbar 26, bottom dock 240 (drag 60–900), code gutter 46 minimum plus a 2.5px git/diff mark. The transcript is not width-capped: it follows the panel width.
 
 ### Themes
 
@@ -75,7 +75,7 @@ Agent status is carried by surfaces and lines, not hue:
 - The rail is always present; project items are 30×30 with a color border and an image, emoji or first-letter icon.
 - The plus button opens Unified open (folders, files and recents).
 - The rail context menu offers color, new window, copy path/branch, new Task from this Task, worktree details, remove and delete; destructive actions require confirmation.
-- Bottom activity icons select threads / Explorer / Search / Git / Todo / Terminal; only the displayed one uses the project color.
+- Bottom activity icons select threads / Explorer / Search / Git / Todo / Fleet / Chat / Terminal (each hideable through `rail` settings); only the displayed one uses the project color.
 - Clicking the rail moves focus there and plain Up/Down cycles projects; Escape returns to the work surface.
 - A red circle counts things needing action; a white dot means unread.
 - The titlebar holds the project chip (name and branch), the `Editor | Fleet | Chat` mode switch, running-thread beacons, a notification bell with the unread thread count, dock toggles and window controls.
@@ -113,7 +113,7 @@ Agent status is carried by surfaces and lines, not hue:
 - Thread tabs carry status dots; the fused band never grows and overflow goes into an all-threads drawer.
 - The transcript uses `⏺` tool steps with collapsed results, collapsed thinking, subagent steps folded under the parent and long user messages collapsed; a message rail appears at three or more user messages, and "Jump to latest" appears while reading back.
 - The composer shows the destination chip (dot plus branch/project), agent/mode/model/effort pills and a send button; attachments are chips in the work gutter's Context section.
-- The 248px work gutter (auto-collapsed below 1080px panel width) holds Todos / Queued / Goal / Threads / Context; answer cards stay above the composer.
+- The 248px work gutter (auto-collapsed below 848px panel width) holds Todos / Queued / Goal / Threads / Context; answer cards stay above the composer.
 - A one-line live digest shows each thread's current state in drawer rows, gutter rows and tab tooltips.
 - Typing `/` at line start shows agent slash commands and repository recipes; typing `@` shows file candidates; `!` as the first character runs a shell command whose output attaches to the next send.
 - Queued prompts can auto-send at turn end, be interrupted and sent, or be steered into the running turn.
@@ -144,7 +144,7 @@ Agent status is carried by surfaces and lines, not hue:
 - Its navigation has five pages in order: **AI Agents**, **Connections**, **Connectors**, **Appearance**, **Behavior & editor**.
 - "Connectors" is both the nav label and the page heading; MCP servers and their filters live on that page, while "MCP servers" remains a search term.
 - A search field above the nav gathers matching rows from the row-based pages in place; list and card pages match by page name.
-- The selected page is view memory only: reopening Settings returns to AI Agents.
+- The selected page is view memory only: closing and reopening Settings returns to the last page, a new window starts on AI Agents, and it is never written to `settings.json`.
 - First-run onboarding is a separate three-step surface (agents, CLI command, folder) that writes `onboarded: true` when finished.
 - Settings rows write user `settings.json` or a project's `.mycoder/settings.json`. Connections, launch methods, permission defaults, shell settings and similar security-sensitive keys are read only from user settings.
 - Manual JSON edits propagate through a short poll; unreadable JSON is never overwritten.

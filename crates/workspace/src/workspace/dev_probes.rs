@@ -146,9 +146,8 @@ impl Workspace {
                     continue; // a day without Codex usage
                 }
                 for turn in 0..count {
-                    let tokens_reported =
-                        !(day == 0 && agent == "Claude Code" && turn == count - 1)
-                            && !(day == 1 && agent == "Codex");
+                    let tokens_reported = !(day == 1 && agent == "Codex"
+                        || day == 0 && agent == "Claude Code" && turn == count - 1);
                     let cost_reported = !(day == 2 && agent == "Claude Code" && turn == 0);
                     let record = storage::TurnUsageRecord {
                         thread_id: format!("probe-{agent}"),

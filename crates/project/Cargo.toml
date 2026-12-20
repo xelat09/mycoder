@@ -2,7 +2,7 @@
 name = "project"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+rust-version.workspace = true
 publish = false
 
 [lib]
@@ -23,3 +23,6 @@ notify.workspace = true
 [dev-dependencies]
 # Keep the built-in commit-message instruction honest against the settings validator (project.rs test).
 settings_core.workspace = true
+
+[lints]
+workspace = true

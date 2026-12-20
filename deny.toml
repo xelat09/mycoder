@@ -1,18 +1,17 @@
 # cargo-deny — machine audit of dependency "license compatibility / provenance / advisories" (M13 release prep).
-# Audits third-party dependencies (permissive + weak copyleft MPL-2.0). Workspace crates are AGPL-3.0-or-later
-# and are covered by private.ignore; scripts/check-license-boundary.sh checks the copyleft boundary instead.
+# Audits third-party dependencies (permissive + weak copyleft MPL-2.0). The workspace crates are private
+# and covered by private.ignore, so their own license metadata is not checked here.
 # All external dependencies come from crates.io (gpui-fast is Apache-2.0); there are no git sources.
 # Run: cargo deny check   (CI: audit-deps job in ci.yml)
 
 [graph]
-# Resolve only shipping targets (avoid false positives from irrelevant platform-specific dependencies)
+# Resolve only the shipping Linux targets (x86_64/aarch64, gnu/musl) to avoid false positives
+# from irrelevant platform-specific dependencies.
 targets = [
-    "aarch64-apple-darwin",
-    "x86_64-apple-darwin",
     "x86_64-unknown-linux-gnu",
     "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-gnu",
     "aarch64-unknown-linux-musl",
-    "x86_64-pc-windows-msvc",
 ]
 
 [licenses]
@@ -40,7 +39,9 @@ expression = "Apache-2.0"
 license-files = [{ path = "LICENSE", hash = 0 }]
 
 [bans]
-# Banning duplicate versions is impractical with a GPUI-sized dependency tree (size is handled in the dev profile)
+# Multiple-versions policy: duplicates are allowed because of the GPUI-sized dependency tree
+# (tree-sitter grammars, platform crates, and transitive deps routinely pin different majors).
+# New duplicates should be justified in review; binary size is handled by the dev/release profiles.
 multiple-versions = "allow"
 wildcards = "allow"
 

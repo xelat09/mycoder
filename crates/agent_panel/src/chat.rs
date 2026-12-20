@@ -964,7 +964,7 @@ impl AgentPanel {
         let names = [
             "Five LP copy drafts",
             "How to split tax-deductible expenses",
-            "Scope of corresponding source under AGPL §13",
+            "Where the release notes live",
             "Pricing comparison chart",
             "English translation of the release notes",
         ];

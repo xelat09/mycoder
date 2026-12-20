@@ -699,7 +699,7 @@ fn main() {
         return;
     }
     // Single-instance breakwater: if a live GUI exists, pass argv over IPC and exit immediately (so the Dock gets no
-    // extra icon, and as insurance against the Turso exclusive lock). This folds the remaining duplicate-launch paths, such as direct
+    // extra icon, and as insurance against the database's exclusive lock). This folds the remaining duplicate-launch paths, such as direct
     // `open -n` and the old `mycodercli` shim (dev builds excluded, see cli.rs).
     if cli::forward_launch_to_running_gui() {
         return;
@@ -736,7 +736,7 @@ fn main() {
         let screenshot_mode =
             cfg!(feature = "screenshot") && std::env::var_os("MYCODER_SCREENSHOT").is_some();
         // The local DB (window sessions, hot exit, threads). One DB shared by all windows.
-        // Capture does not open the DB itself, so it does not compete with the dogfood app for Turso's process-exclusive lock.
+        // Capture does not open the DB itself, so it does not compete with the dogfood app for the database's process-exclusive lock.
         // However, capture isolated by `MYCODER_HOME` sees a different DB, so it may open it (allowing offscreen verification of
         // persistence features such as Chat listing and resume).
         let storage = if screenshot_mode && std::env::var_os("MYCODER_HOME").is_none() {

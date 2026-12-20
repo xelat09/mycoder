@@ -1,0 +1,379 @@
+# loq.toml - file-size limits for mycoder (enforced with `loq`).
+#
+# Limit: 800 lines per Rust source file. Split a file by responsibility when it
+# outgrows the limit.
+#
+# The [[rules]] entries below the "frozen baseline" marker are files that were
+# already over 800 lines when the limit was introduced. Their numbers are
+# FROZEN: a baseline number may only fall (as the file is split), and a file may
+# never be added here. Never raise a limit.
+#
+# Only Rust sources are sized (no default limit), and the scope is defined by
+# `exclude` below rather than .gitignore: a stray .gitignore in a parent
+# directory (e.g. $HOME) must not silently blind the guard.
+
+respect_gitignore = false
+
+# Build output and vendored/fixture trees are not our source.
+exclude = [
+  "target/**",
+  "**/target/**",
+  "vendor/**",
+  "**/vendor/**",
+  "**/fixtures/**",
+]
+
+# General limit for every Rust source file.
+[[rules]]
+path = "**/*.rs"
+max_lines = 800
+
+# --- frozen baseline: existing violations, limit = line count at freeze time ---
+
+[[rules]]
+path = "crates/acp_client/src/acp_client.rs"
+max_lines = 9244
+
+[[rules]]
+path = "crates/acp_client/src/connections.rs"
+max_lines = 1064
+
+[[rules]]
+path = "crates/acp_client/src/custom.rs"
+max_lines = 1170
+
+[[rules]]
+path = "crates/acp_client/src/deploy.rs"
+max_lines = 1297
+
+[[rules]]
+path = "crates/acp_client/src/mcp.rs"
+max_lines = 901
+
+[[rules]]
+path = "crates/acp_client/src/readiness.rs"
+max_lines = 1018
+
+[[rules]]
+path = "crates/acp_client/src/setup.rs"
+max_lines = 813
+
+[[rules]]
+path = "crates/agent_panel/src/acp_events.rs"
+max_lines = 985
+
+[[rules]]
+path = "crates/agent_panel/src/cards.rs"
+max_lines = 1463
+
+[[rules]]
+path = "crates/agent_panel/src/chat.rs"
+max_lines = 1940
+
+[[rules]]
+path = "crates/agent_panel/src/composer.rs"
+max_lines = 861
+
+[[rules]]
+path = "crates/agent_panel/src/history.rs"
+max_lines = 1058
+
+[[rules]]
+path = "crates/agent_panel/src/panel_core.rs"
+max_lines = 1359
+
+[[rules]]
+path = "crates/agent_panel/src/pills.rs"
+max_lines = 1160
+
+[[rules]]
+path = "crates/agent_panel/src/session.rs"
+max_lines = 864
+
+[[rules]]
+path = "crates/agent_panel/src/shell.rs"
+max_lines = 1599
+
+[[rules]]
+path = "crates/agent_panel/src/tests.rs"
+max_lines = 6357
+
+[[rules]]
+path = "crates/agent_panel/src/thread.rs"
+max_lines = 858
+
+[[rules]]
+path = "crates/agent_panel/src/transcript_view.rs"
+max_lines = 1950
+
+[[rules]]
+path = "crates/agent_panel/src/usage.rs"
+max_lines = 1436
+
+[[rules]]
+path = "crates/agent_skills/src/agent_skills.rs"
+max_lines = 819
+
+[[rules]]
+path = "crates/editor_core/src/editor_core.rs"
+max_lines = 2607
+
+[[rules]]
+path = "crates/editor_view/src/editor_view.rs"
+max_lines = 4755
+
+[[rules]]
+path = "crates/git_service/src/lib.rs"
+max_lines = 1179
+
+[[rules]]
+path = "crates/git_ui/src/lib.rs"
+max_lines = 2026
+
+[[rules]]
+path = "crates/git_ui/src/view/changes.rs"
+max_lines = 1479
+
+[[rules]]
+path = "crates/git_ui/src/view/diff.rs"
+max_lines = 1418
+
+[[rules]]
+path = "crates/git_ui/src/view/history.rs"
+max_lines = 840
+
+[[rules]]
+path = "crates/git_ui/src/view/mod.rs"
+max_lines = 1293
+
+[[rules]]
+path = "crates/host/src/host.rs"
+max_lines = 1938
+
+[[rules]]
+path = "crates/keymap_core/src/keymap_core.rs"
+max_lines = 1428
+
+[[rules]]
+path = "crates/lang/src/lang.rs"
+max_lines = 2042
+
+[[rules]]
+path = "crates/lang/src/lsp.rs"
+max_lines = 1344
+
+[[rules]]
+path = "crates/markdown/src/markdown.rs"
+max_lines = 1068
+
+[[rules]]
+path = "crates/mycoder/src/fleet.rs"
+max_lines = 1234
+
+[[rules]]
+path = "crates/mycoder/src/main.rs"
+max_lines = 1992
+
+[[rules]]
+path = "crates/mycoder/src/mcp.rs"
+max_lines = 948
+
+[[rules]]
+path = "crates/paths/src/paths.rs"
+max_lines = 900
+
+[[rules]]
+path = "crates/project/src/project.rs"
+max_lines = 6818
+
+[[rules]]
+path = "crates/project/src/review.rs"
+max_lines = 2046
+
+[[rules]]
+path = "crates/review_view/src/annotations.rs"
+max_lines = 1356
+
+[[rules]]
+path = "crates/review_view/src/review_view.rs"
+max_lines = 3138
+
+[[rules]]
+path = "crates/search_ui/src/lib.rs"
+max_lines = 822
+
+[[rules]]
+path = "crates/settings_core/src/settings_core.rs"
+max_lines = 2701
+
+[[rules]]
+path = "crates/settings/src/agents_page.rs"
+max_lines = 2068
+
+[[rules]]
+path = "crates/settings/src/connections.rs"
+max_lines = 1381
+
+[[rules]]
+path = "crates/settings/src/connectors_page.rs"
+max_lines = 912
+
+[[rules]]
+path = "crates/settings/src/settings.rs"
+max_lines = 5746
+
+[[rules]]
+path = "crates/settings/src/theme_colors.rs"
+max_lines = 1385
+
+[[rules]]
+path = "crates/storage/src/storage.rs"
+max_lines = 5294
+
+[[rules]]
+path = "crates/terminal_view/src/dock.rs"
+max_lines = 1771
+
+[[rules]]
+path = "crates/terminal_view/src/search.rs"
+max_lines = 1017
+
+[[rules]]
+path = "crates/terminal_view/src/terminal_view.rs"
+max_lines = 3563
+
+[[rules]]
+path = "crates/theme_core/src/theme_core.rs"
+max_lines = 1219
+
+[[rules]]
+path = "crates/ui/src/ui.rs"
+max_lines = 987
+
+[[rules]]
+path = "crates/workspace/src/workspace/captain_proposals.rs"
+max_lines = 3287
+
+[[rules]]
+path = "crates/workspace/src/workspace/captain_recommendations.rs"
+max_lines = 924
+
+[[rules]]
+path = "crates/workspace/src/workspace/captain.rs"
+max_lines = 978
+
+[[rules]]
+path = "crates/workspace/src/workspace/chat_view.rs"
+max_lines = 1726
+
+[[rules]]
+path = "crates/workspace/src/workspace/chrome.rs"
+max_lines = 3064
+
+[[rules]]
+path = "crates/workspace/src/workspace/cleanup.rs"
+max_lines = 913
+
+[[rules]]
+path = "crates/workspace/src/workspace/conflicts.rs"
+max_lines = 1929
+
+[[rules]]
+path = "crates/workspace/src/workspace/control_ipc.rs"
+max_lines = 1847
+
+[[rules]]
+path = "crates/workspace/src/workspace/control_view.rs"
+max_lines = 1186
+
+[[rules]]
+path = "crates/workspace/src/workspace/dev_probes.rs"
+max_lines = 2015
+
+[[rules]]
+path = "crates/workspace/src/workspace/editor_area/diagnostics.rs"
+max_lines = 1000
+
+[[rules]]
+path = "crates/workspace/src/workspace/editor_area/language.rs"
+max_lines = 1343
+
+[[rules]]
+path = "crates/workspace/src/workspace/editor_area/tabs.rs"
+max_lines = 836
+
+[[rules]]
+path = "crates/workspace/src/workspace/explorer_controller.rs"
+max_lines = 2416
+
+[[rules]]
+path = "crates/workspace/src/workspace/explorer_view.rs"
+max_lines = 1556
+
+[[rules]]
+path = "crates/workspace/src/workspace/fleet_sidebar.rs"
+max_lines = 2409
+
+[[rules]]
+path = "crates/workspace/src/workspace/fleet_stage.rs"
+max_lines = 1413
+
+[[rules]]
+path = "crates/workspace/src/workspace/fleet_view.rs"
+max_lines = 3585
+
+[[rules]]
+path = "crates/workspace/src/workspace/git_controller.rs"
+max_lines = 2418
+
+[[rules]]
+path = "crates/workspace/src/workspace/herd_view.rs"
+max_lines = 1353
+
+[[rules]]
+path = "crates/workspace/src/workspace/history_view.rs"
+max_lines = 1409
+
+[[rules]]
+path = "crates/workspace/src/workspace/notifications.rs"
+max_lines = 990
+
+[[rules]]
+path = "crates/workspace/src/workspace/overlays.rs"
+max_lines = 1616
+
+[[rules]]
+path = "crates/workspace/src/workspace/project_session.rs"
+max_lines = 1620
+
+[[rules]]
+path = "crates/workspace/src/workspace/rail.rs"
+max_lines = 897
+
+[[rules]]
+path = "crates/workspace/src/workspace.rs"
+max_lines = 6128
+
+[[rules]]
+path = "crates/workspace/src/workspace/task_creation.rs"
+max_lines = 1472
+
+[[rules]]
+path = "crates/workspace/src/workspace/terminal_float.rs"
+max_lines = 890
+
+[[rules]]
+path = "crates/workspace/src/workspace/text_tools.rs"
+max_lines = 2509
+
+[[rules]]
+path = "crates/workspace/src/workspace/tool_modal.rs"
+max_lines = 2019
+
+[[rules]]
+path = "crates/workspace/src/workspace/tools_launcher.rs"
+max_lines = 1317
+
+[[rules]]
+path = "crates/workspace/src/workspace/usage_view.rs"
+max_lines = 1020

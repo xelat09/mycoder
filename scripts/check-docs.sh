@@ -12,6 +12,8 @@
 #   4. DELETED  - machinery that was removed must stay removed and unreferenced
 #                 from .github/ and docs/. (scripts/ is NOT scanned: this guard
 #                 itself contains those names as literals.)
+#   5. AGENTS   - AGENTS.md must exist and must not be the Chat-mode prompt that
+#                 older mycoder builds wrote over it.
 #
 # Prints one line per finding plus a summary; exits 1 if there is any finding.
 # Needs only POSIX sh, python3 and coreutils.
@@ -203,6 +205,24 @@ for scan_dir in [".github", "docs"]:
                     if needle in line:
                         add("DELETED", path, lineno,
                             'references removed "%s"' % needle, key=needle)
+
+# ---------------------------------------------------------------------------
+# 5. AGENTS.md - the agent guide must stay the agent guide.
+#    Older mycoder builds wrote their Chat-mode prompt into the AGENTS.md of the
+#    chat folder on every send, and this repository was once used as a chat
+#    folder. That writer is gone (chat_core::preset), but the file must not
+#    come back.
+# ---------------------------------------------------------------------------
+AGENTS_BANNED = [
+    "Managed by mycoder Chat mode",
+    "# mycoder Chat mode",
+    "You are the assistant in the Chat mode of mycoder",
+]
+agents_md = os.path.join(root, "AGENTS.md")
+if read_lines(agents_md) is None:
+    add("AGENTS", agents_md, None, "file is missing")
+else:
+    scan_strings(agents_md, AGENTS_BANNED, kind="AGENTS")
 
 # ---------------------------------------------------------------------------
 # Report.

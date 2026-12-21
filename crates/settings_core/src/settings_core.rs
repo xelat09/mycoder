@@ -600,9 +600,10 @@ pub struct Settings {
     /// (see `USER_ONLY_KEYS`) because the value is arbitrary shell code.
     pub oneshot_templates: BTreeMap<String, String>,
     /// Instruction for the ✨ AI commit message (git panel). Empty = the built-in instruction
-    /// (Conventional Commits 1.0.0, lives in the `project` crate). Must be one line without
-    /// double quotes, `$` or backticks (it is embedded in a shell command as the template's
-    /// `{prompt}`); invalid values are ignored at load ([`validate_commit_message_prompt`]).
+    /// (Conventional Commits 1.0.0, lives in the `project` crate). It reaches the helper CLI as
+    /// an environment value (the template's `{prompt}` expands `${MYCODER_ONESHOT_PROMPT}`), so any
+    /// text is accepted except NUL; invalid values are ignored at load
+    /// ([`validate_commit_message_prompt`]).
     /// Read only from user settings (see `USER_ONLY_KEYS`) because it is injected into agent
     /// instructions (a cloned repository must not be able to steer them).
     pub commit_message_prompt: String,
@@ -1039,6 +1040,20 @@ impl SettingsStore {
             eprintln!("not reading {error} (using the built-in commit message instruction)");
             settings.commit_message_prompt = String::new();
         }
+        // A template that cannot run (empty, multiline, missing {prompt}/{excerpt}) is ignored at
+        // load too, not only when it is saved through the UI: a hand-edited settings.json must not
+        // silently run the CLI with no instruction.
+        settings.oneshot_templates.retain(|agent_id, template| {
+            match validate_oneshot_template(template) {
+                Ok(()) => true,
+                Err(error) => {
+                    eprintln!(
+                        "not reading {error} (agent {agent_id}, using the built-in template)"
+                    );
+                    false
+                }
+            }
+        });
         Ok(SettingsStore {
             merged,
             settings,
@@ -1424,7 +1439,9 @@ pub fn persist_agent_server(
 }
 
 /// Check a user-supplied one-shot template before saving it. The script is run through `sh -c`, so it
-/// must be one line and must consume the prompt and the input file; `{out}` is optional.
+/// must be one line and must consume the prompt and the input file; `{out}` is optional. `{prompt}`
+/// is replaced by `${MYCODER_ONESHOT_PROMPT}` (the instruction is passed as an environment value,
+/// never as script text; quote it as `"{prompt}"`), `{excerpt}` by the input file path.
 pub fn validate_oneshot_template(template: &str) -> std::result::Result<(), String> {
     if template.trim().is_empty() {
         return Err("oneshot_templates: template is empty".to_string());
@@ -1443,16 +1460,14 @@ pub fn validate_oneshot_template(template: &str) -> std::result::Result<(), Stri
     Ok(())
 }
 
-/// Check a user-supplied `commit_message_prompt` before use. The prompt is embedded as a one-shot
-/// template's `{prompt}`, which sits inside a double-quoted `sh -c` string, so it must be one line
-/// without double quotes, `$` or backticks. Empty is allowed (= the built-in instruction).
+/// Check a user-supplied `commit_message_prompt` before use. The instruction is passed to the
+/// one-shot CLI as an environment value (`MYCODER_ONESHOT_PROMPT`), so quotes, `$`, backticks and
+/// newlines are harmless data; only NUL is impossible. Empty is allowed (= the built-in
+/// instruction).
 pub fn validate_commit_message_prompt(prompt: &str) -> std::result::Result<(), String> {
-    if prompt
-        .chars()
-        .any(|character| matches!(character, '"' | '$' | '`' | '\n' | '\r' | '\0'))
-    {
+    if prompt.contains('\0') {
         return Err(
-            "commit_message_prompt: must be one line without double quotes, $ or backticks (it is embedded in a shell command)"
+            "commit_message_prompt: must not contain NUL (it is passed as an environment value)"
                 .to_string(),
         );
     }
@@ -2411,29 +2426,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The `commit_message_prompt` setting: validation rejects what the shell could not carry, a
-    /// custom instruction survives the merge, and an invalid (hand-edited) one falls back to the
-    /// built-in instead of producing a broken command or unreadable settings.
+    /// The `commit_message_prompt` setting: it is passed as an environment value, so only NUL is
+    /// rejected; a custom instruction survives the merge and an impossible (hand-edited) one falls
+    /// back to the built-in instead of unreadable settings.
     #[test]
     fn commit_message_prompt_is_validated_and_falls_back() {
         validate_commit_message_prompt("").expect("empty = built-in instruction");
         validate_commit_message_prompt("Follow Conventional Commits 1.0.0 (title only)")
             .expect("plain instruction");
+        validate_commit_message_prompt("say \"hi\" $HOME `id`\nline two")
+            .expect("env values carry quotes, $, backticks and newlines as data");
         assert!(
-            validate_commit_message_prompt("say \"hi\"").is_err(),
-            "double quotes would break the double-quoted sh -c string"
-        );
-        assert!(
-            validate_commit_message_prompt("use $HOME").is_err(),
-            "$ would expand in the shell"
-        );
-        assert!(
-            validate_commit_message_prompt("run `rm -rf /`").is_err(),
-            "backticks would run a command"
-        );
-        assert!(
-            validate_commit_message_prompt("line one\nline two").is_err(),
-            "the one-shot template is a single shell line"
+            validate_commit_message_prompt("nul \0 here").is_err(),
+            "an environment value cannot contain NUL"
         );
 
         // A custom instruction is read from the user layer (the built-in lives in the project crate).
@@ -2447,14 +2452,42 @@ mod tests {
             "Write a KARASHI style commit note: title only"
         );
 
-        // An invalid hand-edited value is ignored (falls back to empty = built-in), not fatal.
+        // A hand-edited value that cannot be passed falls back to empty (= built-in), not fatal.
         let store = SettingsStore::from_json_layers(&[
             DEFAULT_SETTINGS_JSON,
-            r#"{ "theme": "mycoder-light", "commit_message_prompt": "echo \"pwned\" first" }"#,
+            r#"{ "theme": "mycoder-light", "commit_message_prompt": "nul \u0000 here" }"#,
         ])
         .expect("merge keeps other settings readable");
         assert_eq!(store.settings().commit_message_prompt, "");
         assert_eq!(store.settings().theme, "mycoder-light");
+    }
+
+    /// A hand-edited `oneshot_templates` entry that cannot run is dropped at load (the built-in
+    /// template is used instead), while a valid override survives.
+    #[test]
+    fn invalid_oneshot_templates_are_dropped_at_load() {
+        let store = SettingsStore::from_json_layers(&[
+            DEFAULT_SETTINGS_JSON,
+            r#"{
+                "oneshot_templates": {
+                    "claude": "claude -p \"{prompt}\" < {excerpt}",
+                    "codex": "echo hi",
+                    "opencode": "opencode run \"{prompt}\" < {excerpt}\nrm -rf /"
+                }
+            }"#,
+        ])
+        .expect("merge");
+        assert_eq!(
+            store
+                .settings()
+                .oneshot_templates
+                .get("claude")
+                .map(String::as_str),
+            Some("claude -p \"{prompt}\" < {excerpt}"),
+            "a valid override is kept"
+        );
+        assert!(!store.settings().oneshot_templates.contains_key("codex"));
+        assert!(!store.settings().oneshot_templates.contains_key("opencode"));
     }
 
     /// When a writer touches a settings.json broken by a manual edit (trailing comma, comment, array),

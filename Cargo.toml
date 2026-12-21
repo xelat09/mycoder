@@ -93,12 +93,12 @@ async-io = "2"
 # default-features off drops the codec zoo (EXR/DNG/DDS/…, +2 MB) — we only decode screenshots and
 # images pasted into the composer (png/jpeg/webp/gif/bmp).
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp"] }
-# Send images pasted into the composer as ACP image blocks (base64). Shares the version already locked in the dependency tree.
-base64 = "0.22"
+# Send images pasted into the composer as ACP image blocks (base64).
+base64 = "0.23"
 # Verify archives of agents downloaded from the registry against the registry's sha256 (issue #38 H2-b,
-# `acp_client::deploy`). RustCrypto implementation (MIT OR Apache-2.0), sharing the version already locked in the tree.
+# `acp_client::deploy`). RustCrypto implementation (MIT OR Apache-2.0).
 # Since this validates executables downloaded from outside before running them, use this instead of a hand-written implementation.
-sha2 = "0.10"
+sha2 = "0.11"
 # ⌘. quick tools (workspace): JWT signing/verification for all twelve JOSE algorithms
 # (HS256/384/512, RS256/384/512, ES256/384, PS256/384/512, EdDSA) — jwt.io-debugger parity.
 # `rust_crypto` is the RustCrypto provider (rsa/p256/p384/ed25519-dalek, the same family as
@@ -112,12 +112,13 @@ percent-encoding = "2"
 # ⌘. quick tools (workspace): UUID generation (v4 random, v7 time-ordered). Already locked in the
 # dependency tree (transitive); declared directly so the tool does not lean on a transitive one.
 uuid = { version = "1", default-features = false, features = ["std", "v4", "v7"] }
-# ⌘. quick tools (workspace): epoch/Unix timestamp conversion and formatting. Pure Rust,
-# already locked in the dependency tree. `clock` = Utc::now + Local timezone; no serde/oldtime.
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+# ⌘. quick tools (workspace): epoch/date conversion with DST-correct local time. Already in
+# the dependency tree (gpui-fast). `tz-system` reads the OS time zone, `tzdb-zoneinfo` the
+# IANA database; no bundled tzdb (Linux only), no serde.
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 # Shared by acp_client/agent_panel (atomic writes and temporary files) and editor_view (display width).
 tempfile = "3"
-unicode-width = "0.1"
+unicode-width = "0.2"
 # M8 integrated terminal. Uses the public crates.io API.
 alacritty_terminal = "0.26"
 # Needed to wrap the terminal PTY (alacritty_terminal's EventedReadWrite takes a polling type).

@@ -314,7 +314,7 @@ max_lines = 898
 
 [[rules]]
 path = "crates/workspace/src/workspace/text_tools.rs"
-max_lines = 2509
+max_lines = 2498
 
 [[rules]]
 path = "crates/workspace/src/workspace/tool_modal.rs"

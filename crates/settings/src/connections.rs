@@ -1,32 +1,19 @@
-//! Settings › **Connections** (issue #38 H3): endpoints agents use to call model APIs, and the credentials for those contracts.
+//! Settings › **Connections** (issue #38 H3): endpoints agents use to call model APIs.
 //!
 //! - A connection = a template (GLM Coding Plan, Kimi Code, DeepSeek API, …) + name + format (Anthropic-compatible /
 //!   OpenAI-compatible) + base URL. Written to `connections.<id>` in settings.json (**user layer only**)
-//! - **Keys go in the OS keychain** (`acp_client::connections::secrets`), never in settings.json.
-//!   The only way to enter one is "Paste from clipboard"; the UI never shows the key (only its last 4 characters and length).
+//! - **No keys are stored here** (or anywhere in mycoder): an agent CLI that needs one uses its own environment/login.
 //! - Choose a connection per agent (`agent_connections.<agent id>`). Only agents that know how to receive one
 //!   (Claude Code, OpenCode, DeepSeek Harness) are listed; unsupported connections are omitted with a reason.
-//! - The UI states that connections are **not passed to remote agents (those started over SSH)**, so keys never leave the local machine.
+//! - The UI states that connections are **not passed to remote agents (those started over SSH)**.
 //!
 //! Takes effect from the next session started (running threads are unaffected, same as switching accounts).
-//! Keychain reads and writes can block on a permission dialog, so they are always done on a background thread.
 
 use super::*;
 use acp_client::connections::{self as conn, Harness, Preset, Protocol, Refusal};
 use gpui::Focusable as _;
 
-/// Whether each connection has a key (read in the background by [`SettingsView::refresh_connection_keys`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum KeyState {
-    Present,
-    Missing,
-    /// The keychain is not yet supported on this OS (Linux).
-    Unavailable,
-    /// Could not be retrieved (with the keychain's reason).
-    Failed(SharedString),
-}
-
-/// Dialog for adding / editing a connection. Holds a key, so it does not derive `Debug`.
+/// Dialog for adding / editing a connection.
 pub(crate) struct ConnectionEditor {
     /// The id of the connection being edited (`None` = adding a new one).
     pub(crate) editing: Option<String>,
@@ -35,10 +22,6 @@ pub(crate) struct ConnectionEditor {
     pub(crate) protocol: Protocol,
     pub(crate) name: Entity<EditorView>,
     pub(crate) base_url: Entity<EditorView>,
-    /// The pasted key (never shown in the UI). `None` = nothing pasted (keep the current key when editing).
-    pub(crate) pasted_key: Option<String>,
-    /// Currently writing to the keychain (prevents repeated clicks).
-    pub(crate) saving: bool,
     pub(crate) error: Option<SharedString>,
 }
 
@@ -75,7 +58,6 @@ pub fn refusal_text(refusal: Refusal) -> String {
         Refusal::OnlyDeepSeek => i18n::t!("settings.connection_refusal_only_deepseek"),
         Refusal::NotAnOpenCodeProvider => i18n::t!("settings.connection_refusal_opencode"),
         Refusal::CustomUrlForOpenCode => i18n::t!("settings.connection_refusal_opencode_url"),
-        Refusal::MissingKey => i18n::t!("settings.connection_refusal_missing_key"),
     }
 }
 
@@ -96,23 +78,6 @@ fn preset_label(preset: &Preset) -> String {
         }
         None => i18n::t!("settings.connection_preset_anthropic_compatible"),
     }
-}
-
-/// How a key is displayed (only its last 4 characters and length).
-fn masked_key(key: &str) -> String {
-    let tail: String = key
-        .chars()
-        .rev()
-        .take(4)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect();
-    i18n::t!(
-        "settings.connection_key_pasted",
-        "tail" => tail,
-        "length" => key.chars().count()
-    )
 }
 
 /// The id for a new connection (the template id, with `-2`, `-3`, … if it collides).

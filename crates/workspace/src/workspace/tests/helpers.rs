@@ -246,11 +246,7 @@ pub(super) fn terminal_key_fixture(
     ));
     std::fs::create_dir_all(&root).unwrap();
     let settings_path = root.join("settings.json");
-    std::fs::write(
-        &settings_path,
-        r#"{"onboarded":true,"agent_prewarm":false}"#,
-    )
-    .unwrap();
+    std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
     cx.update(|cx| {
         settings::init(Some(settings_path), None, cx);
         let bindings = keymap_core::load_bindings(&keymap_core::default_keymap_json(platform), cx)
@@ -302,7 +298,7 @@ pub(super) fn chat_workspace<'a>(
     std::fs::write(
         &settings_path,
         serde_json::json!({
-            "onboarded": true,
+
             "agent_prewarm": false,
             "chat": { "directory": root.join("chats") },
         })
@@ -339,7 +335,7 @@ pub(super) fn captain_test_home(label: &str) -> (PathBuf, PathBuf) {
     let settings_path = root.join("settings.json");
     std::fs::write(
         &settings_path,
-        r#"{"onboarded":true,"agent_prewarm":false,"captain_agent":"Claude Code",
+        r#"{"agent_prewarm":false,"captain_agent":"Claude Code",
             "tier2_summaries":false,"agent_auto_name":false,
             "agent_servers":{"claude":{"type":"custom","command":"/nonexistent/mycoder-test-agent"}}}"#,
     )

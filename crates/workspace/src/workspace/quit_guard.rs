@@ -513,7 +513,7 @@ mod tests {
         let settings_path = root.join("settings.json");
         std::fs::write(
             &settings_path,
-            format!(r#"{{"onboarded":true,"agent_prewarm":false{extra}}}"#),
+            format!(r#"{{"agent_prewarm":false{extra}}}"#),
         )
         .unwrap();
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
@@ -612,11 +612,7 @@ mod tests {
             std::fs::create_dir_all(project).unwrap();
         }
         let settings_path = root.join("settings.json");
-        std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .unwrap();
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
         let running = cx.add_window(|_window, cx| {
             Workspace::new(vec![projects[0].clone()], Theme::dark(), None, cx)

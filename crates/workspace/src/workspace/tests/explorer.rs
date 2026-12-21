@@ -13,7 +13,7 @@ fn explorer_cmd_z_undoes_file_operations_only_with_explorer_focus(cx: &mut gpui:
     std::fs::create_dir_all(&project).expect("Temporary project");
     std::fs::write(project.join("a.txt"), "a\n").expect("a.txt");
     let settings_path = root.join("settings.json");
-    std::fs::write(&settings_path, r#"{"onboarded":true}"#).expect("settings");
+    std::fs::write(&settings_path, r#"{}"#).expect("settings");
     cx.update(|cx| {
         settings::init(Some(settings_path), None, cx);
         let bindings = keymap_core::load_bindings(keymap_core::DEFAULT_KEYMAP_JSON, cx)
@@ -125,7 +125,7 @@ fn explorer_clicks_take_focus_but_file_rows_hand_it_to_the_editor(cx: &mut gpui:
     std::fs::create_dir_all(&project).expect("Temporary project");
     std::fs::write(project.join("a.txt"), "a\n").expect("a.txt");
     let settings_path = root.join("settings.json");
-    std::fs::write(&settings_path, r#"{"onboarded":true}"#).expect("settings");
+    std::fs::write(&settings_path, r#"{}"#).expect("settings");
     cx.update(|cx| settings::init(Some(settings_path), None, cx));
     let (workspace, cx) = cx.add_window_view(|_window, cx| {
         Workspace::new(vec![project.clone()], Theme::dark(), None, cx)

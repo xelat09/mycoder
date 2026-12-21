@@ -30,15 +30,6 @@ impl Workspace {
                 self.queue_shell_effect(ShellEffect::OpenFontPicker(key));
                 cx.notify();
             }
-            settings::SettingsViewEvent::OnboardingCompleted => {
-                self.chrome.show_settings = false;
-                self.queue_shell_effect(ShellEffect::OpenFirstThread);
-                self.celebrate_confetti(cx);
-                cx.notify();
-            }
-            settings::SettingsViewEvent::PickProjectFolder => {
-                self.add_project_via_dialog(cx);
-            }
             settings::SettingsViewEvent::SelectTheme(source) => match Theme::load(source) {
                 Ok(theme) => {
                     let name = theme.name.to_string();
@@ -51,18 +42,15 @@ impl Workspace {
                 }
                 Err(error) => eprintln!("could not read theme: {error:#}"),
             },
-            settings::SettingsViewEvent::PreviewSound { key, value } => {
-                // Play the sound on click. `"off"` goes through the same path (sound::play is silent).
-                let cue = match *key {
-                    "sound_waiting" => agent_panel::sound::Cue::Waiting,
-                    _ => agent_panel::sound::Cue::Done,
-                };
-                agent_panel::sound::play(cue, value, settings::get(cx).sound_volume);
-            }
             settings::SettingsViewEvent::OpenSettingsJson => {
                 // A subscription has no Window, so send it at the end of the effect cycle (queued
                 // shell effects).
                 self.queue_shell_effect(ShellEffect::OpenSettingsJson);
+                cx.notify();
+            }
+            settings::SettingsViewEvent::Close => {
+                // Esc on the Settings surface (the view has no way to hide itself).
+                self.chrome.show_settings = false;
                 cx.notify();
             }
             settings::SettingsViewEvent::SaveFailed(message) => {
@@ -487,10 +475,8 @@ impl Workspace {
                         .group_hover(id, |style| style.text_color(theme.fg0)),
                 )
         };
-        let controls = div()
-            .flex()
-            .items_center()
-            .h_full()
+        let frame = div().flex().items_center().h_full();
+        let controls = frame
             .child(button("window-minimize", "icons/minus.svg").on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|_this, _, window, _cx| window.minimize_window()),
@@ -516,13 +502,9 @@ impl Workspace {
         controls
     }
 
-    /// **Mode switch** (left of the titlebar, right next to the project pill, FLEET §3.0).
-    /// "Which surface am I on" belongs next to "which project", so replace the settings-looking
-    /// toggle in the top right with an `Editor | Fleet` segment here.
-    /// The pending-confirmation count is shown in the rail and statusbar regardless of mode
-    /// (UI-SPEC §8).
-    /// Titlebar mode switch `Editor | Fleet | Chat`. The three are mutually exclusive and **go to
-    /// the surface you press** (pressing the current surface does nothing).
+    /// **Mode switch** `Editor | Fleet | Chat` (left of the titlebar, next to the project pill,
+    /// FLEET §3.0): the three are mutually exclusive and go to the surface you press. The
+    /// pending-confirmation count is shown in the rail and statusbar regardless of mode.
     pub(crate) fn render_mode_switch(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme.clone();
         let chat = self.chat_mode();
@@ -863,7 +845,7 @@ impl Workspace {
                                 style.text_color(theme.fg0)
                             }),
                     )
-                    .tooltip(Tooltip::text(i18n::t!("tabs.agents"), theme.clone())),
+                    .tooltip(Tooltip::text(i18n::t!("tabs.threads"), theme.clone())),
             )
             .on_mouse_down(
                 MouseButton::Left,
@@ -2037,75 +2019,6 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// Drop celebratory confetti (automatically stops after ~2.2s).
-    pub(crate) fn celebrate_confetti(&mut self, cx: &mut Context<Self>) {
-        self.chrome.confetti = true;
-        cx.notify();
-        cx.spawn(async move |workspace, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(2200))
-                .await;
-            let _ = workspace.update(cx, |workspace, cx| {
-                workspace.chrome.confetti = false;
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// Celebratory confetti overlay (colored paper falls across the screen only while `confetti`
-    /// is true). Each particle falls with a same-scale `with_animation` (delta² gravity) plus a
-    /// trailing fade. Positions are relative, so they don't depend on the window.
-    pub(crate) fn render_confetti(&self, _cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        if !self.chrome.confetti {
-            return None;
-        }
-        let palette = [
-            self.accent(),
-            self.theme.ok,
-            self.theme.warn,
-            self.theme.err,
-            project_color(1),
-            project_color(3),
-            project_color(5),
-        ];
-        let mut overlay = div().absolute().top_0().left_0().size_full();
-        for i in 0..48usize {
-            let Some(color) = palette.get(i % palette.len()).copied() else {
-                continue;
-            };
-            let x = (i as f32 * 0.618_034) % 1.0; // scatter horizontally by the golden ratio
-            let phase = i as f32;
-            let wide = i % 2 == 0;
-            let particle = div()
-                .absolute()
-                .w(px(if wide { 7. } else { 5. }))
-                .h(px(if i % 3 == 0 { 10. } else { 6. }))
-                .rounded(px(2.))
-                .bg(color)
-                .with_animation(
-                    ("confetti", i),
-                    Animation::new(std::time::Duration::from_millis(1900)),
-                    move |element, delta| {
-                        // Vary fall speed and starting height per particle (deterministic pseudo-
-                        // random) so they scatter instead of forming a band.
-                        let speed = 0.65 + ((i * 37) % 100) as f32 / 100.0 * 0.7; // 0.65..1.35
-                        let start_y = -0.2 - ((i * 53) % 100) as f32 / 100.0 * 0.25;
-                        let t = (delta * speed).min(1.0);
-                        let fall = start_y + (1.25 - start_y) * t * t; // top to bottom (accelerating)
-                        let sway = (t * 9.0 + phase).sin() * 0.03; // side-to-side sway
-                        let opacity = (1.0 - ((t - 0.8) / 0.2).max(0.0)).clamp(0.0, 1.0);
-                        element
-                            .left(gpui::relative((x + sway).clamp(0.0, 1.0)))
-                            .top(gpui::relative(fall))
-                            .opacity(opacity)
-                    },
-                );
-            overlay = overlay.child(particle);
-        }
-        Some(overlay.into_any_element())
-    }
-
     /// Run a given command in a new terminal tab, then drop to the login shell when it finishes
     /// (for login / installation). Authentication for each CLI is assumed to be local, so run in a
     /// **local shell**. The tab name is `title` (e.g. "Install Codex"); inside it also show
@@ -2144,13 +2057,8 @@ impl Workspace {
             // Settings home (opened/closed with the rail's ⚙). First section = Agents.
             let view = self.chrome.settings_view.clone();
             let accent = self.accent();
-            // Current folder to show in step ③ of onboarding.
-            let folder = self
-                .active_slot()
-                .map(|slot| slot.worktree.root().to_path_buf());
             view.update(cx, |view, _| {
                 view.set_visuals(self.theme.clone(), self.theme_base.clone(), accent);
-                view.set_onboarding_folder(folder);
             });
             let body = div().flex_1().min_h_0().child(view);
             // If the permanent Agents tab is selected, show the tab row even with zero files.
@@ -2175,9 +2083,9 @@ impl Workspace {
         } else if self.active_session().editor_area.tabs.is_empty()
             && !self.active_session().agent_active
         {
-            // First-launch onboarding (M13): the first four steps with key badges, so a user can
-            // get started in ten minutes. While the permanent Agents tab is selected, show the tab
-            // row + Agent panel instead of onboarding.
+            // First-launch hints (M13): the first steps with key badges, so a user can get
+            // started in ten minutes. While the permanent Agents tab is selected, show the tab
+            // row + Agent panel instead.
             let hint = |key: String, text: String| {
                 div()
                     .flex()
@@ -2611,83 +2519,6 @@ impl Workspace {
                         .child(SharedString::from(i18n::t!("crash.notice"))),
                 )
             })
-            // Auto-update chip (M13): a new version exists → click to update (progress bar) → click
-            // to restart.
-            .when_some(self.updater.status.clone(), |element, (info, state)| {
-                // (text, click action, progress bar fill)
-                let (label, click, progress) = match state {
-                    UpdateState::Available => (
-                        match &info.action {
-                            updater::UpdateAction::InstallDmg { .. } => {
-                                i18n::t!("update.available", "version" => info.version.clone())
-                            }
-                            // On Windows (for now), clicking only opens the Release page, so say
-                            // "Get" rather than claiming "Update" (WINDOWS-PORT §W6).
-                            updater::UpdateAction::OpenReleasePage { .. } => {
-                                i18n::t!("update.get", "version" => info.version.clone())
-                            }
-                        },
-                        Some(UpdateChipClick::Install),
-                        None,
-                    ),
-                    UpdateState::Installing(progress) => (
-                        update_progress_label(progress),
-                        None,
-                        Some(update_progress_fraction(progress)),
-                    ),
-                    UpdateState::Ready => (
-                        i18n::t!("update.restart", "version" => info.version.clone()),
-                        Some(UpdateChipClick::Restart),
-                        None,
-                    ),
-                };
-                element.child(
-                    div()
-                        .id("update-chip")
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(px(2.))
-                        .px(px(7.))
-                        .py(px(2.))
-                        .rounded(px(5.))
-                        .text_color(self.accent())
-                        .when_some(click, |chip, click| {
-                            chip.cursor_pointer()
-                                .hover(|style| style.bg(theme.bg2))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _, window, cx| match click {
-                                        UpdateChipClick::Install => this.install_update(cx),
-                                        UpdateChipClick::Restart => {
-                                            this.restart_after_update(window, cx)
-                                        }
-                                    }),
-                                )
-                        })
-                        .child(SharedString::from(label))
-                        // Progress bar: fg1 grows in a 3px groove (bg3). No hue is used (not on the
-                        // §1.3 allowlist).
-                        .when_some(progress, |chip, fraction| {
-                            let track = 96.0_f32;
-                            chip.child(
-                                div()
-                                    .w(px(track))
-                                    .h(px(3.))
-                                    .rounded(px(2.))
-                                    .bg(theme.bg3)
-                                    .overflow_hidden()
-                                    .child(
-                                        div()
-                                            .h_full()
-                                            .w(px(track * fraction.clamp(0.0, 1.0)))
-                                            .rounded(px(2.))
-                                            .bg(theme.fg1),
-                                    ),
-                            )
-                        }),
-                )
-            })
             .when_some(cursor, |element, cursor| {
                 element.child(SharedString::from(cursor))
             })
@@ -2805,13 +2636,20 @@ impl Workspace {
 
     // ── Menu bar integration (M13: Open Settings / About) ──
 
-    /// ⌘, / the "Settings..." menu. Unlike the rail's ⚙ toggle, this always "opens" (menu semantics).
+    /// ⌘, / the "Settings..." menu. Toggles like the rail's ⚙: pressing it again closes Settings.
     pub(crate) fn open_settings_action(
         &mut self,
         _: &OpenSettings,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.chrome.show_settings {
+            self.chrome.show_settings = false;
+            let view = self.chrome.settings_view.clone();
+            view.update(cx, |view, cx| view.restore_return_focus(window, cx));
+            cx.notify();
+            return;
+        }
         self.chrome.show_settings = true;
         self.chrome.show_git = false;
         self.exit_agent_full_screen(cx); // in full screen the center is the Agent, so settings wouldn't show
@@ -2823,7 +2661,11 @@ impl Workspace {
     /// Focus the settings home (when opened). Becomes the target for PageUp / PageDown, ⌃↑ / ⌃↓,
     /// and Home / End (the keymap's `Settings` context).
     pub(crate) fn focus_settings_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let previous = window.focused(cx);
         let handle = self.chrome.settings_view.read(cx).focus_handle(cx);
+        self.chrome
+            .settings_view
+            .update(cx, |view, _| view.remember_return_focus(previous));
         window.focus(&handle, cx);
     }
 
@@ -3004,96 +2846,4 @@ impl Workspace {
         })
         .detach();
     }
-
-    /// Clicking the statusbar chip branches by the update path ([`updater::UpdateAction`]):
-    /// mac = download → signature verification → replacement (background) / Windows = just open the
-    /// Release page.
-    pub(crate) fn install_update(&mut self, cx: &mut Context<Self>) {
-        let Some((info, state)) = self.updater.status.clone() else {
-            return;
-        };
-        if state != UpdateState::Available {
-            return;
-        }
-        let dmg_url = match info.action.clone() {
-            updater::UpdateAction::InstallDmg { dmg_url } => dmg_url,
-            updater::UpdateAction::OpenReleasePage { html_url } => {
-                // Merely opening the page doesn't update anything, so keep the chip in Available
-                // (clicking again during download only opens the Release page again, harmless).
-                if let Err(error) = crate::crash::open_url(&html_url) {
-                    self.push_toast(SharedString::from(format!("{error:#}")), self.accent(), cx);
-                }
-                return;
-            }
-        };
-        self.updater.status = Some((
-            info.clone(),
-            UpdateState::Installing(updater::UpdateProgress::Downloading { fraction: None }),
-        ));
-        cx.notify();
-        cx.spawn(async move |workspace, cx| {
-            // Progress flows background thread → channel → status here (the UI thread never waits).
-            // The sender drops when the background task ends, so the receive loop exits naturally.
-            let (sender, mut receiver) =
-                futures::channel::mpsc::unbounded::<updater::UpdateProgress>();
-            let task = cx.background_executor().spawn(async move {
-                let report = move |progress: updater::UpdateProgress| {
-                    let _ = sender.unbounded_send(progress);
-                };
-                updater::download_and_install(&dmg_url, &report).map(|_| info)
-            });
-            while let Some(progress) = receiver.next().await {
-                let _ = workspace.update(cx, |workspace, cx| {
-                    if let Some((_, state @ UpdateState::Installing(_))) =
-                        workspace.updater.status.as_mut()
-                    {
-                        *state = UpdateState::Installing(progress);
-                        cx.notify();
-                    }
-                });
-            }
-            let result = task.await;
-            let _ = workspace.update(cx, |workspace, cx| match result {
-                Ok(info) => {
-                    workspace.updater.status = Some((info, UpdateState::Ready));
-                    cx.notify();
-                }
-                Err(error) => {
-                    workspace.updater.status = None;
-                    workspace.push_toast(
-                        SharedString::from(format!("{error:#}")),
-                        workspace.accent(),
-                        cx,
-                    );
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// "Restart" on a replaced chip: detach a child that waits for this process to exit and then
-    /// reopens the .app, then exit using the same cleanup as a normal Quit (discard hot exit, tidy
-    /// up window sessions).
-    ///
-    /// This does not go through the ⌘Q confirmation (O4): the reopening child is already waiting, so
-    /// if the user chose "Hide and keep running" an unwanted restart would fire later. Restart is
-    /// treated as an explicitly chosen exit by the person who pressed it.
-    pub(crate) fn restart_after_update(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.updater.status, Some((_, UpdateState::Ready))) {
-            return;
-        }
-        if let Err(error) = updater::spawn_relauncher() {
-            self.push_toast(SharedString::from(format!("{error:#}")), self.accent(), cx);
-            return;
-        }
-        // This cleans up all windows, so do it after leaving this window's update.
-        cx.defer(quit_now);
-    }
-}
-
-/// What clicking the update chip does (changes by stage).
-#[derive(Clone, Copy)]
-enum UpdateChipClick {
-    Install,
-    Restart,
 }

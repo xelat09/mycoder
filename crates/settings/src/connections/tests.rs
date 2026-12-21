@@ -1,7 +1,5 @@
 use super::*;
 use crate::agent_catalog::agent_catalog_for;
-use acp_client::connections::secrets::{MemoryStore, SecretStore};
-use std::sync::Arc;
 
 fn temp_settings(name: &str, seed: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!(
@@ -16,17 +14,13 @@ fn temp_settings(name: &str, seed: &str) -> PathBuf {
     path
 }
 
-/// issue #38 H3: adding a connection writes the endpoint to settings.json, while the **key goes only to the keychain (here, an in-memory
-/// store)**. The key string appears nowhere in settings.json. Selecting an agent for the connection and removing it are also
-/// written from the same surface, and removal deletes the key too.
+/// issue #38 H3: adding a connection writes the endpoint to settings.json (there is no key to
+/// store: an agent CLI uses its own environment/login). Selecting an agent for the connection and
+/// removing it are also written from the same surface.
 #[gpui::test]
-fn a_connection_is_saved_without_its_key_in_settings_json(cx: &mut gpui::TestAppContext) {
-    let path = temp_settings("connections", r#"{ "onboarded": true }"#);
-    let store = Arc::new(MemoryStore::default());
-    cx.update(|cx| {
-        init(Some(path.clone()), None, cx);
-        install_secret_store(store.clone(), cx);
-    });
+fn a_connection_is_saved_and_removed(cx: &mut gpui::TestAppContext) {
+    let path = temp_settings("connections", r#"{}"#);
+    cx.update(|cx| init(Some(path.clone()), None, cx));
     let (view, cx) = cx.add_window_view(|_window, cx| {
         let mut view = SettingsView::new(Theme::dark(), gpui::red(), cx);
         view.availability_pending = false;
@@ -36,24 +30,8 @@ fn a_connection_is_saved_without_its_key_in_settings_json(cx: &mut gpui::TestApp
     view.update_in(cx, |view, window, cx| {
         view.open_connection_editor(None, window, cx);
         view.choose_connection_preset("zai-coding-plan", cx);
-        // Saving without pasting a key is rejected (the template requires one).
-        view.save_connection_editor(cx);
-        assert!(
-            view.connection_editor
-                .as_ref()
-                .and_then(|editor| editor.error.clone())
-                .is_some(),
-            "do not save without a key"
-        );
-        view.accept_connection_key(Some("  zk-secret-0123456789  ".into()), cx);
         view.save_connection_editor(cx);
     });
-    cx.run_until_parked();
-    let text = std::fs::read_to_string(&path).expect("read");
-    assert!(
-        !text.contains("zk-secret"),
-        "the key does not appear in settings.json: {text}"
-    );
     view.update(cx, |view, cx| {
         assert!(
             view.connection_editor.is_none(),
@@ -70,16 +48,7 @@ fn a_connection_is_saved_without_its_key_in_settings_json(cx: &mut gpui::TestApp
             setting.name, None,
             "do not write it if the template name is kept"
         );
-        assert_eq!(
-            view.connection_keys.get("zai-coding-plan"),
-            Some(&KeyState::Present)
-        );
     });
-    assert_eq!(
-        store.get("zai-coding-plan").expect("can read").as_deref(),
-        Some("zk-secret-0123456789"),
-        "the key is only in the keychain (stand-in)"
-    );
     cx.update(|window, cx| window.draw(cx).clear(cx));
 
     // Selecting an agent (Claude Code) and removing it.
@@ -97,31 +66,20 @@ fn a_connection_is_saved_without_its_key_in_settings_json(cx: &mut gpui::TestApp
             "the row pointing to the removed connection is also deleted (returns to its own login)"
         );
     });
-    cx.run_until_parked();
-    assert_eq!(
-        store.get("zai-coding-plan").expect("can read"),
-        None,
-        "the key is also removed"
-    );
     std::fs::remove_file(&path).ok();
 }
 
-/// Endpoint validation (must start with http(s)) and a second connection from the same template gets a different id. When editing, the current key is kept and
-/// only the name and URL can be changed.
+/// Endpoint validation (must start with http(s)) and a second connection from the same template gets
+/// a different id. When editing, only the name and URL can be changed.
 #[gpui::test]
 fn base_urls_are_checked_and_ids_do_not_collide(cx: &mut gpui::TestAppContext) {
     let path = temp_settings(
         "connections-ids",
-        r#"{ "onboarded": true, "connections": { "deepseek": {
+        r#"{ "connections": { "deepseek": {
             "preset": "deepseek", "protocol": "anthropic",
             "base_url": "https://api.deepseek.com/anthropic" } } }"#,
     );
-    let store = Arc::new(MemoryStore::default());
-    store.set("deepseek", "sk-old").expect("seed");
-    cx.update(|cx| {
-        init(Some(path.clone()), None, cx);
-        install_secret_store(store.clone(), cx);
-    });
+    cx.update(|cx| init(Some(path.clone()), None, cx));
     let (view, cx) = cx.add_window_view(|_window, cx| {
         let mut view = SettingsView::new(Theme::dark(), gpui::red(), cx);
         view.availability_pending = false;
@@ -139,7 +97,6 @@ fn base_urls_are_checked_and_ids_do_not_collide(cx: &mut gpui::TestAppContext) {
         );
         let url = editor.base_url.clone();
         url.update(cx, |url, cx| url.set_plain_text("api.deepseek.com", cx));
-        view.accept_connection_key(Some("sk-new".into()), cx);
         view.save_connection_editor(cx);
         assert!(
             view.connection_editor
@@ -159,7 +116,6 @@ fn base_urls_are_checked_and_ids_do_not_collide(cx: &mut gpui::TestAppContext) {
         });
         view.save_connection_editor(cx);
     });
-    cx.run_until_parked();
     view.update_in(cx, |view, window, cx| {
         let settings = get(cx);
         assert!(
@@ -170,7 +126,7 @@ fn base_urls_are_checked_and_ids_do_not_collide(cx: &mut gpui::TestAppContext) {
             settings.connections["deepseek-2"].protocol,
             ConnectionProtocol::OpenAi
         );
-        // Edit: change only the name (no key pasted = keep the current key).
+        // Edit: change only the name.
         view.open_connection_editor(Some("deepseek".into()), window, cx);
         let name = view
             .connection_editor
@@ -181,21 +137,12 @@ fn base_urls_are_checked_and_ids_do_not_collide(cx: &mut gpui::TestAppContext) {
         name.update(cx, |name, cx| name.set_plain_text("DeepSeek (work)", cx));
         view.save_connection_editor(cx);
     });
-    cx.run_until_parked();
     view.update(cx, |_view, cx| {
         assert_eq!(
             get(cx).connections["deepseek"].name.as_deref(),
             Some("DeepSeek (work)")
         );
     });
-    assert_eq!(
-        store.get("deepseek").expect("can read").as_deref(),
-        Some("sk-old")
-    );
-    assert_eq!(
-        store.get("deepseek-2").expect("can read").as_deref(),
-        Some("sk-new")
-    );
     cx.update(|window, cx| window.draw(cx).clear(cx));
     std::fs::remove_file(&path).ok();
 }

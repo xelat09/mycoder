@@ -15,11 +15,7 @@ fn mode_switch_and_attention_badge_share_one_seam(cx: &mut gpui::TestAppContext)
     ));
     std::fs::create_dir_all(&root).unwrap();
     let settings_path = root.join("settings.json");
-    std::fs::write(
-        &settings_path,
-        r#"{"onboarded":true,"agent_prewarm":false}"#,
-    )
-    .unwrap();
+    std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
     cx.update(|cx| settings::init(Some(settings_path), None, cx));
     let (workspace, cx) =
         cx.add_window_view(|_, cx| Workspace::new(vec![root.clone()], Theme::dark(), None, cx));

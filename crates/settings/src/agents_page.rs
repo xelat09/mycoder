@@ -108,12 +108,6 @@ pub(crate) fn command_tab_title(kind: Option<&acp_client::AgentKind>, command: &
     }
 }
 
-/// Built-ins shown from the start (never collapsed even if not ready). Only the preset
-/// ([`crate::PRESET_AGENT_ID`]); Claude Code and Codex hide behind "Show other AI agents".
-/// AI helper features (commit messages, inline editing, today's plan) also work with
-/// Claude Code / Codex (README).
-const FEATURED_AGENTS: [&str; 1] = ["opencode"];
-
 /// A group in the list ([`SettingsView::agents_list`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AgentGroup {
@@ -129,15 +123,22 @@ fn is_usable(readiness: &Readiness) -> bool {
 }
 
 /// Whether to show an agent even while it is being prepared (the preset and user-added agents).
+/// Built-ins shown from the start are those with the `featured` capability (only the preset,
+/// [`crate::PRESET_AGENT_ID`]); Claude Code and Codex hide behind "Show other AI agents".
+/// AI helper features (commit messages, inline editing, today's plan) also work with
+/// Claude Code / Codex (README).
 fn is_featured(agent: &acp_client::Agent) -> bool {
-    agent.custom().is_some() || FEATURED_AGENTS.contains(&agent.id())
+    agent.custom().is_some()
+        || agent
+            .builtin()
+            .is_some_and(|kind| kind.capabilities().featured)
 }
 
 /// Whether the agent is the preset ([`crate::PRESET_AGENT_ID`]); it leads its group in the list.
 fn is_preset(agent: &acp_client::Agent) -> bool {
     agent
         .builtin()
-        .is_some_and(|kind| kind.id == crate::PRESET_AGENT_ID)
+        .is_some_and(|kind| kind.capabilities().preset)
 }
 
 /// The description of a built-in row (which AI it is and which account it uses).
@@ -305,7 +306,7 @@ pub(crate) fn setup_steps(
     };
     let cli_missing = missing.iter().any(|item| matches!(item, Missing::Cli(_)));
     // Things installed with `curl … | bash` (Grok Build) cannot be run in the Windows terminal (PowerShell).
-    let unix_only = kind.install_cmd.contains("| bash");
+    let unix_only = kind.spec().is_some_and(|spec| spec.install.unix_only);
     let windows_cannot_install = environment.windows && unix_only;
     steps.push(SetupStep {
         kind: StepKind::Cli,

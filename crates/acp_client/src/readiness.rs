@@ -12,7 +12,7 @@
 
 use crate::custom::{registry_launch, Agent, CustomAgent, CustomLaunch, LaunchError};
 use crate::registry::{split_npm_spec, DistributionKind, Launch, Registry};
-use crate::{AgentAuthState, AgentKind, AgentOverride};
+use crate::{AgentAuthState, AgentKind, AgentOverride, InstallPrerequisite};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -343,15 +343,11 @@ pub fn install_prerequisite(kind: &AgentKind) -> Option<Missing> {
     install_tool(kind)
 }
 
-/// The tool used to install a built-in CLI (derived from the first word of `install_cmd`).
+/// The tool used to install a built-in CLI (from its spec: `Node` for npm, `Uv` for uv, otherwise `None`).
 fn install_tool(kind: &AgentKind) -> Option<Missing> {
-    let command = kind.install_cmd.trim_start();
-    if command.starts_with("npm ") {
-        Some(Missing::Node)
-    } else if command.starts_with("uv ") {
-        Some(Missing::Uv)
-    } else {
-        None
+    match kind.spec()?.install.prerequisite? {
+        InstallPrerequisite::Node => Some(Missing::Node),
+        InstallPrerequisite::Uv => Some(Missing::Uv),
     }
 }
 

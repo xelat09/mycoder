@@ -1,5 +1,10 @@
 use super::*;
 
+use gpui::Role;
+
+#[cfg(test)]
+mod a11y_tests;
+
 impl AgentPanel {
     /// Called while dragging the composer height (root's on_mouse_move). Moving up makes it taller.
     pub(crate) fn on_composer_resize_move(
@@ -68,6 +73,8 @@ impl AgentPanel {
         };
         let card = || {
             div()
+                .id("slash-popup")
+                .role(Role::ListBox)
                 .flex()
                 .flex_col()
                 .w_full()
@@ -102,9 +109,15 @@ impl AgentPanel {
                     .filter_map(|(position, &command_index)| {
                         let command = commands.get(command_index)?;
                         let is_selected = position == selected;
+                        let name = display_name(&command.name);
                         Some(
                             div()
                                 .id(("slash-command", position))
+                                .role(Role::ListBoxOption)
+                                .aria_label(name.clone())
+                                .aria_selected(is_selected)
+                                .aria_position_in_set(position + 1)
+                                .aria_size_of_set(items.len())
                                 .flex()
                                 .items_center()
                                 .gap(px(8.))
@@ -119,7 +132,7 @@ impl AgentPanel {
                                         .flex_none()
                                         .text_size(px(12.))
                                         .text_color(if is_selected { theme.fg0 } else { theme.fg1 })
-                                        .child(display_name(&command.name)),
+                                        .child(name),
                                 )
                                 // Italicize the argument hint to distinguish it from the description (both fg2; no new colors).
                                 .children(command.hint.clone().map(|hint| {
@@ -235,6 +248,7 @@ impl AgentPanel {
             .get(self.active)
             .map(|thread| thread.context.clone())
             .unwrap_or_default();
+        let candidate_count = self.mention.candidates.len();
         let rows = self
             .mention
             .candidates
@@ -246,6 +260,12 @@ impl AgentPanel {
                 let already = attached.contains(path);
                 div()
                     .id(("mention-file", index))
+                    .role(Role::ListBoxOption)
+                    .aria_label(name.clone())
+                    .aria_description(directory.clone())
+                    .aria_selected(is_selected)
+                    .aria_position_in_set(index + 1)
+                    .aria_size_of_set(candidate_count)
                     .flex()
                     .items_center()
                     .gap(px(8.))
@@ -302,6 +322,8 @@ impl AgentPanel {
                 .pb(px(4.))
                 .child(
                     div()
+                        .id("mention-popup")
+                        .role(Role::ListBox)
                         .flex()
                         .flex_col()
                         .w_full()
@@ -379,6 +401,7 @@ impl AgentPanel {
             .id("composer-drop")
             .relative() // anchor for popup positioning (the wrapper below is relative too)
             .flex()
+            .flex_col()
             .justify_center()
             .flex_none()
             .w_full()
@@ -399,6 +422,9 @@ impl AgentPanel {
             .on_drop(cx.listener(|this, dragged: &DraggedFile, _window, cx| {
                 this.add_context(dragged.path.clone(), cx);
             }))
+            // One notice stack directly above the input (never scattered). Kept outside the
+            // relative wrapper below so `/` and `@` popups stay anchored to the top of the card.
+            .children(self.render_composer_notices(cx))
             // Input card spans the panel width;
             // `relative` makes absolutely positioned completion popups align to the card's width.
             .child(
@@ -427,6 +453,8 @@ impl AgentPanel {
                     .child(
                         div()
                             .id("composer-resize")
+                            .role(Role::Splitter)
+                            .aria_orientation(gpui::Orientation::Vertical)
                             .w_full()
                             .h(px(7.))
                             .flex_none()
@@ -466,6 +494,8 @@ impl AgentPanel {
                                 row.child(
                                     div()
                                         .id("dest-label")
+                                        .role(Role::Label)
+                                        .aria_label(destination_detail.clone())
                                         .min_w_0()
                                         .overflow_hidden()
                                         .whitespace_nowrap()
@@ -498,6 +528,9 @@ impl AgentPanel {
                     // Text beyond the cap uses EditorView's internal scrolling plus caret following.
                     .child(
                         div()
+                            .id("composer-input")
+                            .role(Role::MultilineTextInput)
+                            .aria_label(i18n::t!("tools.input_label"))
                             .w_full()
                             .min_w_0()
                             .h(px({
@@ -557,6 +590,8 @@ impl AgentPanel {
                                 row.child(
                                     div()
                                         .id("chat-write-scope")
+                                        .role(Role::Label)
+                                        .aria_label(i18n::t!("chat.write_scope_tip"))
                                         .px(px(6.))
                                         .text_size(px(10.5))
                                         .text_color(theme.fg2)
@@ -581,6 +616,13 @@ impl AgentPanel {
                             .child(
                                 div()
                                     .id("enter-toggle")
+                                    .role(Role::Button)
+                                    .aria_label(i18n::t!("agent.ime_tip"))
+                                    .aria_toggled(if self.submit_on_enter {
+                                        gpui::Toggled::True
+                                    } else {
+                                        gpui::Toggled::False
+                                    })
                                     .flex()
                                     .items_center()
                                     .gap(px(4.))
@@ -618,8 +660,15 @@ impl AgentPanel {
                             .child(div().flex_1())
                             .child(if shell_mode {
                                 // Run shell-mode commands even while the agent is generating (execute immediately, do not queue).
+                                let run_hint: SharedString = if self.submit_on_enter {
+                                    i18n::t!("agent.shell_run_enter", "key" => keymap_core::keystroke_label("enter")).into()
+                                } else {
+                                    i18n::t!("agent.shell_run_cmd", "key" => keymap_core::keystroke_label("cmd-enter")).into()
+                                };
                                 div()
                                     .id("shell-run-button")
+                                    .role(Role::Button)
+                                    .aria_label(run_hint.clone())
                                     .px(px(12.))
                                     .py(px(3.))
                                     .rounded(px(6.))
@@ -629,11 +678,7 @@ impl AgentPanel {
                                     .text_size(px(11.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.bg0)
-                                    .child(SharedString::from(if self.submit_on_enter {
-                                        i18n::t!("agent.shell_run_enter", "key" => keymap_core::keystroke_label("enter"))
-                                    } else {
-                                        i18n::t!("agent.shell_run_cmd", "key" => keymap_core::keystroke_label("cmd-enter"))
-                                    }))
+                                    .child(run_hint)
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(|this, _, _window, cx| this.submit(cx)),
@@ -644,6 +689,8 @@ impl AgentPanel {
                                 // Use an outline rather than a neutral warning color, so identity-color meaning is not diluted (§1.3).
                                 div()
                                     .id("stop-button")
+                                    .role(Role::Button)
+                                    .aria_label(i18n::t!("agent.stop"))
                                     .px(px(12.))
                                     .py(px(2.))
                                     .rounded(px(6.))
@@ -663,8 +710,15 @@ impl AgentPanel {
                                     )
                             } else {
                                 // Zed-style instant hover (no reversible transition; snappy, idle 0%).
+                                let send_hint: SharedString = if self.submit_on_enter {
+                                    i18n::t!("agent.send_enter", "key" => keymap_core::keystroke_label("enter")).into()
+                                } else {
+                                    i18n::t!("agent.send_cmd", "key" => keymap_core::keystroke_label("cmd-enter")).into()
+                                };
                                 div()
                                     .id("send-button")
+                                    .role(Role::Button)
+                                    .aria_label(send_hint.clone())
                                     .px(px(12.))
                                     .py(px(3.))
                                     .rounded(px(6.))
@@ -674,11 +728,7 @@ impl AgentPanel {
                                     .text_size(px(11.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.bg0)
-                                    .child(SharedString::from(if self.submit_on_enter {
-                                        i18n::t!("agent.send_enter", "key" => keymap_core::keystroke_label("enter"))
-                                    } else {
-                                        i18n::t!("agent.send_cmd", "key" => keymap_core::keystroke_label("cmd-enter"))
-                                    }))
+                                    .child(send_hint)
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(|this, _, _window, cx| this.submit(cx)),
@@ -690,8 +740,13 @@ impl AgentPanel {
                     // (actually running tool + in-progress plan items) there instead, which is more informative.
                     // Personality belongs to the mascot (do not split the outlets). DECISIONS / UI-SPEC §11.
                     .when(running, |parent| {
+                        let running_label = running_digest
+                            .unwrap_or_else(|| SharedString::from(i18n::t!("agent.running_thinking")));
                         parent.child(
                             div()
+                                .id("composer-running")
+                                .role(Role::Status)
+                                .aria_label(running_label.clone())
                                 .flex()
                                 .items_center()
                                 .gap(px(6.))
@@ -714,11 +769,7 @@ impl AgentPanel {
                                 )
                                 .child(
                                     // A turn with no digest (just launched, thinking only) is filled with a neutral phrase.
-                                    div().flex_1().truncate().text_color(theme.fg1).child(
-                                        running_digest.unwrap_or_else(|| {
-                                            SharedString::from(i18n::t!("agent.running_thinking"))
-                                        }),
-                                    ),
+                                    div().flex_1().truncate().text_color(theme.fg1).child(running_label),
                                 )
                                 .child(SharedString::from(i18n::t!("agent.running_hint"))),
                         )

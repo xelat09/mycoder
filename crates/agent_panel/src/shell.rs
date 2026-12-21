@@ -1087,7 +1087,7 @@ mod tests {
             std::fs::write(
                 &settings,
                 serde_json::json!({
-                    "onboarded": true,
+
                     // Don't start real agents or CLIs (pre-start, custom naming, ✳ summary).
                     "agent_prewarm": false,
                     "agent_auto_name": false,

@@ -17,11 +17,7 @@ fn only_the_visible_project_panel_may_prewarm(cx: &mut gpui::TestAppContext) {
         std::fs::create_dir_all(path).unwrap();
     }
     let settings_path = root.join("settings.json");
-    std::fs::write(
-        &settings_path,
-        r#"{"onboarded":true,"agent_prewarm":false}"#,
-    )
-    .unwrap();
+    std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
     cx.update(|cx| settings::init(Some(settings_path), None, cx));
 
     let (workspace, cx) =
@@ -75,11 +71,7 @@ fn repository_id_follows_git_init_after_opening(cx: &mut gpui::TestAppContext) {
     let project = base.join("project");
     std::fs::create_dir_all(&project).unwrap();
     let settings_path = base.join("settings.json");
-    std::fs::write(
-        &settings_path,
-        r#"{"onboarded":true,"agent_prewarm":false}"#,
-    )
-    .unwrap();
+    std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
     cx.update(|cx| settings::init(Some(settings_path), None, cx));
     let (workspace, cx) =
         cx.add_window_view(|_, cx| Workspace::new(vec![project.clone()], Theme::dark(), None, cx));
@@ -139,7 +131,7 @@ fn switching_projects_never_blocks_the_ui_thread(cx: &mut gpui::TestAppContext) 
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("audit.txt"), "blocking io audit\n").unwrap();
     let settings_path = root.join("settings.json");
-    std::fs::write(&settings_path, r#"{"onboarded":true}"#).unwrap();
+    std::fs::write(&settings_path, r#"{}"#).unwrap();
     cx.update(|cx| settings::init(Some(settings_path), None, cx));
 
     let audit = Arc::new(BlockingIoAuditHost::new());
@@ -191,7 +183,7 @@ fn project_switch_preserves_dirty_undo_and_child_entities(cx: &mut gpui::TestApp
     std::fs::write(&file_a, "fn a() {}\n").unwrap();
     std::fs::write(&file_b, "fn b() {}\n").unwrap();
     let settings_path = root.join("settings.json");
-    std::fs::write(&settings_path, r#"{"onboarded":true}"#).unwrap();
+    std::fs::write(&settings_path, r#"{}"#).unwrap();
     cx.update(|cx| settings::init(Some(settings_path), None, cx));
 
     let (workspace, cx) = cx.add_window_view(|_window, cx| {

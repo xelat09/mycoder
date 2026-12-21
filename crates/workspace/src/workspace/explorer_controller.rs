@@ -1439,7 +1439,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         // When a file is opened interactively, the Settings home steps aside and AI full-screen collapses (this is not done in
-        // `open_file_sync` during startup restore, so we do not break the gate that keeps Settings visible before onboarding).
+        // `open_file_sync` during startup restore, so the gate that keeps Settings visible is not broken).
         // If full-screen stays open, the center is the Agent and the opened tab is not visible.
         self.chrome.show_settings = false;
         self.exit_agent_full_screen(cx);
@@ -1985,7 +1985,7 @@ mod tests {
         std::fs::create_dir_all(project.join("notes")).expect("temp project");
         std::fs::write(project.join("a.txt"), "hello\n").expect("a.txt");
         let settings_path = root.join("settings.json");
-        std::fs::write(&settings_path, r#"{"onboarded":true}"#).expect("settings");
+        std::fs::write(&settings_path, r#"{}"#).expect("settings");
         cx.update(|cx| {
             settings::init(Some(settings_path), None, cx);
             let bindings = keymap_core::load_bindings(keymap_core::DEFAULT_KEYMAP_JSON, cx)
@@ -2065,7 +2065,7 @@ mod tests {
         let project = root.join("project");
         std::fs::create_dir_all(&project).expect("empty project");
         let settings_path = root.join("settings.json");
-        std::fs::write(&settings_path, r#"{"onboarded":true}"#).expect("settings");
+        std::fs::write(&settings_path, r#"{}"#).expect("settings");
         cx.update(|cx| {
             settings::init(Some(settings_path), None, cx);
             let bindings = keymap_core::load_bindings(keymap_core::DEFAULT_KEYMAP_JSON, cx)
@@ -2125,7 +2125,7 @@ mod tests {
             std::fs::write(&path, format!("{file}\n")).expect("file");
         }
         let settings_path = root.join("settings.json");
-        std::fs::write(&settings_path, r#"{"onboarded":true}"#).expect("settings");
+        std::fs::write(&settings_path, r#"{}"#).expect("settings");
         cx.update(|cx| {
             settings::init(Some(settings_path), None, cx);
             let bindings = keymap_core::load_bindings(keymap_core::DEFAULT_KEYMAP_JSON, cx)

@@ -212,6 +212,7 @@ impl EntityInputHandler for EditorView {
         }
         let range = self.resolve_range(range_utf16);
         self.buffer.edit(&[range], new_text);
+        self.sync_snippets();
         self.marked_range = None;
         self.refresh_highlights();
         self.pending_caret_reveal = true;
@@ -233,6 +234,7 @@ impl EntityInputHandler for EditorView {
         let range = self.resolve_range(range_utf16);
         let start = range.start;
         self.buffer.edit(&[range], new_text);
+        self.sync_snippets();
 
         self.marked_range = if new_text.is_empty() {
             None

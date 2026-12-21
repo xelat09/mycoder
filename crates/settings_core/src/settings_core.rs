@@ -387,11 +387,10 @@ impl ConnectionProtocol {
 
 /// One connection (`connections.<id>`, issue #38 H3): which model API to reach, under whose contract.
 ///
-/// **The API key is not here** (it is in the OS keychain, `acp_client::connections::secrets`). settings.json is
-/// plaintext that can leave via sync or backup, so it holds only the destination (base URL and format). mycoder itself does not
-/// call the API with this key — it only passes it when starting an agent (issue #38 §5-1).
-/// Read **only from the user layer** ([`USER_ONLY_KEYS`]): if a repository replaces `base_url`, it can make the keychain
-/// key be sent to a different destination.
+/// mycoder stores no API key. settings.json holds only the destination (base URL and format);
+/// a key an agent CLI needs comes from that CLI's own login or environment. Read **only from
+/// the user layer** ([`USER_ONLY_KEYS`]): a repository could otherwise point an agent at a
+/// different destination.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ConnectionSetting {
     /// Name shown in the list (fall back to the preset name, then id).
@@ -553,21 +552,14 @@ pub struct Settings {
     /// empty until the first send (Zed always prewarms). The benefit of off is idle memory:
     /// no agent process is started for every tab being viewed.
     pub agent_prewarm: bool,
-    /// Notification sound for turn completion. Bundled cat voice ([`SOUND_VOICES`], default `"nyaan"`), `"system"` (OS sound),
-    /// `"off"`, or any file path (`~/` allowed). A sound for noticing work finished in a background window
-    /// (the pain point in `docs/BACKGROUND.md`). **Does not play on the screen you are looking at**.
-    pub sound_done: String,
-    /// Notification sound when waiting for input (paused at approval or question). Values are taken the same way as [`Settings::sound_done`].
-    /// Assign a different sound (a different voice is fine) so you can tell "finished" from "called" by ear alone.
-    pub sound_waiting: String,
-    /// Notification sound volume (0–100%, default 100 = original source; O13). 0 silences it (the chosen voice is kept).
-    pub sound_volume: u64,
     /// OS desktop notifications (O12, on by default). Turn completion / failure and waiting for approval / question are sent
     /// to the notification center **only when that window is not being viewed** (a bottom-right toast is enough when it is).
     /// Muted threads do not notify. Clicking jumps to that thread.
     pub system_notifications: bool,
-    /// Whether to check the network automatically (new-version check and refreshing the AI agent list) (on by default).
-    /// Even with off, explicitly pressed actions such as menu "Check for Updates" or settings' "Refresh List" still go out.
+    /// Whether to refresh the AI agent list automatically (on by default). This is the
+    /// `update_check` storage key (kept for settings.json compatibility): it gates the
+    /// background ACP registry refresh. Even with off, explicitly pressed actions such as
+    /// settings' "Refresh list" still go out.
     /// Also a condition of SignPath Foundation signing (anything that connects out automatically must be stoppable) (2026-10-19).
     pub update_check: bool,
     /// Accessibility setting to still decorative motion. Wired to GPUI's `reduce_motion`,
@@ -618,7 +610,7 @@ pub struct Settings {
     /// Empty = follow the registry and built-in catalog (normal). A non-built-in id appears in the list as a **new agent**
     /// (H1, issue #38). See [`AgentServerSetting`].
     pub agent_servers: BTreeMap<String, AgentServerSetting>,
-    /// Connections (issue #38 H3, keyed by id). See [`ConnectionSetting`]. Keys are in the keychain.
+    /// Connections (issue #38 H3, keyed by id). See [`ConnectionSetting`].
     pub connections: BTreeMap<String, ConnectionSetting>,
     /// Connection used per agent (`AgentKind::id` → id in `connections`). Agents without one keep their own login
     /// (subscription / CLI auth). Applies from the next session started.
@@ -631,7 +623,7 @@ pub struct Settings {
     pub agent_permission_default: String,
     /// Agents to use (`AgentKind::id`, e.g. `["claude", "codex"]`, O16). **Default empty = all off**
     /// (2026-10-19: uninstalled things appeared on by default and were read as "available"). Updated by Settings › Agents
-    /// switches, first-run guidance, pressing "Install" / "Login", and + Add Agent.
+    /// switches, pressing "Install" / "Login", and + Add Agent.
     /// Uninstalled entries are removed from choices (composer agent, + Task compare, palette new thread per agent) and
     /// are not even started for an ACP probe session.
     /// The old `disabled_agents` is not read (no backward-compatibility path).
@@ -723,9 +715,6 @@ pub struct Settings {
     /// Whether the first Fleet guidance (one-time toast when cutting a second Task, FLEET §3.0) has been shown.
     /// Writes `true` once shown and then **never guides again** (guide once, DECISIONS' quietness principle).
     pub fleet_hint_seen: bool,
-    /// Whether first-run onboarding is done (`false` = settings home opens automatically, M12).
-    /// Set to `true` by "Start". It does not auto-open afterwards (can always be opened from the rail ⚙).
-    pub onboarded: bool,
 }
 
 impl Default for Settings {
@@ -745,9 +734,6 @@ impl Default for Settings {
             submit_on_enter: false,
             agent_auto_name: true,
             agent_prewarm: true,
-            sound_done: "nyaan".to_string(),
-            sound_waiting: "nyaan".to_string(),
-            sound_volume: 100,
             system_notifications: true,
             update_check: true,
             reduce_motion: false,
@@ -789,15 +775,9 @@ impl Default for Settings {
             chat: ChatSettings::default(),
             connectors: BTreeMap::new(),
             fleet_hint_seen: false,
-            onboarded: false,
         }
     }
 }
-
-/// Bundled cat voices (values writable in `sound_done` / `sound_waiting`, also the order shown in Settings).
-/// The actual files are `assets/sounds/<voice>-<cue>.wav` (synthesized by `scripts/gen-chime.py`), and playback is
-/// in `agent_panel::sound`. They are listed here because settings is the source of truth for accepted values.
-pub const SOUND_VOICES: [&str; 3] = ["nyaan", "nya", "mew"];
 
 /// Whether to confirm on ⌘Q / closing the last window (interpretation of `confirm_quit`, O4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -919,9 +899,6 @@ pub const DEFAULT_SETTINGS_JSON: &str = r#"{
   "submit_on_enter": false,
   "agent_auto_name": true,
   "agent_prewarm": true,
-  "sound_done": "nyaan",
-  "sound_waiting": "nyaan",
-  "sound_volume": 100,
   "system_notifications": true,
   "update_check": true,
   "reduce_motion": false,
@@ -955,7 +932,6 @@ pub const DEFAULT_SETTINGS_JSON: &str = r#"{
   "agent_idle_stop_minutes": 15,
   "claude_ai_connectors": true,
   "allow_terminal_send": false,
-  "onboarded": false,
   "rail": { "explorer": true, "search": true, "git": true, "terminal": true },
   "chat": { "directory": "", "instructions": "", "idle_stop_minutes": 10, "connectors": false, "permission_mode": "" },
   "connectors": {}
@@ -967,7 +943,7 @@ pub const DEFAULT_SETTINGS_JSON: &str = r#"{
 /// The following keys decide where data goes, what gets launched, and what runs without asking, so a
 /// repository must not be allowed to set them:
 /// - `connections` / `agent_connections` — connection destinations (`base_url`) and which one is used.
-///   Overriding them could send keychain keys to another destination.
+///   Overriding them could send an agent to another destination.
 /// - `oneshot_templates` — arbitrary shell templates for the AI helper tasks.
 /// - `commit_message_prompt` — instruction injected into the agent CLI for commit messages.
 /// - `agent_servers` — agent launch commands and env (arbitrary commands, `ANTHROPIC_BASE_URL`, etc.).

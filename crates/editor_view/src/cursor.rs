@@ -352,6 +352,12 @@ impl EditorView {
     /// Assigned to `editor::Cancel` = When the input field has focus, the parent's Esc
     /// (Agent panel turn interruption, etc.) could not be reached (2026-09-11).
     pub(crate) fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
+        // A live snippet session is left first (the text stays); then multi-cursor collapse.
+        if self.end_snippet() {
+            self.blink_visible = true;
+            cx.notify();
+            return;
+        }
         if self.buffer.collapse_to_primary() {
             self.blink_visible = true;
             cx.notify();

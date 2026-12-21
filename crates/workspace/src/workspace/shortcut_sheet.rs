@@ -1,183 +1,60 @@
 //! shortcut_sheet — keyboard shortcut list overlay (⌘K⌘S).
 //!
-//! The **default keymap (`keymap_core::DEFAULT_KEYMAP_JSON`) is the single source of truth**. Parse it and enumerate
-//! all `(context, key, action)` triples; format keys with `pretty_keystroke_for` (mac symbols / Windows spellings)
-//! and look up display names via `COMMAND_REGISTRY` (workspace) plus `ACTION_LABELS` below (editor/agent/others).
+//! The **keymap (`keymap_core`) is the single source of truth**. Enumerate all effective
+//! `(context, key, action)` rows (the platform defaults with the user's keymap.json laid over
+//! them); format keys with `pretty_keystroke_for` (mac symbols / Windows spellings) and look up
+//! display names via `COMMAND_REGISTRY` plus `ACTION_LABELS` (both in `commands.rs`).
 //! Adding a key means editing the keymap, so the **list follows automatically** (no duplicate management).
 //!
 //! Nothing is executed here. The Command palette is command-first and executable; this is key-first and exhaustive.
 //! UI layout follows UI-SPEC §7 (category in fg2 + name + key right-aligned).
 //!
-//! Show the currently effective bindings, overlaying the default and the user's keymap.json. Clicking a row lets you change
-//! the binding (keybinding editor, O27, `keymap_editing`).
+//! The filter field is a one-line IME-aware `EditorView::plain` (like the settings search): text is
+//! matched against the action name, its label, the context and the bound keys. Clicking a row lets
+//! you change the binding (keybinding editor, O27, `keymap_editing`).
 
 use crate::workspace::*;
+use keymap_core::user_keymap::ActionBinding;
 
-/// Display names (i18n keys) for bound actions not in `COMMAND_REGISTRY`: editor/agent/others.
-/// **Every bound action in the default keymap must have a label in the registry or here** (enforced by the test below).
-const ACTION_LABELS: &[(&str, &str)] = &[
-    // ── Editor: editing ──
-    ("editor::Backspace", "key.backspace"),
-    ("editor::Delete", "key.delete"),
-    ("editor::Newline", "key.newline"),
-    ("editor::InsertNewline", "key.insert_newline"),
-    ("editor::Copy", "key.copy"),
-    ("editor::Cut", "key.cut"),
-    ("editor::Paste", "key.paste"),
-    ("editor::Undo", "key.undo"),
-    ("editor::Redo", "key.redo"),
-    ("editor::DeleteWordBackward", "key.delete_word_backward"),
-    ("editor::DeleteWordForward", "key.delete_word_forward"),
-    ("editor::DeleteToLineStart", "key.delete_to_line_start"),
-    ("editor::DeleteToLineEnd", "key.delete_to_line_end"),
-    ("editor::DeleteLine", "key.delete_line"),
-    ("editor::DuplicateLineUp", "key.duplicate_line_up"),
-    ("editor::DuplicateLineDown", "key.duplicate_line_down"),
-    ("editor::MoveLineUp", "key.move_line_up"),
-    ("editor::MoveLineDown", "key.move_line_down"),
-    ("editor::ToggleComment", "key.toggle_comment"),
-    ("editor::TabIndent", "key.tab_indent"),
-    ("editor::Indent", "key.indent"),
-    ("editor::Outdent", "key.outdent"),
-    ("editor::ToggleSoftWrap", "key.toggle_soft_wrap"),
-    (
-        "editor::ToggleRenderedMarkdown",
-        "key.toggle_rendered_markdown",
-    ),
-    ("editor::ToggleSidePreview", "key.toggle_side_preview"),
-    // ── Editor: navigation ──
-    ("editor::MoveLeft", "key.move_left"),
-    ("editor::MoveRight", "key.move_right"),
-    ("editor::MoveUp", "key.move_up"),
-    ("editor::MoveDown", "key.move_down"),
-    ("editor::MoveWordLeft", "key.move_word_left"),
-    ("editor::MoveWordRight", "key.move_word_right"),
-    ("editor::MoveToLineStart", "key.move_line_start"),
-    ("editor::MoveToLineEnd", "key.move_line_end"),
-    ("editor::MoveToStart", "key.move_to_start"),
-    ("editor::MoveToEnd", "key.move_to_end"),
-    // ── Editor: selection and cursor ──
-    ("editor::SelectAll", "key.select_all"),
-    ("editor::SelectLeft", "key.select_left"),
-    ("editor::SelectRight", "key.select_right"),
-    ("editor::SelectUp", "key.select_up"),
-    ("editor::SelectDown", "key.select_down"),
-    ("editor::SelectWordLeft", "key.select_word_left"),
-    ("editor::SelectWordRight", "key.select_word_right"),
-    ("editor::SelectToLineStart", "key.select_to_line_start"),
-    ("editor::SelectToLineEnd", "key.select_to_line_end"),
-    ("editor::SelectToStart", "key.select_to_start"),
-    ("editor::SelectToEnd", "key.select_to_end"),
-    ("editor::SelectNext", "key.select_next"),
-    ("editor::AddCursorAbove", "key.add_cursor_above"),
-    ("editor::AddCursorBelow", "key.add_cursor_below"),
-    ("editor::Cancel", "key.cancel"),
-    // ── Explorer ──
-    ("workspace::UndoFileOperation", "key.undo_file_operation"),
-    // ── Scrolling (active in pane contexts, common UI) ──
-    ("ui::ScrollPageUp", "key.scroll_page_up"),
-    ("ui::ScrollPageDown", "key.scroll_page_down"),
-    ("ui::ScrollLineUp", "key.scroll_line_up"),
-    ("ui::ScrollLineDown", "key.scroll_line_down"),
-    ("ui::ScrollToTop", "key.scroll_to_top"),
-    ("ui::ScrollToBottom", "key.scroll_to_bottom"),
-    // ── AI chat ──
-    ("agent::SubmitPrompt", "key.submit_prompt"),
-    ("agent::CloseActiveThread", "key.close_active_thread"),
-    ("agent::FindInTranscript", "key.find_in_transcript"),
-    ("agent::CycleAgent", "key.cycle_agent"),
-    ("agent::CycleAgentBackward", "key.cycle_agent_backward"),
-    ("agent::CycleVariant", "key.cycle_variant"),
-    ("agent::CycleVariantBackward", "key.cycle_variant_backward"),
-    ("agent::CycleMode", "key.cycle_mode"),
-    ("agent::AgentSelector", "key.agent_selector"),
-    ("agent::ModelSelector", "key.model_selector"),
-    ("agent::VariantSelector", "key.variant_selector"),
-    ("agent::ResumeSession", "key.resume_session"),
-    // ── Terminal ──
-    ("terminal::Copy", "key.terminal_copy"),
-    ("terminal::Paste", "key.terminal_paste"),
-    ("terminal::SelectAll", "key.terminal_select_all"),
-    ("terminal::Clear", "key.terminal_clear"),
-    ("terminal::Find", "key.terminal_find"),
-    ("terminal::NewTab", "key.terminal_new_tab"),
-    ("terminal::CloseTab", "key.terminal_close_tab"),
-    ("terminal::Split", "key.terminal_split"),
-    ("terminal::SplitDown", "key.terminal_split_down"),
-    ("terminal::ZoomIn", "key.terminal_zoom_in"),
-    ("terminal::ZoomOut", "key.terminal_zoom_out"),
-    ("terminal::ZoomReset", "key.terminal_zoom_reset"),
-    ("terminal::ScrollPageUp", "key.terminal_scroll_page_up"),
-    ("terminal::ScrollPageDown", "key.terminal_scroll_page_down"),
-    // ── Fleet (uses the same terms as the key table in FLEET §7) ──
-    ("workspace::NewTask", "fleet.new_task"),
-    ("workspace::StageOne", "fleet.stage_one"),
-    ("workspace::StageTwo", "fleet.stage_two"),
-    ("workspace::StageThree", "fleet.stage_three"),
-    ("workspace::ToggleLineage", "fleet.lineage"),
-    // ── Other (workspace / mycoder entries not in the registry) ──
-    ("workspace::CommandPalette", "key.command_palette"),
-    ("workspace::ControlNext", "key.control_next"),
-    ("workspace::CleanupTask", "key.cleanup_task"),
-    ("workspace::Minimize", "key.minimize"),
-    ("workspace::Hide", "key.hide"),
-    ("workspace::HideOthers", "key.hide_others"),
-    ("workspace::ActivateProject1", "key.activate_project"),
-    ("workspace::ActivateProject2", "key.activate_project"),
-    ("workspace::ActivateProject3", "key.activate_project"),
-    ("workspace::ActivateProject4", "key.activate_project"),
-    ("workspace::ActivateProject5", "key.activate_project"),
-    ("workspace::ActivateProject6", "key.activate_project"),
-    ("workspace::ActivateProject7", "key.activate_project"),
-    ("workspace::ActivateProject8", "key.activate_project"),
-    ("workspace::ActivateProject9", "key.activate_project"),
-    ("mycoder::Quit", "key.quit"),
-];
-
-/// Action name → display name. Prefer the registry, then the auxiliary table, then format the action name (fallback).
-fn label_for_action(action: &str) -> SharedString {
-    if let Some(entry) = COMMAND_REGISTRY
-        .entries()
-        .iter()
-        .find(|entry| entry.action_name == action)
-    {
-        return SharedString::from(i18n::t!(entry.label_key));
-    }
-    if let Some((_, key)) = ACTION_LABELS.iter().find(|(name, _)| *name == action) {
-        return SharedString::from(i18n::t!(key));
-    }
-    SharedString::from(prettify_action(action))
+/// Filter state of the shortcut list: the IME-aware input, the committed query and the
+/// subscription that mirrors the input into `query` (dropped with the sheet).
+pub(crate) struct ShortcutFilter {
+    pub(crate) input: Entity<EditorView>,
+    /// Committed text (never mid-composition, so the list does not jump while typing romaji).
+    pub(crate) query: String,
+    _subscription: Subscription,
 }
 
-/// Keymap context predicate → section heading (i18n). Unknown contexts keep their context name.
-fn section_label(context: &str) -> SharedString {
-    let key = match context {
-        "Editor" => Some("key.section_editor"),
-        "AgentPanel" => Some("key.section_agent"),
-        "FleetControl" => Some("key.section_control"),
-        keymap_core::TERMINAL_CONTEXT => Some("key.section_terminal"),
-        "Explorer" => Some("key.section_explorer"),
-        "" => Some("key.section_global"),
-        _ => None,
-    };
-    match key {
-        Some(key) => SharedString::from(i18n::t!(key)),
-        None => SharedString::from(context.to_string()),
+/// Rows matching every whitespace-separated term of `query` (case-insensitive) in the action
+/// name, its display label, the context (raw or heading) or a bound key (raw or pretty). An empty
+/// query keeps everything, and the order (therefore the context grouping) is preserved.
+pub(crate) fn filter_binding_rows(
+    rows: &[ActionBinding],
+    query: &str,
+    platform: keymap_core::KeymapPlatform,
+) -> Vec<ActionBinding> {
+    let terms: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    if terms.is_empty() {
+        return rows.to_vec();
     }
-}
-
-/// Fallback display name (`editor::MoveWordLeft` → `Move word left`), for actions without a label.
-/// Not reached in normal operation (the test guarantees labels for all bound actions).
-fn prettify_action(action: &str) -> String {
-    let name = action.rsplit("::").next().unwrap_or(action);
-    let mut out = String::new();
-    for (index, ch) in name.chars().enumerate() {
-        if ch.is_uppercase() && index > 0 {
-            out.push(' ');
-        }
-        out.push(ch);
-    }
-    out
+    rows.iter()
+        .filter(|row| {
+            let mut haystack = vec![
+                row.action.to_lowercase(),
+                label_for_action(&row.action).to_lowercase(),
+                row.context.to_lowercase(),
+                section_label(&row.context).to_lowercase(),
+            ];
+            for key in &row.keys {
+                haystack.push(key.to_lowercase());
+                haystack.push(keymap_core::pretty_keystroke_for(platform, key).to_lowercase());
+            }
+            terms
+                .iter()
+                .all(|term| haystack.iter().any(|text| text.contains(term.as_str())))
+        })
+        .cloned()
+        .collect()
 }
 
 impl Workspace {
@@ -189,21 +66,75 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let focus = cx.focus_handle();
-        focus.focus(window, cx);
         self.overlays.shortcut_sheet = Some(focus);
         // Re-read keymap.json on every open (to reflect manual edits, O27).
         self.overlays.keymap_editing = Some(super::keymap_editing::KeymapEditing::load(
             settings::user_keymap_path(cx),
         ));
+        // The filter is a real IME-aware input (like the settings search): composition and
+        // Escape are handled by the editor instead of raw key events.
+        let theme = self.theme.clone();
+        let accent = self.accent();
+        let input = cx.new(|cx| EditorView::plain(theme, accent, true, cx));
+        let subscription = cx.observe(&input, |workspace, input, cx| {
+            workspace.on_shortcut_filter_changed(&input, cx)
+        });
+        window.focus(&input.read(cx).focus_handle(cx), cx);
+        self.overlays.shortcut_filter = Some(ShortcutFilter {
+            input,
+            query: String::new(),
+            _subscription: subscription,
+        });
         cx.notify();
     }
 
     pub(crate) fn close_shortcut_sheet(&mut self, cx: &mut Context<Self>) {
-        // Drop all editing state (if waiting for a key, remove that listener too).
+        // Drop all editing and filter state (if waiting for a key, remove that listener too).
         self.overlays.keymap_editing = None;
+        self.overlays.shortcut_filter = None;
         if self.overlays.shortcut_sheet.take().is_some() {
             cx.notify();
         }
+    }
+
+    /// The filter field changed (typing, paste, undo, composition). While composing, keep the
+    /// last committed query (so the list does not jump mid-romaji); ignore unchanged text.
+    fn on_shortcut_filter_changed(&mut self, input: &Entity<EditorView>, cx: &mut Context<Self>) {
+        let Some(filter) = self.overlays.shortcut_filter.as_mut() else {
+            return;
+        };
+        let view = input.read(cx);
+        if view.has_marked_text() {
+            return;
+        }
+        let query = view.first_line_text();
+        if filter.query != query {
+            filter.query = query;
+            cx.notify();
+        }
+    }
+
+    /// Whether the filter is mid-composition (then Escape cancels the IME, not the sheet).
+    fn shortcut_filter_composing(&self, cx: &App) -> bool {
+        self.overlays
+            .shortcut_filter
+            .as_ref()
+            .is_some_and(|filter| filter.input.read(cx).has_marked_text())
+    }
+
+    /// Rows shown in the sheet: the effective keymap, narrowed by the filter field.
+    pub(crate) fn shortcut_sheet_rows(&self) -> Vec<ActionBinding> {
+        let query = self
+            .overlays
+            .shortcut_filter
+            .as_ref()
+            .map(|filter| filter.query.as_str())
+            .unwrap_or("");
+        filter_binding_rows(
+            &self.keymap_rows(),
+            query,
+            keymap_core::KeymapPlatform::current(),
+        )
     }
 
     pub(crate) fn on_shortcut_sheet_key_down(
@@ -212,32 +143,30 @@ impl Workspace {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if event.keystroke.key.as_str() == "escape" {
+        if event.keystroke.key.as_str() == "escape" && !self.shortcut_filter_composing(cx) {
             self.close_shortcut_sheet(cx);
         }
     }
 
-    /// Draw the shortcut list (only when open). Show the default keymap as tables grouped by section.
-    /// Display name of a **key bound to an action** in the default keymap (`⌘⇧M` / `Ctrl+Shift+M`).
+    /// Display name of a **key bound to an action** in the effective keymap (`⌘⇧M` / `Ctrl+Shift+M`).
     /// Hard-coding keys in help text would silently drift from the keymap, so text should fetch them here.
-    pub(crate) fn shortcut_label_for(action_name: &str) -> Option<String> {
-        let platform = keymap_core::KeymapPlatform::current();
-        keymap_core::parse(&keymap_core::default_keymap_json(platform))
-            .ok()?
-            .iter()
-            .flat_map(|section| section.bindings.iter())
-            .find(|(_, action)| action.as_str() == action_name)
-            .map(|(key, _)| keymap_core::pretty_keystroke_for(platform, key))
+    pub(crate) fn shortcut_label_for(action_name: &str, cx: &App) -> Option<String> {
+        let key = display_key_for_action(&effective_binding_rows(cx), action_name)?;
+        Some(keymap_core::pretty_keystroke_for(
+            keymap_core::KeymapPlatform::current(),
+            &key,
+        ))
     }
 
+    /// Draw the shortcut list (only when open): the effective keymap as tables grouped by section.
     pub(crate) fn render_shortcut_sheet(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let focus = self.overlays.shortcut_sheet.as_ref()?;
         let theme = self.theme.clone();
         let accent = self.accent();
         let platform = keymap_core::KeymapPlatform::current();
         let os = keymap_core::os_shortcuts::Os::current();
-        // Default + user's keymap.json (O27, currently effective bindings).
-        let rows = self.keymap_rows();
+        // Default + user's keymap.json (O27, currently effective bindings), narrowed by the filter.
+        let rows = self.shortcut_sheet_rows();
         let editing = self.overlays.keymap_editing.as_ref();
         let capturing = editing.and_then(|editing| editing.capturing.clone());
         let can_edit =
@@ -388,6 +317,15 @@ impl Workspace {
             }
             body = body.child(group);
         }
+        if rows.is_empty() {
+            body = body.child(
+                div()
+                    .pt(px(16.))
+                    .text_size(px(12.))
+                    .text_color(theme.fg2)
+                    .child(SharedString::from(i18n::t!("key.filter_none"))),
+            );
+        }
 
         // Confirm replacement and warn about unreadable keymap.json (a band below the heading).
         let banner = editing.and_then(|editing| {
@@ -490,6 +428,12 @@ impl Workspace {
             .blur_radius(px(28.))])
             .track_focus(focus)
             .on_key_down(cx.listener(Self::on_shortcut_sheet_key_down))
+            // Esc from the filter field (editor::Cancel), unless the IME is composing.
+            .on_action(cx.listener(|this, _: &editor_view::Cancel, _window, cx| {
+                if !this.shortcut_filter_composing(cx) {
+                    this.close_shortcut_sheet(cx);
+                }
+            }))
             // Do not propagate clicks inside the panel to the background "close" handler.
             .on_mouse_down(
                 gpui::MouseButton::Left,
@@ -538,6 +482,7 @@ impl Workspace {
                                 },
                             ),
                     )
+                    .child(self.render_shortcut_filter(cx))
                     .when(can_edit, |header| {
                         header.child(
                             div()
@@ -568,6 +513,69 @@ impl Workspace {
                 .child(panel)
                 .into_any_element(),
         )
+    }
+
+    /// The filter field: one-line IME-aware input with a search icon and a placeholder.
+    fn render_shortcut_filter(&self, cx: &App) -> impl IntoElement {
+        let theme = self.theme.clone();
+        let input = self
+            .overlays
+            .shortcut_filter
+            .as_ref()
+            .map(|filter| filter.input.clone());
+        // Empty means the field itself is empty (so the placeholder does not cover IME composition).
+        let empty = input
+            .as_ref()
+            .is_none_or(|input| input.read(cx).buffer().len_bytes() == 0);
+        let placeholder = i18n::t!("key.filter_placeholder");
+        div()
+            .id("shortcut-filter")
+            .role(gpui::Role::SearchInput)
+            .aria_label(placeholder.clone())
+            .aria_placeholder(placeholder.clone())
+            .flex()
+            .items_center()
+            .gap_2()
+            .h(px(30.))
+            .px(px(8.))
+            .rounded(px(6.))
+            .bg(theme.bg2)
+            .border_1()
+            .border_color(theme.border)
+            .cursor(gpui::CursorStyle::IBeam)
+            .child(
+                svg()
+                    .path("icons/search.svg")
+                    .size(px(13.))
+                    .flex_none()
+                    .text_color(theme.fg2),
+            )
+            .map(|field| match input {
+                Some(input) => field.child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(20.))
+                        .overflow_hidden()
+                        .child(input)
+                        .when(empty, |text| {
+                            text.child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .pl(px(4.))
+                                    .flex()
+                                    .items_center()
+                                    .overflow_hidden()
+                                    .text_size(px(11.5))
+                                    .text_color(theme.fg2)
+                                    .child(SharedString::from(placeholder)),
+                            )
+                        }),
+                ),
+                None => field,
+            })
     }
 }
 
@@ -604,11 +612,160 @@ mod tests {
         }
     }
 
+    /// `ACTION_LABELS` is the fallback for actions outside the registry, so a duplicate row is unreachable.
+    #[test]
+    fn action_labels_do_not_duplicate_the_registry() {
+        for (action, _) in ACTION_LABELS {
+            assert!(
+                !COMMAND_REGISTRY
+                    .entries()
+                    .iter()
+                    .any(|entry| entry.action_name == *action),
+                "`{action}` is in COMMAND_REGISTRY; remove its ACTION_LABELS row"
+            );
+        }
+    }
+
     /// Section headings map the five known contexts to i18n keys; unknown contexts keep their name.
     #[test]
     fn section_label_maps_known_contexts() {
         // This does not panic even if i18n is uninitialized (`t!` is expected to fall back on missing keys), but
         // here we only verify that unknown contexts are returned as is.
         assert_eq!(section_label("MysteryContext").as_ref(), "MysteryContext");
+    }
+
+    /// Temp project + settings with the sheet open; `keymap` (when given) is written as keymap.json first.
+    fn sheet_workspace<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        label: &str,
+        keymap: Option<&str>,
+    ) -> (PathBuf, Entity<Workspace>, &'a mut gpui::VisualTestContext) {
+        let root = std::env::temp_dir().join(format!(
+            "mycoder_shortcut_{label}_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let settings_path = root.join("settings.json");
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
+        if let Some(keymap) = keymap {
+            std::fs::write(root.join("keymap.json"), keymap).unwrap();
+        }
+        cx.update(|cx| settings::init(Some(settings_path), None, cx));
+        let (workspace, cx) = cx.add_window_view(|_window, cx| {
+            Workspace::new(vec![root.clone()], Theme::dark(), None, cx)
+        });
+        workspace.update_in(cx, |workspace, window, cx| {
+            for session in workspace.project_sessions.sessions_mut() {
+                session._watch = None;
+                session._watch_pump = None;
+            }
+            workspace.open_shortcut_sheet(&ShortcutSheet, window, cx);
+        });
+        (root, workspace, cx)
+    }
+
+    /// What the sheet shows comes from the effective keymap (defaults + the user's keymap.json).
+    #[gpui::test]
+    fn user_keymap_override_changes_the_displayed_binding(cx: &mut gpui::TestAppContext) {
+        let sections = keymap_core::parse(&keymap_core::default_keymap_json(
+            keymap_core::KeymapPlatform::current(),
+        ))
+        .expect("default keymap");
+        let default_key = sections
+            .iter()
+            .flat_map(|section| section.bindings.iter())
+            .find(|(_, action)| action.as_str() == "workspace::FileFinder")
+            .map(|(key, _)| key.clone())
+            .expect("File: Open is bound");
+        let keymap = format!(
+            r#"[{{ "context": "", "bindings": {{ "{default_key}": "workspace::ProjectSwitcher" }} }}]"#
+        );
+        let (root, workspace, cx) = sheet_workspace(cx, "override", Some(&keymap));
+        workspace.update_in(cx, |workspace, _window, _cx| {
+            let rows = workspace.shortcut_sheet_rows();
+            let row = |action: &str| {
+                rows.iter()
+                    .find(|row| row.context.is_empty() && row.action == action)
+                    .unwrap_or_else(|| panic!("row for {action}"))
+            };
+            assert!(!row("workspace::FileFinder").keys.contains(&default_key));
+            assert!(row("workspace::ProjectSwitcher")
+                .keys
+                .contains(&default_key));
+        });
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Typing in the filter field narrows the rows (action, context or key); clearing restores them.
+    #[gpui::test]
+    fn typing_in_the_sheet_filter_narrows_the_rows(cx: &mut gpui::TestAppContext) {
+        let (root, workspace, cx) = sheet_workspace(cx, "filter", None);
+        let rows = |cx: &mut gpui::VisualTestContext| {
+            workspace.read_with(cx, |workspace, _| workspace.shortcut_sheet_rows())
+        };
+        let all = rows(cx);
+        let filter = workspace.read_with(cx, |workspace, _| {
+            workspace
+                .overlays
+                .shortcut_filter
+                .as_ref()
+                .expect("filter field")
+                .input
+                .clone()
+        });
+        // Type through the real IME-aware field, then let the observer copy the committed text.
+        filter.update(cx, |filter, cx| filter.set_plain_text("fleet", cx));
+        cx.run_until_parked();
+        let narrowed = rows(cx);
+        assert!(!narrowed.is_empty());
+        assert!(narrowed.len() < all.len());
+        assert!(narrowed
+            .iter()
+            .any(|row| row.action == "workspace::ToggleFleet"));
+        assert!(narrowed.iter().any(|row| row.context == "FleetControl"));
+        let platform = keymap_core::KeymapPlatform::current();
+        for row in &narrowed {
+            let mut haystack = format!(
+                "{} {} {} {}",
+                row.action,
+                label_for_action(&row.action),
+                row.context,
+                section_label(&row.context)
+            )
+            .to_lowercase();
+            for key in &row.keys {
+                haystack.push_str(&key.to_lowercase());
+                haystack.push_str(&keymap_core::pretty_keystroke_for(platform, key).to_lowercase());
+            }
+            assert!(haystack.contains("fleet"), "{row:?} matches the filter");
+        }
+        filter.update(cx, |filter, cx| filter.set_plain_text("", cx));
+        cx.run_until_parked();
+        assert_eq!(rows(cx).len(), all.len());
+
+        // IME composition (marked text) is not applied to the filter until it is committed.
+        use gpui::EntityInputHandler as _;
+        cx.update(|window, cx| {
+            filter.update(cx, |filter, cx| {
+                filter.replace_and_mark_text_in_range(None, "ふ", None, window, cx)
+            })
+        });
+        cx.run_until_parked();
+        assert_eq!(rows(cx).len(), all.len(), "no filtering mid-composition");
+        cx.update(|window, cx| {
+            filter.update(cx, |filter, cx| {
+                filter.replace_text_in_range(Some(0..1), "ふ", window, cx)
+            })
+        });
+        cx.run_until_parked();
+        assert!(
+            rows(cx).len() < all.len(),
+            "the committed composition filters"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -21,7 +21,7 @@ fn file_finder_ranks_recent_files_and_finds_ignored_files_on_the_second_pass(
     std::fs::write(project.join(".env"), "SECRET=1\n").expect(".env");
     std::fs::write(project.join("build/out.js"), "x\n").expect("build/out.js");
     let settings_path = root.join("settings.json");
-    std::fs::write(&settings_path, r#"{"onboarded":true}"#).expect("settings");
+    std::fs::write(&settings_path, r#"{}"#).expect("settings");
     cx.update(|cx| settings::init(Some(settings_path), None, cx));
     let (workspace, cx) = cx.add_window_view(|_window, cx| {
         Workspace::new(vec![project.clone()], Theme::dark(), None, cx)
@@ -117,11 +117,7 @@ fn workspace_symbols_opens_indexing_placeholder(cx: &mut gpui::TestAppContext) {
     let file = root.join("src/Main.java");
     std::fs::write(&file, "public class Main {}\n").expect("java source");
     let settings_path = root.join("settings.json");
-    std::fs::write(
-        &settings_path,
-        r#"{"onboarded":true,"agent_prewarm":false}"#,
-    )
-    .expect("settings");
+    std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).expect("settings");
     cx.update(|cx| settings::init(Some(settings_path), None, cx));
     let (workspace, cx) = cx
         .add_window_view(|_window, cx| Workspace::new(vec![root.clone()], Theme::dark(), None, cx));

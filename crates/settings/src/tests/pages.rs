@@ -27,7 +27,7 @@ fn search_lists_matching_settings_across_pages(cx: &mut gpui::TestAppContext) {
         "mycoder-settings-search-{}.json",
         std::process::id()
     ));
-    std::fs::write(&path, r#"{ "onboarded": true }"#).expect("seed");
+    std::fs::write(&path, r#"{}"#).expect("seed");
     cx.update(|cx| init(Some(path.clone()), None, cx));
     let (view, cx) = cx.add_window_view(|_window, cx| {
         let mut view = SettingsView::new(Theme::dark(), gpui::red(), cx);

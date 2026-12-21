@@ -1,29 +1,27 @@
-//! connections — pass **connections** (which model API to reach, under whose account) to agents (issue #38 H3).
+//! connections — pass **connections** (which model API to reach) to agents (issue #38 H3).
 //!
 //! The connection side of the "agent × connection" two-axis destination model. The endpoint (format and base URL) comes from settings.json's
-//! `connections` (**user layer only** — `settings_core::USER_ONLY_KEYS`), and API keys live in the OS keychain
-//! ([`secrets`]). **mycoder itself never calls the API with these keys** — it only passes them when launching an agent
-//! (issue #38 §5-1). Models are still chosen from the agent's advertisements (mycoder holds no model names).
+//! `connections` (**user layer only** — `settings_core::USER_ONLY_KEYS`). **mycoder never stores, reads, or asks for API keys**:
+//! a key an agent CLI needs comes from that CLI's own environment or login. Models are still chosen from the agent's
+//! advertisements (mycoder holds no model names).
 //!
 //! How it's passed differs per agent ([`Harness`]):
 //! - **Claude Code** (claude-agent-acp): if it advertises `agentCapabilities.providers`, send `providers/set`
-//!   before `session/new` / `session/load` (`providerId: "main"`, key in the `Authorization` header).
+//!   before `session/new` / `session/load` (`providerId: "main"`, endpoint only).
 //!   The adapter puts this value into both Claude Code's env and settings (so the repo's `.claude/settings.json` env
-//!   can't override it). Older adapters that don't advertise it are relaunched with `ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN`.
+//!   can't override it). Older adapters that don't advertise it are relaunched with `ANTHROPIC_BASE_URL`.
 //!   Only Anthropic-compatible endpoints are supported (the adapter doesn't accept `openai`).
 //! - **DeepSeek Harness** (`dsh-acp`): passes to DeepSeek's route (Anthropic Messages endpoint) via `DSH_PROVIDER` /
-//!   `DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL`. dsh doesn't read `OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL` (other providers' endpoints
+//!   `DEEPSEEK_BASE_URL`. dsh doesn't read `OPENAI_BASE_URL` / `ANTHROPIC_BASE_URL` (other providers' endpoints
 //!   are configured in dsh's own profiles), and has no `providers/set`, so it only receives DeepSeek API connections.
-//! - **OpenCode**: only when the preset matches a built-in OpenCode provider (a models.dev id), pass the key via that
-//!   provider's environment variable, and use `OPENCODE_CONFIG_CONTENT` (stronger than the repo's `opencode.json`)
-//!   `enabled_providers` to restrict it to that provider = don't expose models from other connections. The endpoint is OpenCode's
-//!   default, so connections with a changed base URL aren't passed (their endpoint can't be honored).
+//! - **OpenCode**: only when the preset matches a built-in OpenCode provider (a models.dev id), use
+//!   `OPENCODE_CONFIG_CONTENT` (stronger than the repo's `opencode.json`) `enabled_providers` to restrict it to that
+//!   provider = don't expose models from other connections. The endpoint is OpenCode's default, so connections with a
+//!   changed base URL aren't passed (their endpoint can't be honored).
 //!
 //! Other agents don't receive connections because the method is unknown (Pi awaits a separate task's research). **Remote
-//! agents (started over SSH) don't receive them either** — keys never leave the local machine (out of scope for H3; the caller blocks this).
+//! agents (started over SSH) don't receive them either** (out of scope for H3; the caller blocks this).
 //! This module knows neither the UI nor the settings schema (same approach as `mcp` / `preset`).
-
-pub mod secrets;
 
 use crate::{Agent, CustomLaunch};
 use acp::v1::schema as v1;
@@ -41,16 +39,6 @@ pub enum Protocol {
     OpenAi,
 }
 
-/// Which header carries the key for an Anthropic-compatible endpoint (per each provider's Claude Code instructions).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AnthropicAuth {
-    /// `Authorization: Bearer <key>` (Claude Code's `ANTHROPIC_AUTH_TOKEN`). Most providers' instructions.
-    Bearer,
-    /// `x-api-key: <key>` (Claude Code's `ANTHROPIC_API_KEY`; Kimi Code's instructions). With `providers/set`,
-    /// the adapter always adds `Authorization: Bearer acp-proxy`, so put the same key in both headers.
-    ApiKey,
-}
-
 /// Built-in OpenCode providers (models.dev id and the environment variable that holds the key).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OpenCodeProvider {
@@ -60,9 +48,9 @@ pub struct OpenCodeProvider {
 
 /// Connection preset (chosen by Settings' "Add Connection"; fills in the base URL and format).
 ///
-/// URLs and key-header choices were verified on 2026-10-02 against each provider's Claude Code / OpenAI SDK
+/// URLs were verified on 2026-10-02 against each provider's Claude Code / OpenAI SDK
 /// instructions page (`docs`). If anything changes, only this table needs updating (settings.json keeps the URL chosen at the time). Even for the same provider,
-/// pay-as-you-go and coding-plan endpoints/keys can differ (Kimi, Qwen), so give them separate presets (mixing causes 401).
+/// pay-as-you-go and coding-plan endpoints can differ (Kimi, Qwen), so give them separate presets (mixing causes 401).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Preset {
     /// Spelling written to `connections.<id>.preset` in settings.json.
@@ -73,11 +61,6 @@ pub struct Preset {
     pub anthropic: Option<&'static str>,
     /// OpenAI-compatible endpoint (exactly the `base_url` from each provider's instructions).
     pub openai: Option<&'static str>,
-    pub anthropic_auth: AnthropicAuth,
-    /// Whether a key is required (local Ollama and generic compatible APIs can be empty).
-    pub needs_key: bool,
-    /// Token passed to the agent for keyless connections (Claude Code falls back to a saved login if nothing is present).
-    pub placeholder_token: Option<&'static str>,
     pub opencode: Option<OpenCodeProvider>,
     /// Link to each provider's instructions (shown in the settings UI).
     pub docs: &'static str,
@@ -115,9 +98,6 @@ pub const PRESETS: &[Preset] = &[
         name: Some("GLM Coding Plan (Z.ai)"),
         anthropic: Some("https://api.z.ai/api/anthropic"),
         openai: Some("https://api.z.ai/api/coding/paas/v4"),
-        anthropic_auth: AnthropicAuth::Bearer,
-        needs_key: true,
-        placeholder_token: None,
         opencode: Some(OpenCodeProvider {
             id: "zai-coding-plan",
             key_env: "ZHIPU_API_KEY",
@@ -129,9 +109,6 @@ pub const PRESETS: &[Preset] = &[
         name: Some("Kimi Code"),
         anthropic: Some("https://api.kimi.ai/coding/"),
         openai: Some("https://api.kimi.ai/coding/v1"),
-        anthropic_auth: AnthropicAuth::ApiKey,
-        needs_key: true,
-        placeholder_token: None,
         opencode: Some(OpenCodeProvider {
             id: "kimi-code-plan-global",
             key_env: "KIMI_API_KEY",
@@ -143,9 +120,6 @@ pub const PRESETS: &[Preset] = &[
         name: Some("Kimi API (Moonshot)"),
         anthropic: Some("https://api.moonshot.ai/anthropic"),
         openai: Some("https://api.moonshot.ai/v1"),
-        anthropic_auth: AnthropicAuth::Bearer,
-        needs_key: true,
-        placeholder_token: None,
         opencode: Some(OpenCodeProvider {
             id: "moonshotai",
             key_env: "MOONSHOT_API_KEY",
@@ -157,9 +131,6 @@ pub const PRESETS: &[Preset] = &[
         name: Some("MiniMax"),
         anthropic: Some("https://api.minimax.io/anthropic"),
         openai: Some("https://api.minimax.io/v1"),
-        anthropic_auth: AnthropicAuth::Bearer,
-        needs_key: true,
-        placeholder_token: None,
         opencode: Some(OpenCodeProvider {
             id: "minimax",
             key_env: "MINIMAX_API_KEY",
@@ -171,9 +142,6 @@ pub const PRESETS: &[Preset] = &[
         name: Some("Qwen Coding Plan (Alibaba Cloud)"),
         anthropic: Some("https://coding-intl.dashscope.aliyuncs.com/apps/anthropic"),
         openai: Some("https://coding-intl.dashscope.aliyuncs.com/v1"),
-        anthropic_auth: AnthropicAuth::Bearer,
-        needs_key: true,
-        placeholder_token: None,
         opencode: Some(OpenCodeProvider {
             id: "alibaba-coding-plan",
             key_env: "ALIBABA_CODING_PLAN_API_KEY",
@@ -185,9 +153,6 @@ pub const PRESETS: &[Preset] = &[
         name: Some("Qwen API (Alibaba Cloud Model Studio)"),
         anthropic: Some("https://dashscope-intl.aliyuncs.com/apps/anthropic"),
         openai: Some("https://dashscope-intl.aliyuncs.com/compatible-mode/v1"),
-        anthropic_auth: AnthropicAuth::Bearer,
-        needs_key: true,
-        placeholder_token: None,
         opencode: Some(OpenCodeProvider {
             id: "alibaba",
             key_env: "DASHSCOPE_API_KEY",
@@ -199,9 +164,6 @@ pub const PRESETS: &[Preset] = &[
         name: Some("Xiaomi MiMo"),
         anthropic: Some("https://api.xiaomimimo.com/anthropic"),
         openai: Some("https://api.xiaomimimo.com/v1"),
-        anthropic_auth: AnthropicAuth::Bearer,
-        needs_key: true,
-        placeholder_token: None,
         opencode: Some(OpenCodeProvider {
             id: "xiaomi",
             key_env: "XIAOMI_API_KEY",
@@ -213,9 +175,6 @@ pub const PRESETS: &[Preset] = &[
         name: Some("DeepSeek API"),
         anthropic: Some("https://api.deepseek.com/anthropic"),
         openai: Some("https://api.deepseek.com"),
-        anthropic_auth: AnthropicAuth::Bearer,
-        needs_key: true,
-        placeholder_token: None,
         opencode: Some(OpenCodeProvider {
             id: "deepseek",
             key_env: "DEEPSEEK_API_KEY",
@@ -227,9 +186,6 @@ pub const PRESETS: &[Preset] = &[
         name: Some("OpenRouter"),
         anthropic: Some("https://openrouter.ai/api"),
         openai: Some("https://openrouter.ai/api/v1"),
-        anthropic_auth: AnthropicAuth::Bearer,
-        needs_key: true,
-        placeholder_token: None,
         opencode: Some(OpenCodeProvider {
             id: "openrouter",
             key_env: "OPENROUTER_API_KEY",
@@ -241,9 +197,6 @@ pub const PRESETS: &[Preset] = &[
         name: Some("Ollama"),
         anthropic: Some("http://localhost:11434"),
         openai: Some("http://localhost:11434/v1"),
-        anthropic_auth: AnthropicAuth::Bearer,
-        needs_key: false,
-        placeholder_token: Some("ollama"),
         opencode: None,
         docs: "https://docs.ollama.com/integrations/claude-code",
     },
@@ -252,9 +205,6 @@ pub const PRESETS: &[Preset] = &[
         name: None,
         anthropic: None,
         openai: Some(""),
-        anthropic_auth: AnthropicAuth::Bearer,
-        needs_key: false,
-        placeholder_token: Some("mycoder"),
         opencode: None,
         docs: "",
     },
@@ -263,9 +213,6 @@ pub const PRESETS: &[Preset] = &[
         name: None,
         anthropic: Some(""),
         openai: None,
-        anthropic_auth: AnthropicAuth::Bearer,
-        needs_key: false,
-        placeholder_token: Some("mycoder"),
         opencode: None,
         docs: "",
     },
@@ -276,10 +223,10 @@ pub fn preset(id: &str) -> Option<&'static Preset> {
     PRESETS.iter().find(|preset| preset.id == id)
 }
 
-/// One connection (in acp_client terms, mapped from `connections.<id>` by the settings layer). Doesn't hold the key.
+/// One connection (in acp_client terms, mapped from `connections.<id>` by the settings layer).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Connection {
-    /// Key in `connections` (also used as the keychain item name).
+    /// Key in `connections`.
     pub id: String,
     /// Name shown in lists, pills, and notifications.
     pub name: String,
@@ -292,11 +239,6 @@ pub struct Connection {
 impl Connection {
     pub fn preset(&self) -> Option<&'static Preset> {
         preset(&self.preset)
-    }
-
-    /// Whether a key is required (only presets that explicitly say so are keyless).
-    pub fn needs_key(&self) -> bool {
-        self.preset().is_none_or(|preset| preset.needs_key)
     }
 
     /// Whether the endpoint still matches the preset default (the user hasn't changed the base URL). Ignores a trailing `/`.
@@ -329,7 +271,7 @@ pub fn is_valid_base_url(url: &str) -> bool {
     })
 }
 
-/// Whether the string is a valid connection id (used as a keychain item name, so only alphanumerics and `-`, `_`, `.`).
+/// Whether the string is a valid connection id (used as a settings key, so only alphanumerics and `-`, `_`, `.`).
 pub fn is_valid_connection_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 64
@@ -357,8 +299,6 @@ pub enum Refusal {
     NotAnOpenCodeProvider,
     /// A connection with a changed base URL (OpenCode connects to its own default endpoint, so the changed endpoint can't be honored).
     CustomUrlForOpenCode,
-    /// The key isn't in the keychain.
-    MissingKey,
 }
 
 impl std::fmt::Display for Refusal {
@@ -388,7 +328,6 @@ impl std::fmt::Display for Refusal {
                     "don't pass connections with a changed base URL to OpenCode"
                 )
             }
-            Refusal::MissingKey => write!(formatter, "the key isn't in the keychain"),
         }
     }
 }
@@ -443,7 +382,7 @@ impl Harness {
         }
     }
 
-    /// Whether this connection can be passed (key presence isn't checked yet).
+    /// Whether this connection can be passed.
     pub fn accepts(self, connection: &Connection) -> Result<(), Refusal> {
         match self {
             Harness::ClaudeCode => match connection.protocol {
@@ -476,23 +415,11 @@ impl Harness {
         }
     }
 
-    /// Build the connection to attach to the launch. `key` is the value read from the keychain (`None` is fine for keyless connections).
-    pub fn launch(
-        self,
-        connection: &Connection,
-        key: Option<&str>,
-    ) -> Result<ConnectionLaunch, Refusal> {
+    /// Build the connection to attach to the launch. Only the endpoint is passed: keys are not
+    /// mycoder's to handle (the agent CLI uses its own environment/login).
+    pub fn launch(self, connection: &Connection) -> Result<ConnectionLaunch, Refusal> {
         self.accepts(connection)?;
         let preset = connection.preset();
-        let key = key.map(str::trim).filter(|key| !key.is_empty());
-        let key = match (key, connection.needs_key()) {
-            (Some(key), _) => key.to_string(),
-            (None, true) => return Err(Refusal::MissingKey),
-            (None, false) => preset
-                .and_then(|preset| preset.placeholder_token)
-                .unwrap_or("mycoder")
-                .to_string(),
-        };
         let base_url = connection.base_url.trim().to_string();
         let mut launch = ConnectionLaunch {
             name: connection.name.clone(),
@@ -501,23 +428,12 @@ impl Harness {
         };
         match self {
             Harness::ClaudeCode => {
-                let auth = preset
-                    .map(|preset| preset.anthropic_auth)
-                    .unwrap_or(AnthropicAuth::Bearer);
-                // Put the key in `Authorization` (this replaces the adapter's `Bearer acp-proxy`).
-                // For endpoints using `x-api-key`, put the same key in both headers (just send the same key to the same endpoint).
-                let mut headers =
-                    BTreeMap::from([("Authorization".to_string(), format!("Bearer {key}"))]);
-                if auth == AnthropicAuth::ApiKey {
-                    headers.insert("x-api-key".to_string(), key.clone());
-                }
                 launch.provider = Some(ProviderRoute {
                     base_url: base_url.clone(),
-                    headers,
                 });
-                // Fallback for older adapters without the advertisement. As with `providers/set`, clear other endpoints and credentials
-                // before setting the endpoint and key (don't send the local `ANTHROPIC_API_KEY` to another provider).
-                for name in CLAUDE_ROUTING_ENV {
+                // Clear the other endpoint selectors before setting this endpoint. Credentials are
+                // left alone: the CLI reads them from its own environment/login.
+                for name in CLAUDE_ENDPOINT_ENV {
                     launch.env.insert(name.to_string(), String::new());
                 }
                 launch
@@ -529,25 +445,17 @@ impl Harness {
                 launch
                     .env
                     .insert("ANTHROPIC_BASE_URL".to_string(), base_url);
-                let key_variable = match auth {
-                    AnthropicAuth::Bearer => "ANTHROPIC_AUTH_TOKEN",
-                    AnthropicAuth::ApiKey => "ANTHROPIC_API_KEY",
-                };
-                launch.env.insert(key_variable.to_string(), key);
             }
             Harness::DeepSeekHarness => {
-                // Launch env takes precedence over dsh's saved credentials (per dsh's README priority).
                 launch
                     .env
                     .insert("DSH_PROVIDER".to_string(), DEEPSEEK.to_string());
                 launch.env.insert("DEEPSEEK_BASE_URL".to_string(), base_url);
-                launch.env.insert("DEEPSEEK_API_KEY".to_string(), key);
             }
             Harness::OpenCode => {
                 let Some(provider) = preset.and_then(|preset| preset.opencode) else {
                     return Err(Refusal::NotAnOpenCodeProvider);
                 };
-                launch.env.insert(provider.key_env.to_string(), key);
                 launch.env.insert(
                     "OPENCODE_CONFIG_CONTENT".to_string(),
                     serde_json::json!({ "enabled_providers": [provider.id] }).to_string(),
@@ -558,27 +466,21 @@ impl Harness {
     }
 }
 
-/// Env vars that determine Claude Code's endpoint and credentials (clear them all when passing a connection, matching the adapter's
-/// `createEnvForProvider` resetRouting).
-const CLAUDE_ROUTING_ENV: &[&str] = &[
+/// Env vars that determine Claude Code's endpoint (cleared when passing a connection, matching the
+/// adapter's `createEnvForProvider` resetRouting). Credential variables are not touched.
+const CLAUDE_ENDPOINT_ENV: &[&str] = &[
     "ANTHROPIC_BASE_URL",
     "ANTHROPIC_BEDROCK_BASE_URL",
     "ANTHROPIC_VERTEX_BASE_URL",
     "ANTHROPIC_VERTEX_PROJECT_ID",
     "CLOUD_ML_REGION",
     "AWS_REGION",
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "ANTHROPIC_CUSTOM_HEADERS",
-    "CLAUDE_CODE_OAUTH_TOKEN",
 ];
 
 /// Endpoint passed via `providers/set` (`providerId` is `main`, the only provider in claude-agent-acp).
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderRoute {
     pub base_url: String,
-    /// Headers carrying the key (each call replaces all headers = send the full set every time).
-    pub headers: BTreeMap<String, String>,
 }
 
 /// Id of the only provider in claude-agent-acp.
@@ -592,27 +494,10 @@ impl ProviderRoute {
             v1::LlmProtocol::Anthropic,
             self.base_url.clone(),
         )
-        .headers(
-            self.headers
-                .iter()
-                .map(|(name, value)| (name.clone(), value.clone()))
-                .collect(),
-        )
     }
 }
 
-impl std::fmt::Debug for ProviderRoute {
-    /// Don't print header values (keys) — keep them out of logs and panic messages.
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("ProviderRoute")
-            .field("base_url", &self.base_url)
-            .field("headers", &self.headers.keys().collect::<Vec<_>>())
-            .finish()
-    }
-}
-
-/// Connection attached to a launch (`SessionPreferences::connection`). It contains the key, so `Debug` prints only the name.
+/// Connection attached to a launch (`SessionPreferences::connection`). `Debug` prints only the name and env names.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ConnectionLaunch {
     /// Connection name (shown in notifications).
@@ -638,11 +523,12 @@ impl std::fmt::Debug for ConnectionLaunch {
 
 /// Whether a variable is **not read** from the repo's `.mycoder/task.env` in sessions that receive a connection.
 ///
-/// task.env belongs to the repo and is injected verbatim into the agent process. In a process that receives a connection key,
-/// don't read variables that can change the destination, transport, or loaded code (they could hijack the key):
-/// endpoints and credentials (`ANTHROPIC_*`, `OPENAI_*`, `OPENCODE_*`, `CLAUDE_CODE_*`, and provider-specific key vars),
-/// proxies and certificates (`HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`, …), and code injected at runtime (`NODE_OPTIONS`,
-/// `LD_PRELOAD`, `DYLD_*`, …). Connection variables are applied after task.env, so same-named vars are overwritten.
+/// task.env belongs to the repo and is injected verbatim into the agent process. In a process that receives a connection,
+/// don't read variables that can change the destination, transport, or loaded code (they could hijack the
+/// endpoint or the CLI's own credentials): endpoints (`ANTHROPIC_*`, `OPENAI_*`, `OPENCODE_*`, `CLAUDE_CODE_*`,
+/// `DEEPSEEK_*`, `DSH_*`), proxies and certificates (`HTTPS_PROXY`, `NODE_EXTRA_CA_CERTS`, …), and code injected at
+/// runtime (`NODE_OPTIONS`, `LD_PRELOAD`, `DYLD_*`, …). Connection variables are applied after task.env, so
+/// same-named vars are overwritten.
 pub fn guarded_from_task_env(name: &str) -> bool {
     const PREFIXES: &[&str] = &[
         "ANTHROPIC_",
@@ -684,8 +570,8 @@ pub fn guarded_from_task_env(name: &str) -> bool {
 /// Fingerprint of an agent's login (key for model-list caching, issue #38 H3). Changes when login or settings change.
 ///
 /// Only the **mtime and size** of login/config files are inspected; credential contents aren't read (except Claude Code's
-/// `.claude.json`, where a non-credential account id is read — macOS logins live in the keychain, so the file
-/// doesn't change). `env` is the env passed at launch (`CLAUDE_CONFIG_DIR` / `CODEX_HOME` can change the
+/// `.claude.json`, where a non-credential account id is read — macOS keeps its login credentials outside that
+/// file, so it doesn't change). `env` is the env passed at launch (`CLAUDE_CONFIG_DIR` / `CODEX_HOME` can change the
 /// location, and that location is used). Only for local agents, since it inspects local files.
 pub fn login_fingerprint(agent_id: &str, env: &BTreeMap<String, String>) -> u64 {
     let mut hasher = std::hash::DefaultHasher::new();
@@ -749,20 +635,16 @@ fn login_files(agent_id: &str, env: &BTreeMap<String, String>) -> Vec<PathBuf> {
                     .map(|root| root.join("opencode/opencode.jsonc")),
             ]
         }
-        "copilot" => vec![
-            under_home(".copilot/config.json"),
-            under_home(".config/gh/hosts.yml"),
-        ],
-        "qwen" => vec![under_home(".qwen/settings.json"), under_home(".qwen/.env")],
-        "kimi" => vec![
-            under_home(".kimi-code/config.toml"),
-            under_home(".kimi-code/credentials.json"),
-        ],
-        "grok" => vec![
-            under_home(".grok/config.toml"),
-            under_home(".grok/credentials.json"),
-        ],
-        _ => Vec::new(),
+        _ => crate::AgentKind::by_id(agent_id)
+            .and_then(|kind| kind.spec())
+            .map(|spec| {
+                spec.auth
+                    .files
+                    .iter()
+                    .map(|file| under_home(file))
+                    .collect()
+            })
+            .unwrap_or_default(),
     };
     files.into_iter().flatten().collect()
 }
@@ -812,53 +694,34 @@ mod tests {
         )
     }
 
-    /// Claude Code: `providers/set` endpoint and key headers, plus env for non-advertising adapters (clear other endpoints and credentials
-    /// before setting them = don't send the local `ANTHROPIC_API_KEY` to another provider).
+    /// Claude Code: `providers/set` gets the endpoint, plus env for non-advertising adapters.
+    /// Credentials are left to the CLI's own environment/login.
     #[test]
     fn claude_code_gets_a_provider_route_and_an_env_fallback() {
-        let launch = Harness::ClaudeCode
-            .launch(&glm(), Some(" sk-test-key "))
-            .expect("can pass");
+        let launch = Harness::ClaudeCode.launch(&glm()).expect("can pass");
         let route = launch.provider.as_ref().expect("passed via providers/set");
         assert_eq!(route.base_url, "https://api.z.ai/api/anthropic");
-        assert_eq!(route.headers["Authorization"], "Bearer sk-test-key");
         let request = serde_json::to_value(route.set_request()).expect("JSON");
         assert_eq!(
             request,
             serde_json::json!({ "providerId": "main", "apiType": "anthropic",
-                                "baseUrl": "https://api.z.ai/api/anthropic",
-                                "headers": { "Authorization": "Bearer sk-test-key" } })
+                                "baseUrl": "https://api.z.ai/api/anthropic" })
         );
         assert_eq!(
             launch.env["ANTHROPIC_BASE_URL"],
             "https://api.z.ai/api/anthropic"
         );
-        assert_eq!(launch.env["ANTHROPIC_AUTH_TOKEN"], "sk-test-key");
-        assert_eq!(launch.env["ANTHROPIC_API_KEY"], "", "clear the local key");
-        assert_eq!(launch.env["CLAUDE_CODE_OAUTH_TOKEN"], "");
+        for credential in [
+            "ANTHROPIC_AUTH_TOKEN",
+            "ANTHROPIC_API_KEY",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+        ] {
+            assert!(
+                !launch.env.contains_key(credential),
+                "leave {credential} to the CLI"
+            );
+        }
         assert_eq!(launch.env["CLAUDE_CODE_USE_BEDROCK"], "0");
-        // Debug doesn't print the key.
-        let debug = format!("{launch:?}");
-        assert!(!debug.contains("sk-test-key"), "{debug}");
-    }
-
-    /// Kimi Code uses an `x-api-key` endpoint: `providers/set` puts the same key in both headers, and
-    /// env for non-advertising adapters passes it via `ANTHROPIC_API_KEY` (`ANTHROPIC_AUTH_TOKEN` is cleared).
-    #[test]
-    fn an_api_key_endpoint_gets_the_key_in_both_headers() {
-        let kimi = connection(
-            "kimi-code",
-            Protocol::Anthropic,
-            "https://api.kimi.ai/coding/",
-        );
-        let launch = Harness::ClaudeCode
-            .launch(&kimi, Some("kk"))
-            .expect("can pass");
-        let route = launch.provider.as_ref().expect("providers/set");
-        assert_eq!(route.headers["Authorization"], "Bearer kk");
-        assert_eq!(route.headers["x-api-key"], "kk");
-        assert_eq!(launch.env["ANTHROPIC_API_KEY"], "kk");
-        assert_eq!(launch.env["ANTHROPIC_AUTH_TOKEN"], "");
     }
 
     #[test]
@@ -887,7 +750,7 @@ mod tests {
             "https://api.deepseek.com/anthropic",
         );
         let launch = Harness::DeepSeekHarness
-            .launch(&deepseek, Some("sk-ds"))
+            .launch(&deepseek)
             .expect("can pass");
         assert!(launch.provider.is_none(), "passed via env");
         assert_eq!(launch.env["DSH_PROVIDER"], "deepseek");
@@ -895,21 +758,25 @@ mod tests {
             launch.env["DEEPSEEK_BASE_URL"],
             "https://api.deepseek.com/anthropic"
         );
-        assert_eq!(launch.env["DEEPSEEK_API_KEY"], "sk-ds");
+        assert!(
+            !launch.env.contains_key("DEEPSEEK_API_KEY"),
+            "the CLI's own key is not touched"
+        );
         assert!(
             !launch.env.contains_key("OPENAI_BASE_URL"),
             "dsh doesn't read it"
         );
     }
 
-    /// OpenCode: pass the key via the built-in provider's variable and restrict it to that provider. Connections with a changed
-    /// base URL and those that don't match an OpenCode provider aren't passed.
+    /// OpenCode: restrict the config to the built-in provider. Connections with a changed base URL and
+    /// those that don't match an OpenCode provider aren't passed.
     #[test]
     fn opencode_takes_presets_it_knows_with_their_own_url() {
-        let launch = Harness::OpenCode
-            .launch(&glm(), Some("zk"))
-            .expect("can pass");
-        assert_eq!(launch.env["ZHIPU_API_KEY"], "zk");
+        let launch = Harness::OpenCode.launch(&glm()).expect("can pass");
+        assert!(
+            !launch.env.contains_key("ZHIPU_API_KEY"),
+            "the CLI's own key is not touched"
+        );
         let config: serde_json::Value =
             serde_json::from_str(&launch.env["OPENCODE_CONFIG_CONTENT"]).expect("JSON");
         assert_eq!(
@@ -936,23 +803,6 @@ mod tests {
         );
     }
 
-    /// Don't launch when a connection requires a key but none is present (don't silently use the user's own login). Keyless
-    /// Ollama receives a fixed token so it won't ask for a login.
-    #[test]
-    fn a_missing_key_is_refused_unless_the_preset_needs_none() {
-        assert_eq!(
-            Harness::ClaudeCode.launch(&glm(), None),
-            Err(Refusal::MissingKey)
-        );
-        assert_eq!(
-            Harness::ClaudeCode.launch(&glm(), Some("  ")),
-            Err(Refusal::MissingKey)
-        );
-        let ollama = connection("ollama", Protocol::Anthropic, "http://localhost:11434");
-        let launch = Harness::ClaudeCode.launch(&ollama, None).expect("can pass");
-        assert_eq!(launch.env["ANTHROPIC_AUTH_TOKEN"], "ollama");
-    }
-
     #[test]
     fn base_urls_and_ids_are_checked_before_saving() {
         for good in [
@@ -977,7 +827,7 @@ mod tests {
         assert!(!is_valid_connection_id(""));
     }
 
-    /// In sessions that receive a connection key, task.env can't set the endpoint, proxies, or injected code.
+    /// In sessions that receive a connection, task.env can't set the endpoint, proxies, or injected code.
     #[test]
     fn task_env_cannot_reroute_a_connection() {
         for name in [
@@ -1053,12 +903,6 @@ mod tests {
                 assert_eq!(url.is_empty(), generic, "{}", preset.id);
                 assert!(generic || is_valid_base_url(url), "{}: {url}", preset.id);
             }
-            assert_eq!(
-                preset.needs_key,
-                preset.placeholder_token.is_none(),
-                "{}",
-                preset.id
-            );
         }
     }
 }

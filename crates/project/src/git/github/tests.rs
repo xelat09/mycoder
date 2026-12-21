@@ -58,3 +58,65 @@ fn parse_github_slug_accepts_enterprise_hosts() {
         None
     );
 }
+
+// ── Pull-request review queue ──
+
+#[test]
+fn pr_list_args_select_each_filter() {
+    let review = pr_list_args(PrFilter::ReviewRequested);
+    assert!(review
+        .windows(2)
+        .any(|pair| pair == ["--search", "review-requested:@me"]));
+    let assigned = pr_list_args(PrFilter::Assigned);
+    assert!(assigned
+        .windows(2)
+        .any(|pair| pair == ["--assignee", "@me"]));
+    let authored = pr_list_args(PrFilter::Authored);
+    assert!(authored.windows(2).any(|pair| pair == ["--author", "@me"]));
+    // The JSON field list and limit are always there.
+    for args in [review, assigned, authored] {
+        assert!(args.contains(&"--json".to_string()));
+        assert!(args.contains(&"--limit".to_string()));
+    }
+}
+
+#[test]
+fn parse_pr_list_reads_fields_and_classifies_checks() {
+    let json = r#"[
+      {
+        "number": 7, "title": "Fix login", "author": {"login": "ada"},
+        "headRefName": "fix-login", "baseRefName": "main", "isDraft": true,
+        "reviewDecision": "REVIEW_REQUIRED",
+        "statusCheckRollup": [{"conclusion": "SUCCESS"}, {"state": "PENDING"}],
+        "url": "https://github.com/o/r/pull/7"
+      },
+      {
+        "number": 8, "title": "Bump deps", "author": {"login": "bob"},
+        "headRefName": "deps", "baseRefName": "main", "isDraft": false,
+        "reviewDecision": "", "statusCheckRollup": [{"conclusion": "FAILURE"}],
+        "url": "https://github.com/o/r/pull/8"
+      },
+      {
+        "number": 9, "title": "Docs", "author": {"login": "cy"},
+        "headRefName": "docs", "baseRefName": "main", "isDraft": false,
+        "reviewDecision": "APPROVED", "statusCheckRollup": [],
+        "url": "https://github.com/o/r/pull/9"
+      }
+    ]"#;
+    let prs = parse_pr_list(json).expect("valid gh JSON");
+    assert_eq!(prs.len(), 3);
+    assert_eq!(prs[0].number, 7);
+    assert_eq!(prs[0].author, "ada");
+    assert!(prs[0].draft);
+    assert_eq!(prs[0].checks, CheckRollup::Pending);
+    assert_eq!(prs[1].checks, CheckRollup::Failing);
+    assert_eq!(prs[2].checks, CheckRollup::None);
+    assert_eq!(prs[2].review_decision, "APPROVED");
+    assert!(prs[0].summary().contains("#7 Fix login"));
+    assert!(prs[0].summary().contains("[draft]"));
+}
+
+#[test]
+fn parse_pr_list_rejects_invalid_json() {
+    assert!(parse_pr_list("not json").is_err());
+}

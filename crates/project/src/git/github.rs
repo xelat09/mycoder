@@ -1,8 +1,9 @@
-//! GitHub CLI integration (remotes, PR pages).
+//! GitHub CLI integration (remotes, pull requests).
 
 use super::command::{ensure_command_success, run_git};
 use anyhow::{Context as _, Result};
 use host::{CommandOutput, CommandSpec, Host, LocalHost};
+use serde::Deserialize;
 use std::path::Path;
 
 // ── GitHub integration (M8: via `gh` CLI, run on the same host as git = same flow for remote repos) ──
@@ -91,6 +92,183 @@ pub fn open_pr_web_on(host: &dyn Host, dir: &Path) -> Result<()> {
     let output = run_gh(host, dir, ["repo", "view", "--web"])
         .context("gh repo view failed (is gh installed?)")?;
     ensure_command_success(&output, "can't open the repository")
+}
+
+// ── Pull-request review queue (P6 D1) ──
+
+/// Which pull requests the review queue asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrFilter {
+    /// Pull requests asking for my review.
+    ReviewRequested,
+    /// Pull requests assigned to me.
+    Assigned,
+    /// Pull requests I opened.
+    Authored,
+}
+
+impl PrFilter {
+    /// The `gh pr list` selector for this filter.
+    pub fn gh_args(self) -> [&'static str; 2] {
+        match self {
+            Self::ReviewRequested => ["--search", "review-requested:@me"],
+            Self::Assigned => ["--assignee", "@me"],
+            Self::Authored => ["--author", "@me"],
+        }
+    }
+}
+
+/// Aggregate state of a pull request's checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CheckRollup {
+    /// No checks reported.
+    None,
+    Pending,
+    Passing,
+    Failing,
+}
+
+/// One open pull request, as shown in the review queue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequest {
+    pub number: u64,
+    pub title: String,
+    pub author: String,
+    pub head: String,
+    pub base: String,
+    pub draft: bool,
+    /// `APPROVED` / `CHANGES_REQUESTED` / `REVIEW_REQUIRED`, or empty.
+    pub review_decision: String,
+    pub checks: CheckRollup,
+    pub url: String,
+}
+
+impl PullRequest {
+    /// One-line metadata for the review prompt.
+    pub fn summary(&self) -> String {
+        let mut summary = format!(
+            "#{} {} ({} → {})",
+            self.number, self.title, self.head, self.base
+        );
+        if self.draft {
+            summary.push_str(" [draft]");
+        }
+        if !self.review_decision.is_empty() {
+            summary.push_str(&format!(" [{}]", self.review_decision.to_ascii_lowercase()));
+        }
+        summary
+    }
+}
+
+/// `gh pr list` arguments for `filter`.
+pub fn pr_list_args(filter: PrFilter) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "pr",
+        "list",
+        "--json",
+        "number,title,author,headRefName,baseRefName,isDraft,reviewDecision,statusCheckRollup,url",
+        "--limit",
+        "30",
+    ]
+    .iter()
+    .map(|arg| arg.to_string())
+    .collect();
+    args.extend(filter.gh_args().iter().map(|arg| arg.to_string()));
+    args
+}
+
+/// One `statusCheckRollup` entry: a check run (`conclusion`) or a commit status (`state`).
+#[derive(Debug, Deserialize)]
+struct GhCheck {
+    conclusion: Option<String>,
+    state: Option<String>,
+}
+
+/// One row of `gh pr list --json …` (only the fields [`pr_list_args`] asks for).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GhPullRequest {
+    number: u64,
+    #[serde(default)]
+    title: String,
+    author: Option<GhAuthor>,
+    #[serde(default)]
+    head_ref_name: String,
+    #[serde(default)]
+    base_ref_name: String,
+    #[serde(default)]
+    is_draft: bool,
+    review_decision: Option<String>,
+    status_check_rollup: Option<Vec<GhCheck>>,
+    #[serde(default)]
+    url: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GhAuthor {
+    #[serde(default)]
+    login: String,
+}
+
+/// Classify `gh`'s `statusCheckRollup` entries.
+fn check_rollup(checks: Option<&[GhCheck]>) -> CheckRollup {
+    let Some(checks) = checks.filter(|checks| !checks.is_empty()) else {
+        return CheckRollup::None;
+    };
+    let mut pending = false;
+    for check in checks {
+        let state = check
+            .conclusion
+            .as_deref()
+            .or(check.state.as_deref())
+            .unwrap_or("");
+        match state {
+            "SUCCESS" | "NEUTRAL" | "SKIPPED" => {}
+            "FAILURE" | "ERROR" | "CANCELLED" | "TIMED_OUT" | "ACTION_REQUIRED"
+            | "STARTUP_FAILURE" => {
+                return CheckRollup::Failing;
+            }
+            // PENDING, QUEUED, IN_PROGRESS, EXPECTED or anything unknown: not settled yet.
+            _ => pending = true,
+        }
+    }
+    if pending {
+        CheckRollup::Pending
+    } else {
+        CheckRollup::Passing
+    }
+}
+
+/// Parse `gh pr list --json …` output.
+pub fn parse_pr_list(json: &str) -> Result<Vec<PullRequest>> {
+    let rows: Vec<GhPullRequest> =
+        serde_json::from_str(json).context("gh pr list returned invalid JSON")?;
+    Ok(rows
+        .into_iter()
+        .map(|row| PullRequest {
+            number: row.number,
+            title: row.title,
+            author: row.author.map(|author| author.login).unwrap_or_default(),
+            head: row.head_ref_name,
+            base: row.base_ref_name,
+            draft: row.is_draft,
+            review_decision: row.review_decision.unwrap_or_default(),
+            checks: check_rollup(row.status_check_rollup.as_deref()),
+            url: row.url,
+        })
+        .collect())
+}
+
+/// List open pull requests for `filter`.
+pub fn list_prs(dir: &Path, filter: PrFilter) -> Result<Vec<PullRequest>> {
+    list_prs_on(&LocalHost, dir, filter)
+}
+
+pub fn list_prs_on(host: &dyn Host, dir: &Path, filter: PrFilter) -> Result<Vec<PullRequest>> {
+    let output =
+        run_gh(host, dir, pr_list_args(filter)).context("gh pr list failed (is gh installed?)")?;
+    ensure_command_success(&output, "could not list pull requests")?;
+    parse_pr_list(&String::from_utf8_lossy(&output.stdout))
 }
 
 #[cfg(test)]

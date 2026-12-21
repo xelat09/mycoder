@@ -1,5 +1,5 @@
 use super::*;
-use gpui::{Div, FontWeight, MouseButton};
+use gpui::{Div, FontWeight, MouseButton, Role};
 
 impl SettingsView {
     /// Setup steps (inside an expanded preparing row). Completed steps show ✓; the next one shows a numbered circle + description + command +
@@ -190,44 +190,53 @@ impl SettingsView {
                 .iter()
                 .position(|known| known.id == kind.id)
         });
+        let press_step = move |view: &mut SettingsView, cx: &mut Context<SettingsView>| match press
+        {
+            Press::Install(kind) => view.start_agent_setup(kind, cx),
+            Press::Login(kind) => view.start_agent_login(kind, cx),
+            Press::Run(command) => match agent_index {
+                Some(agent_index) => view.run_agent_command(agent_index, command, cx),
+                None => cx.emit(SettingsViewEvent::RunCommand {
+                    command: command.to_string(),
+                    title: command_tab_title(None, command),
+                }),
+            },
+        };
+        let mouse_step = press_step;
+        let key_step = press_step;
+        let label = step.button.clone();
+        let focused = self.focus_run(move |view, _, cx| key_step(view, cx));
         Some(
-            div()
-                .id(id)
-                .flex_none()
-                .h(px(24.))
-                .px(px(10.))
-                .flex()
-                .items_center()
-                .rounded(px(5.))
-                .bg(theme.bg3)
-                .border_1()
-                .border_color(theme.border)
-                .text_size(px(11.5))
-                .text_color(theme.fg0)
-                .whitespace_nowrap()
-                .cursor_pointer()
-                .hover(|style| style.border_color(theme.fg2))
-                .child(SharedString::from(step.button.clone()))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |view, _, _window, cx| {
-                        cx.stop_propagation();
-                        match press {
-                            Press::Install(kind) => view.start_agent_setup(kind, cx),
-                            Press::Login(kind) => view.start_agent_login(kind, cx),
-                            Press::Run(command) => match agent_index {
-                                Some(agent_index) => {
-                                    view.run_agent_command(agent_index, command, cx)
-                                }
-                                None => cx.emit(SettingsViewEvent::RunCommand {
-                                    command: command.to_string(),
-                                    title: command_tab_title(None, command),
-                                }),
-                            },
-                        }
-                    }),
-                )
-                .into_any_element(),
+            self.focus_ring(
+                focused,
+                div()
+                    .id(id)
+                    .role(Role::Button)
+                    .aria_label(label.clone())
+                    .flex_none()
+                    .h(px(24.))
+                    .px(px(10.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(5.))
+                    .bg(theme.bg3)
+                    .border_1()
+                    .border_color(theme.border)
+                    .text_size(px(11.5))
+                    .text_color(theme.fg0)
+                    .whitespace_nowrap()
+                    .cursor_pointer()
+                    .hover(|style| style.border_color(theme.fg2))
+                    .child(SharedString::from(label))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |view, _, _window, cx| {
+                            cx.stop_propagation();
+                            mouse_step(view, cx);
+                        }),
+                    ),
+            )
+            .into_any_element(),
         )
     }
 

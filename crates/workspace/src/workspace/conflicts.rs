@@ -1232,11 +1232,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let settings_path = root.join("settings.json");
-        std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .unwrap();
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
         let file = root.join("merge.rs");
         std::fs::write(&file, format!("{THREE_WAY}{TWO_WAY}")).unwrap();
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
@@ -1310,11 +1306,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let settings_path = root.join("settings.json");
-        std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .unwrap();
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
         let file = root.join("merge.rs");
         std::fs::write(&file, content).unwrap();
         cx.update(|cx| {
@@ -1710,11 +1702,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let settings_path = root.join("settings.json");
-        std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .unwrap();
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
         let file = root.join("merge.rs");
         std::fs::write(&file, format!("{TWO_WAY}{TWO_WAY}")).unwrap();
         cx.update(|cx| settings::init(Some(settings_path), None, cx));

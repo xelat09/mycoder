@@ -21,7 +21,7 @@ fn closed_tabs_do_not_come_back_after_restart(cx: &mut gpui::TestAppContext) {
         std::fs::write(path, "x\n").unwrap();
     }
     let settings_path = root.join("settings.json");
-    std::fs::write(&settings_path, r#"{"onboarded":true}"#).unwrap();
+    std::fs::write(&settings_path, r#"{}"#).unwrap();
     cx.update(|cx| settings::init(Some(settings_path), None, cx));
 
     let storage = storage::Storage::open(&root.join("mycoder.db")).unwrap();
@@ -122,7 +122,7 @@ fn the_tab_menu_closes_the_tabs_it_names(cx: &mut gpui::TestAppContext) {
         std::fs::write(path, "x\n").unwrap();
     }
     let settings_path = root.join("settings.json");
-    std::fs::write(&settings_path, r#"{"onboarded":true}"#).unwrap();
+    std::fs::write(&settings_path, r#"{}"#).unwrap();
     cx.update(|cx| settings::init(Some(settings_path), None, cx));
 
     let (workspace, cx) = cx.add_window_view(|_window, cx| {
@@ -190,7 +190,7 @@ fn closing_the_window_does_not_drop_the_pending_tab_save(cx: &mut gpui::TestAppC
         std::fs::write(path, "x\n").unwrap();
     }
     let settings_path = root.join("settings.json");
-    std::fs::write(&settings_path, r#"{"onboarded":true}"#).unwrap();
+    std::fs::write(&settings_path, r#"{}"#).unwrap();
     cx.update(|cx| settings::init(Some(settings_path), None, cx));
 
     let storage = storage::Storage::open(&root.join("mycoder.db")).unwrap();
@@ -260,7 +260,7 @@ fn a_missing_project_does_not_shift_restored_tabs(cx: &mut gpui::TestAppContext)
     std::fs::write(&a1, "x\n").unwrap();
     std::fs::write(&c1, "x\n").unwrap();
     let settings_path = root.join("settings.json");
-    std::fs::write(&settings_path, r#"{"onboarded":true}"#).unwrap();
+    std::fs::write(&settings_path, r#"{}"#).unwrap();
     cx.update(|cx| settings::init(Some(settings_path), None, cx));
 
     let (workspace, cx) = cx.add_window_view(|_window, cx| {

@@ -217,7 +217,7 @@ mod tests {
         let settings_path = root.join("settings.json");
         std::fs::write(
             &settings_path,
-            format!(r#"{{"onboarded":true,"agent_prewarm":false,"auto_save":"{mode}"}}"#),
+            format!(r#"{{"agent_prewarm":false,"auto_save":"{mode}"}}"#),
         )
         .expect("can write settings");
         cx.update(|cx| settings::init(Some(settings_path), None, cx));

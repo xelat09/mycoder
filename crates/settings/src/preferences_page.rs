@@ -1,29 +1,7 @@
 //! Settings › Preferences page (behavior, editor, chat, AI helpers).
 
 use super::*;
-use gpui::{Div, FontWeight, MouseButton};
-
-/// Notification-sound segment (bundled cat meow → system sound → off). Both rows (Done and
-/// Awaiting Input) use the same order, so a different sound can be assigned to each cue. Sounds with
-/// no label show their id verbatim (so adding a new sound doesn't make it unselectable while waiting
-/// for translations).
-fn sound_options() -> Vec<(&'static str, String)> {
-    let mut options: Vec<(&'static str, String)> = settings_core::SOUND_VOICES
-        .iter()
-        .map(|voice| {
-            let label = match *voice {
-                "nya" => i18n::t!("settings.sound_nya"),
-                "nyaan" => i18n::t!("settings.sound_nyaan"),
-                "mew" => i18n::t!("settings.sound_mew"),
-                other => other.to_string(),
-            };
-            (*voice, label)
-        })
-        .collect();
-    options.push(("system", i18n::t!("settings.sound_system")));
-    options.push(("off", i18n::t!("settings.sound_off")));
-    options
-}
+use gpui::{Div, FontWeight, MouseButton, Role};
 
 impl SettingsView {
     /// "Behavior & Editor" section (settings.json is the truth; this is just the control surface).
@@ -91,7 +69,6 @@ impl SettingsView {
                     ("after_delay", i18n::t!("settings.auto_save_after_delay")),
                 ],
                 &settings.auto_save,
-                false,
                 cx,
             ))
             .child(self.toggle_row(
@@ -113,8 +90,8 @@ impl SettingsView {
             .child(self.toggle_row(
                 "update_check",
                 7,
-                i18n::t!("settings.pref_update_check"),
-                Some(i18n::t!("settings.pref_update_check_sub")),
+                i18n::t!("settings.pref_agent_list_refresh"),
+                Some(i18n::t!("settings.pref_agent_list_refresh_sub")),
                 settings.update_check,
                 cx,
             ))
@@ -195,7 +172,6 @@ impl SettingsView {
                     ("underline", i18n::t!("settings.terminal_cursor_underline")),
                 ],
                 &settings.terminal_cursor,
-                false,
                 cx,
             ))
             .child(self.terminal_color_scheme_row(settings, cx))
@@ -220,35 +196,6 @@ impl SettingsView {
                 cx,
             ))
             .child(self.ghostty_import_row(cx))
-            .child(self.segmented_row_with(
-                "sound_done",
-                i18n::t!("settings.pref_sound_done"),
-                None,
-                &sound_options(),
-                &settings.sound_done,
-                true,
-                cx,
-            ))
-            .child(self.segmented_row_with(
-                "sound_waiting",
-                i18n::t!("settings.pref_sound_waiting"),
-                None,
-                &sound_options(),
-                &settings.sound_waiting,
-                true,
-                cx,
-            ))
-            // Notification sound volume (O13). Zero means silent.
-            .child(self.stepper_row(
-                "sound_volume",
-                i18n::t!("settings.pref_sound_volume"),
-                settings.sound_volume as f64,
-                0.0,
-                100.0,
-                10.0,
-                true,
-                cx,
-            ))
             .child(self.toggle_row(
                 "system_notifications",
                 7,
@@ -267,7 +214,6 @@ impl SettingsView {
                     ("never", i18n::t!("settings.confirm_quit_never")),
                 ],
                 &settings.confirm_quit,
-                false,
                 cx,
             ))
             // Prevent sleep while an agent is working (O13). Value is `keep_awake` in settings.json.
@@ -285,7 +231,6 @@ impl SettingsView {
                             ("off", i18n::t!("settings.keep_awake_off")),
                         ],
                         &settings.keep_awake,
-                        false,
                         cx,
                     ))
                 },
@@ -325,6 +270,43 @@ impl SettingsView {
             .child(self.chat_group(settings, cx))
             .child(self.oneshot_helpers_group(settings, cx))
     }
+    /// Clear the chat storage override (mouse and keyboard share this).
+    pub(crate) fn reset_chat_directory(&mut self, cx: &mut Context<Self>) {
+        let result = set_nested_user_value(
+            cx,
+            "chat",
+            "directory",
+            serde_json::Value::String(String::new()),
+        );
+        self.report_save(result, cx);
+        cx.notify();
+    }
+
+    /// Ask the shell to open settings.json (mouse and keyboard share this).
+    pub(crate) fn request_settings_json(&mut self, cx: &mut Context<Self>) {
+        cx.emit(SettingsViewEvent::OpenSettingsJson);
+    }
+
+    /// Drop the per-agent one-shot template overrides (mouse and keyboard share this).
+    pub(crate) fn reset_oneshot_templates(&mut self, ids: &[String], cx: &mut Context<Self>) {
+        for id in ids {
+            self.report_save(set_oneshot_template(cx, id, None), cx);
+        }
+        cx.notify();
+    }
+
+    /// Set the chat auto-stop minutes (mouse and keyboard share this).
+    fn set_chat_idle_stop_minutes(&mut self, minutes: f64, cx: &mut Context<Self>) {
+        let result = set_nested_user_value(
+            cx,
+            "chat",
+            "idle_stop_minutes",
+            serde_json::json!(minutes as i64),
+        );
+        self.report_save(result, cx);
+        cx.notify();
+    }
+
     /// Chat mode settings (`docs/CHAT.md` §2.2 / §4.1): storage location, auto-stop, custom
     /// instructions.
     fn chat_group(&self, settings: &Settings, cx: &mut Context<Self>) -> Div {
@@ -344,14 +326,20 @@ impl SettingsView {
                 .child(SharedString::from(label))
         };
         let directory = settings.chat.directory.trim().to_string();
+        let pick_focused = self.focus_run(|view, _window, cx| view.pick_chat_directory(cx));
+        let reset_focused = !directory.is_empty()
+            && self.focus_run(|view, _window, cx| view.reset_chat_directory(cx));
         let directory_control = div()
             .flex()
             .items_center()
             .gap(px(6.))
             .child(
-                small_button(
-                    "chat-directory-pick",
-                    i18n::t!("settings.chat_directory_pick"),
+                self.focus_ring(
+                    pick_focused,
+                    small_button(
+                        "chat-directory-pick",
+                        i18n::t!("settings.chat_directory_pick"),
+                    ),
                 )
                 .on_mouse_down(
                     MouseButton::Left,
@@ -360,55 +348,49 @@ impl SettingsView {
             )
             .when(!directory.is_empty(), |row| {
                 row.child(
-                    small_button(
-                        "chat-directory-reset",
-                        i18n::t!("settings.chat_directory_reset"),
+                    self.focus_ring(
+                        reset_focused,
+                        small_button(
+                            "chat-directory-reset",
+                            i18n::t!("settings.chat_directory_reset"),
+                        ),
                     )
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|view, _, _window, cx| {
-                            let result = set_nested_user_value(
-                                cx,
-                                "chat",
-                                "directory",
-                                serde_json::Value::String(String::new()),
-                            );
-                            view.report_save(result, cx);
-                            cx.notify();
-                        }),
+                        cx.listener(|view, _, _window, cx| view.reset_chat_directory(cx)),
                     ),
                 )
             })
             .into_any_element();
         let idle = settings.chat.idle_stop_minutes as f64;
         let idle_button = |id: (&'static str, usize), glyph: &'static str, target: f64| {
-            div()
-                .id(id)
-                .size(px(22.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(5.))
-                .border_1()
-                .border_color(theme.border)
-                .text_size(px(13.))
-                .text_color(theme.fg1)
-                .cursor_pointer()
-                .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-                .child(glyph)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |view, _, _window, cx| {
-                        let result = set_nested_user_value(
-                            cx,
-                            "chat",
-                            "idle_stop_minutes",
-                            serde_json::json!(target as i64),
-                        );
-                        view.report_save(result, cx);
-                        cx.notify();
-                    }),
-                )
+            let focused =
+                self.focus_run(move |view, _, cx| view.set_chat_idle_stop_minutes(target, cx));
+            self.focus_ring(
+                focused,
+                div()
+                    .id(id)
+                    .role(Role::Button)
+                    .aria_label(format!("{} {glyph}", i18n::t!("settings.chat_idle_stop")))
+                    .size(px(22.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(5.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .text_size(px(13.))
+                    .text_color(theme.fg1)
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                    .child(glyph)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |view, _, _window, cx| {
+                            view.set_chat_idle_stop_minutes(target, cx);
+                        }),
+                    ),
+            )
         };
         let idle_control = div()
             .flex()
@@ -435,15 +417,21 @@ impl SettingsView {
                 head
             }
         };
-        let instructions_control = small_button(
-            "chat-instructions-edit",
-            i18n::t!("settings.open_json_button"),
-        )
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|_, _, _window, cx| cx.emit(SettingsViewEvent::OpenSettingsJson)),
-        )
-        .into_any_element();
+        let instructions_focused =
+            self.focus_run(|view, _window, cx| view.request_settings_json(cx));
+        let instructions_control = self
+            .focus_ring(
+                instructions_focused,
+                small_button(
+                    "chat-instructions-edit",
+                    i18n::t!("settings.open_json_button"),
+                ),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|view, _, _window, cx| view.request_settings_json(cx)),
+            )
+            .into_any_element();
         // Build rows first (so the match count is known while searching). If none match, drop the
         // whole group (O27).
         let hits_before = self.search_hits.get();
@@ -514,6 +502,11 @@ impl SettingsView {
                 "agents" => overridden.join(", ")
             )
         };
+        let edit_focused = self.focus_run(|view, _window, cx| view.request_settings_json(cx));
+        let reset_ids = overridden.clone();
+        let reset_focused = !overridden.is_empty()
+            && self
+                .focus_run(move |view, _window, cx| view.reset_oneshot_templates(&reset_ids, cx));
         let hits_before = self.search_hits.get();
         let group = div()
             .flex()
@@ -548,33 +541,31 @@ impl SettingsView {
                         .items_center()
                         .gap(px(6.))
                         .child(
-                            small_button(
-                                "oneshot-helpers-edit",
-                                i18n::t!("settings.open_json_button"),
+                            self.focus_ring(
+                                edit_focused,
+                                small_button(
+                                    "oneshot-helpers-edit",
+                                    i18n::t!("settings.open_json_button"),
+                                ),
                             )
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(|_, _, _window, cx| {
-                                    cx.emit(SettingsViewEvent::OpenSettingsJson)
-                                }),
+                                cx.listener(|view, _, _window, cx| view.request_settings_json(cx)),
                             ),
                         )
                         .when(!overridden.is_empty(), |row| {
                             row.child(
-                                small_button(
-                                    "oneshot-helpers-reset",
-                                    i18n::t!("settings.oneshot_helpers_reset"),
+                                self.focus_ring(
+                                    reset_focused,
+                                    small_button(
+                                        "oneshot-helpers-reset",
+                                        i18n::t!("settings.oneshot_helpers_reset"),
+                                    ),
                                 )
                                 .on_mouse_down(
                                     MouseButton::Left,
                                     cx.listener(move |view, _, _, cx| {
-                                        for id in &overridden {
-                                            view.report_save(
-                                                set_oneshot_template(cx, id, None),
-                                                cx,
-                                            );
-                                        }
-                                        cx.notify();
+                                        view.reset_oneshot_templates(&overridden, cx)
                                     }),
                                 ),
                             )

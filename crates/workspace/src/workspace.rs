@@ -9,7 +9,6 @@ pub(crate) use crate::persistence::{
     encode_window_session, PersistedProject, PersistedState, RestoredTabs, WindowPersistence,
     WindowSessionWriter,
 };
-pub(crate) use crate::updater;
 pub(crate) use agent_panel::AgentPanel;
 pub(crate) use editor_core::{Buffer, Selection};
 pub(crate) use editor_view::{
@@ -96,6 +95,7 @@ mod tools_launcher;
 pub(crate) use tools_launcher::*;
 mod usage_view;
 mod worktree_delete;
+mod zoom;
 pub use control_ipc::control_socket_path;
 pub use font_settings::install_font_settings;
 pub use keep_awake::install_keep_awake;
@@ -130,6 +130,7 @@ mod project_colors;
 mod project_session;
 mod project_switch;
 mod project_watcher;
+mod pulls;
 mod review_controller;
 pub(crate) use commands::*;
 pub(crate) use panels::*;
@@ -156,7 +157,6 @@ mod search_results;
 mod surface;
 mod tabs;
 mod task_space;
-mod update;
 pub(crate) use completion::*;
 pub(crate) use fleet_types::*;
 pub(crate) use icons::*;
@@ -170,7 +170,6 @@ pub(crate) use search_results::*;
 pub(crate) use surface::*;
 pub(crate) use tabs::*;
 pub use task_space::*;
-pub(crate) use update::*;
 
 /// id of ⌘P's create-action row (for empty projects). A sentinel that cannot collide with file indices (up to 50k).
 pub(crate) const FINDER_ACTION_NEW_FILE: usize = usize::MAX - 1;
@@ -415,7 +414,6 @@ struct ChromeState {
     /// (prevents multiple instances; stops itself on the next tick once both are closed = protects the idle budget, M14).
     fleet_clock: bool,
     settings_view: Entity<settings::SettingsView>,
-    confetti: bool,
     resize_start_x: f32,
     resize_start_width: f32,
     explorer_width: f32,
@@ -474,6 +472,10 @@ struct WorkspaceOverlays {
     /// Rows for agents added in settings among the palette's "New thread (…)" entries (display names, H1). Row ids are
     /// sequential from [`overlays::PALETTE_CUSTOM_AGENT_ROW`] (so they never collide with command-registry ids).
     picker_agent_threads: Vec<SharedString>,
+    /// GitHub pull requests shown by the review-queue picker (id = index in the list).
+    picker_pulls: Vec<project::PullRequest>,
+    /// Generation of the in-flight pull-request fetch; a stale response is dropped.
+    pulls_generation: u64,
     theme_before_preview: Option<Theme>,
     /// Picker input (a proper IME-aware `EditorView::plain`). Its contents are copied into the Picker's query.
     picker_input: Option<Entity<EditorView>>,
@@ -490,6 +492,8 @@ struct WorkspaceOverlays {
     add_project_dialog_open: bool,
     /// Keyboard shortcut list overlay. `Some(focus)` = open (holds focus to receive Escape).
     shortcut_sheet: Option<FocusHandle>,
+    /// Filter field of the shortcut list (IME-aware input) while the sheet is open.
+    shortcut_filter: Option<shortcut_sheet::ShortcutFilter>,
     /// Editing state of the key-binding screen (while the shortcut list is open, O27).
     keymap_editing: Option<keymap_editing::KeymapEditing>,
     /// About modal ("About mycoder" / "Check for updates…" menu). Focus likewise receives Escape.
@@ -561,7 +565,6 @@ pub struct Workspace {
     overlays: WorkspaceOverlays,
     notifications: NotificationCenter,
     persistence: WorkspacePersistence,
-    updater: UpdateController,
     /// Whether this window is active (the OS key window). Updated from render and window-activation notifications. For Control's
     /// mascot etc., used to decide when to stop "motion" and whether to post OS notifications (O12).
     window_active: bool,

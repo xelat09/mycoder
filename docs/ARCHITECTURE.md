@@ -9,8 +9,7 @@ The build is Linux-only: Wayland/X11 through `gpui-fast` 0.1.23 (`gpui`, `gpui-f
 Not available on this build:
 
 - **Native WebView / PDF child views.** Removed outright: the `webview_view` crate never had a native backend (`is_supported()` was `const false` on every platform), so it and its consumers — Web tabs, the PDF tab, the editor HTML preview, Design Mode and the Web Inspector — are deleted. Opening an `.html` or `.pdf` file hands it to the system handler (`project::open_with_default_app_local`, i.e. `xdg-open`); every http(s) link opens in the default browser (`crash::open_url`). The GPUI Markdown rendered preview is unaffected.
-- **Keychain.** `SecretStore` returns `KeychainUnavailable`; settings report that keys cannot be saved (`crates/acp_client/src/connections/secrets.rs:37-69`).
-- **Dock badge, keep-awake, notification sounds.** They count state but have no OS target (`crates/workspace/src/workspace/dock_badge.rs:9-11`, `crates/workspace/src/workspace/keep_awake.rs:23-25`, `crates/agent_panel/src/sound.rs:5-23`).
+- **Dock badge, keep-awake.** They count state but have no OS target (`crates/workspace/src/workspace/dock_badge.rs:9-11`, `crates/workspace/src/workspace/keep_awake.rs:23-25`).
 - **SSH / remote hosts.** `LocalHost` is the only production implementation of `Host` (`crates/host/src/host.rs:627-635`); tests use counting/audit hosts. There is no daemon, wire protocol, reconnection, or askpass code.
 
 ## Crate map
@@ -30,7 +29,7 @@ All 31 members of `crates/*` (`Cargo.toml:1-3`), grouped by role:
 | `agent_panel` | view | ACP threads, transcript, composer, usage, Captain seat |
 | `review_view` | view | Change-review surface: virtual diff list, tree, annotations |
 | `terminal_view` | view | Integrated terminal, dock, editor-area tabs, find, links |
-| `settings` | view | Settings screen, agent catalog/Add-agent, connections, onboarding |
+| `settings` | view | Settings screen, agent catalog/Add-agent, connections |
 | `editor_core` | logic | GPUI-free buffer, byte-offset selections, undo transactions, snapshots |
 | `project` | logic | Worktree, file watcher, structured review diff, task spaces; Git through `git_core` |
 | `diff_view` | logic | Unified-diff model: patch parsing, side-by-side rows, moved blocks, context gaps (pure Rust) |
@@ -77,7 +76,7 @@ The rail switches the active slot in place; a new window is an explicit action (
 
 `TabContent` has five variants: `Editor`, `Image`, `Review`, `Terminal`, `Agent` (`crates/workspace/src/workspace/tabs.rs:7-36`). `EditorTab` is `{ path, content, transient, pinned, preview }` (`:39-50`); `path` is the identity/persistence key, and terminal tabs use encoded keys in the same field. Image, Review and Terminal tabs are display-only: they have no buffer, LSP, saving or hot exit. There are no Web or PDF tabs: `.html` and `.pdf` files are handed to the system handler when opened.
 
-The Agents tab is permanent: it lives outside `self.tabs`, is drawn alone at the head of the tab row, and cannot be closed. Editor-area terminal tabs hold only a view plus a session id; the PTY belongs to the session's `TerminalDock` and is shared by id (`crates/workspace/src/workspace/terminal_tabs.rs`, `crates/terminal_view/src/dock.rs:542`).
+The Threads tab is permanent: it lives outside `self.tabs`, is drawn alone at the head of the tab row, and cannot be closed. Editor-area terminal tabs hold only a view plus a session id; the PTY belongs to the session's `TerminalDock` and is shared by id (`crates/workspace/src/workspace/terminal_tabs.rs`, `crates/terminal_view/src/dock.rs:542`).
 
 ## Key types
 
@@ -115,7 +114,7 @@ Tables by purpose (`crates/storage/src/schema.rs:478-521`) — keys are `\0`-joi
 
 **Steering.** `steering_supported` reads `_meta.steering` from the initialize response; `SessionCommand::Steer` sends `_session/steering` as a branch of the turn's select and maps outcomes to injected / turn-over / started-turn / refused (`crates/acp_client/src/steering.rs:11`, `crates/agent_panel/src/agent_panel.rs`). UI cleanup (returning text to the queue) lives in the queue.
 
-**Connections and keychain.** Connection endpoints live in `connections.<id>` in the user layer; API keys are addressed as `mycoder.connection.<id>` but cannot be stored on Linux. Handoff is via `providers/set` where advertised, otherwise launch env; a connection that cannot be handed over stops the launch with a reason in the transcript (`crates/acp_client/src/connections.rs`). `StockKey` and `UsageKey` keep model lists and usage figures separated by connection and login (`crates/agent_panel/src/events.rs:235`, `crates/agent_panel/src/usage.rs:229`).
+**Connections.** Connection endpoints live in `connections.<id>` in the user layer. mycoder stores no API keys: a key an agent CLI needs comes from that CLI's own login or environment. Handoff is via `providers/set` where advertised, otherwise the launch env (`crates/acp_client/src/connections.rs`). `StockKey` and `UsageKey` keep model lists and usage figures separated by connection and login (`crates/agent_panel/src/events.rs:235`, `crates/agent_panel/src/usage.rs:229`).
 
 **Chat preset / Codex.** `chat_core::preset::codex_session_preset` supplies `CODEX_CONFIG` with instructions, tool restrictions and MCP; `acp_client::apply_codex_launch_model` merges the selected model into that JSON without dropping the restrictions (`crates/chat_core/src/preset.rs:97-144`, `crates/acp_client/src/session/env.rs:98-124`).
 
@@ -163,14 +162,14 @@ One concept, one name; the code/UI column fixes the identifier. `agent` means on
 | Interrupted row / read position / rotation / intervention | `CreationStage::Interrupted`, `captain_proposal_rows`; `captain_cursors`; `rotate_thread_session`; `human_send`, `NewsKind::HumanSend` |
 | Ledger event / Captain tokens / mood / clean-up | `send_captain_wake`, `captain.ledger_source`; `captain_tokens`; `fleet_mood_mascot`; `FleetCellMenuState`, `FleetCellAction`, `CleanupState`; `close_fleet_cell`, `archive_fleet_cell_task`, `delete_fleet_cell_worktree`, `WorktreeDeleteConfirm` |
 | Agent / added agent / sign-in card / Add agent | `AgentKind`; `CustomAgent`, `AgentCatalog`, `Agent`, `settings::agent_catalog`; `render_auth_card`, `AuthChoice`, `AgentEvent::AuthRequired`; `settings::add_agent`, `Registry::search` |
-| Enable/disable / first-run guide / distribution / deployment | `Settings::enabled_agents`, `agent_enabled`; `OnboardingStep`, `onboarding_body`; `DistributionKind`, `RegistryAgent::launch_for`; `acp_client::deploy`, `Agent::deploy_command` |
+| Enable/disable / distribution / deployment | `Settings::enabled_agents`, `agent_enabled`; `DistributionKind`, `RegistryAgent::launch_for`; `acp_client::deploy`, `Agent::deploy_command` |
 | Agent status / version / account | `readiness::{HostFacts,assess,Readiness,Missing}`; `VersionInfo`; `account_env_var`, `accounts_root`, `agent_servers.<id>.env` |
 | Advertised settings / slash command / recipe | `ConfigOption`, `ConfigKind`, `ConfigValue`, `Thread.options`; `SlashCommand`, `AgentEvent::Commands`; `Recipe`, `RECIPE_PREFIX` |
 | Shell mode / shell output / title / goal | `agent_panel::shell`, `Entry::Shell`, `Host::run_user_command`; `ShellRun::pending`; `AgentEvent::TitleChanged`, `thread_custom_names`; `AgentGoal`, `Thread.goal` |
 | Thread history / past conversations / matches / replay | `ThreadHistoryState`, `ThreadHistory`; `AgentSessionSummary`, `open_agent_session`; `Storage::search_thread_turns`, `TurnSearchHit`; `AgentEvent::HistoryReplayed`, `ReplayLog` |
 | Handoff / separator / mycoder event / preamble | `continue_in_new_session`, `handoff_preamble`; `Entry::Notice`; `Entry::AutoPrompt`, `send_auto_prompt_to`; `set_prompt_context` |
 | Previous conversation / usage / rate limits / stats | `thread_past_sessions`; `turn_usage`, `TurnTokenCounts`, `CostMeter`; `usage::RateLimits`, `UsageLimits`; `usage::UsageKey`, `Thread.usage_key`; `LimitWindow::{FiveHour,Weekly,Named,Minutes}`; `render_usage_stats`, `Storage::daily_usage` |
-| Connection / template / format / key / handoff | `settings_core::ConnectionSetting`, `connections::Connection`, `connections::PRESETS`, `connections::Protocol`, `secrets::SecretStore`, `mycoder.connection.<id>`, `connections::Harness`, `ConnectionLaunch`, `ProviderRoute`, `StockKey`, `login_fingerprint`, `USER_ONLY_KEYS`, `ignored_project_keys` |
+| Connection / template / format / key / handoff | `settings_core::ConnectionSetting`, `connections::Connection`, `connections::PRESETS`, `connections::Protocol`, `connections::Harness`, `ConnectionLaunch`, `ProviderRoute`, `StockKey`, `login_fingerprint`, `USER_ONLY_KEYS`, `ignored_project_keys` |
 | Waiting for an answer / confirm quitting / AI full screen | `PanelEvent::QuestionWaiting`, `AttentionKind::Question`; `quit_guard`, `QuitConfirmState`, `confirm_quit`; `agent_full_screen`, `ToggleAgentFullScreen` |
 | Jump to latest / system notifications / notification history | `render_jump_to_latest`; `system_notifications`, `post_agent_notification`; `inbox`, `InboxItem`, `ShowInbox` |
 | System open / external links / preview / mycodercli | `open_with_default_app_local` (`.html`/`.pdf` → system handler); `crash::open_url` (http(s) → default browser); `rendered_markdown`, `ToggleRenderedMarkdown`; `cli_shim`, `mycoder cli` |

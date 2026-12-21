@@ -653,7 +653,7 @@ impl Workspace {
         let text = if self.chrome.fleet_mode {
             i18n::t!("fleet.fanout_created", "count" => count)
         } else {
-            let key = Self::shortcut_label_for("workspace::ToggleFleet").unwrap_or_default();
+            let key = Self::shortcut_label_for("workspace::ToggleFleet", cx).unwrap_or_default();
             i18n::t!("fleet.fanout_created_outside", "count" => count, "key" => key)
         };
         self.push_toast(SharedString::from(text), accent, cx);
@@ -792,7 +792,7 @@ impl Workspace {
         }
         let result = settings::set_user_value(cx, "fleet_hint_seen", serde_json::Value::Bool(true));
         self.report_settings_save(result, cx);
-        let key = Self::shortcut_label_for("workspace::ToggleFleet").unwrap_or_default();
+        let key = Self::shortcut_label_for("workspace::ToggleFleet", cx).unwrap_or_default();
         let accent = self.accent();
         self.push_toast(
             SharedString::from(i18n::t!("fleet.mode_hint", "key" => key)),
@@ -3121,11 +3121,7 @@ mod tests {
         std::fs::create_dir_all(&first).expect("I can make it");
         std::fs::create_dir_all(&second).expect("I can make it");
         let settings_path = base.join("settings.json");
-        std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .expect("Can write settings");
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).expect("Can write settings");
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
         let (workspace, cx) = cx.add_window_view(|_, cx| {
             Workspace::new(vec![first.clone(), second.clone()], Theme::dark(), None, cx)
@@ -3204,11 +3200,7 @@ mod tests {
         std::fs::write(repo.join("a.txt"), "main\n").expect("I can write");
         git(&repo, &["commit", "-qam", "main"]);
         let settings_path = base.join("settings.json");
-        std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .expect("Can write settings");
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).expect("Can write settings");
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
         let (workspace, cx) = cx.add_window_view(|_, cx| {
             Workspace::new(vec![repo.clone(), task.clone()], Theme::dark(), None, cx)
@@ -3320,11 +3312,7 @@ mod tests {
         std::fs::create_dir_all(repo.join("reports")).expect("I can make it");
         std::fs::write(repo.join("reports/r.md"), "report\n").expect("I can write");
         let settings_path = base.join("settings.json");
-        std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .expect("Can write settings");
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).expect("Can write settings");
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
         let (workspace, cx) = cx.add_window_view(|_, cx| {
             Workspace::new(
@@ -3500,11 +3488,7 @@ mod tests {
         git(&["commit", "-qm", "first"]);
         let repo = paths::canonicalize(&repo).expect("Can be normalized");
         let settings_path = base.join("settings.json");
-        std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .expect("Can write settings");
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).expect("Can write settings");
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
         let (workspace, cx) =
             cx.add_window_view(|_, cx| Workspace::new(vec![repo.clone()], Theme::dark(), None, cx));
@@ -3555,11 +3539,7 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
         std::fs::create_dir_all(&root).expect("Create a working folder");
         let settings_path = root.join("settings.json");
-        std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .expect("Can write settings");
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).expect("Can write settings");
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
         let (workspace, cx) =
             cx.add_window_view(|_, cx| Workspace::new(vec![root.clone()], Theme::dark(), None, cx));

@@ -100,7 +100,7 @@ fn connection_report(
 }
 
 /// issue #38 H3: For agents advertising `providers`, **before** `session/new` / `session/load`.
-/// `providers/set` arrives. The key is in the header, not in the agent's env.
+/// `providers/set` arrives with the endpoint (no key: the CLI uses its own environment/login).
 #[test]
 fn providers_set_reaches_an_advertising_agent_before_the_session() {
     let fresh = SessionPreferences {
@@ -124,20 +124,9 @@ fn providers_set_reaches_an_advertising_agent_before_the_session() {
     assert_eq!(
         report["provider"],
         serde_json::json!({ "providerId": "main", "apiType": "anthropic",
-                                "baseUrl": "https://api.z.ai/api/anthropic",
-                                "headers": { "Authorization": "Bearer sk-connection-key" } }),
+                                "baseUrl": "https://api.z.ai/api/anthropic" }),
         "{report}"
     );
-    for name in [
-        "ANTHROPIC_AUTH_TOKEN",
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_BASE_URL",
-    ] {
-        assert_ne!(
-            report["env"][name], "sk-connection-key",
-            "Don't put keys in env: {report}"
-        );
-    }
     assert_ne!(
         report["env"]["ANTHROPIC_BASE_URL"],
         "https://api.z.ai/api/anthropic"
@@ -211,7 +200,7 @@ fn a_rejected_provider_keeps_the_session_closed() {
 }
 
 /// Do not send `providers/set` to agents that do not advertise (old adapters), add env and wake them up again.
-/// Leave the other destinations and credentials empty before entering them (do not send your `ANTHROPIC_API_KEY` to another company).
+/// Credentials are left to the agent CLI's own environment/login.
 #[test]
 fn an_agent_without_providers_gets_the_connection_in_its_env() {
     let preferences = SessionPreferences {
@@ -232,8 +221,6 @@ fn an_agent_without_providers_gets_the_connection_in_its_env() {
         report["env"]["ANTHROPIC_BASE_URL"],
         "https://api.z.ai/api/anthropic"
     );
-    assert_eq!(report["env"]["ANTHROPIC_AUTH_TOKEN"], "sk-connection-key");
-    assert_eq!(report["env"]["ANTHROPIC_API_KEY"], "");
 
     // An agent (OpenCode) that is passed only with env is started with env from the beginning.
     let connection = connections::Connection {
@@ -246,7 +233,7 @@ fn an_agent_without_providers_gets_the_connection_in_its_env() {
     let opencode = SessionPreferences {
         connection: Some(
             connections::Harness::OpenCode
-                .launch(&connection, Some("zk"))
+                .launch(&connection)
                 .expect("I can give it to you"),
         ),
         ..SessionPreferences::default()
@@ -258,7 +245,6 @@ fn an_agent_without_providers_gets_the_connection_in_its_env() {
         serde_json::json!(["initialize", "session/new", "session/prompt"]),
         "{report}"
     );
-    assert_eq!(report["env"]["ZHIPU_API_KEY"], "zk");
     assert_eq!(
         report["env"]["OPENCODE_CONFIG_CONTENT"],
         r#"{"enabled_providers":["zai-coding-plan"]}"#

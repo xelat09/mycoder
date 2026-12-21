@@ -1,9 +1,14 @@
 use super::*;
 use crate::set_user_value;
 use crate::Density;
-use gpui::FontWeight;
+use gpui::{FontWeight, Role};
 
 impl SettingsView {
+    /// Pick a theme chip (the mouse chip and its keyboard stop share this).
+    pub(crate) fn select_theme(&mut self, source: ThemeSource, cx: &mut Context<Self>) {
+        cx.emit(SettingsViewEvent::SelectTheme(source));
+    }
+
     /// "Appearance" section. Themes are shown as a row of chips; clicking applies immediately and
     /// saves to settings.json. Applying (propagating to all views) needs the shell's apply_theme, so
     /// raise [`SettingsViewEvent::SelectTheme`].
@@ -20,33 +25,45 @@ impl SettingsView {
             let selected = current == display.as_ref()
                 || matches!(source, theme_core::ThemeSource::BuiltIn(id) if current == *id);
             let source = source.clone();
+            let focused = self.focus_run({
+                let source = source.clone();
+                move |view, _, cx| view.select_theme(source.clone(), cx)
+            });
             chips = chips.child(
-                div()
-                    .id(("theme-chip", index))
-                    .px(px(9.))
-                    .py(px(3.))
-                    .rounded(px(5.))
-                    .text_size(px(11.5))
-                    .when(selected, |element| {
-                        element.bg(accent.alpha(0.16)).text_color(accent)
-                    })
-                    .when(!selected, |element| {
-                        element
-                            .text_color(theme.fg2)
-                            .cursor_pointer()
-                            .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-                    })
-                    .child(display.clone())
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |_, _, _window, cx| {
-                            cx.emit(SettingsViewEvent::SelectTheme(source.clone()))
-                        }),
-                    ),
+                self.focus_ring(
+                    focused,
+                    div()
+                        .id(("theme-chip", index))
+                        .role(Role::Button)
+                        .aria_label(display.clone())
+                        .aria_selected(selected)
+                        .px(px(9.))
+                        .py(px(3.))
+                        .rounded(px(5.))
+                        .text_size(px(11.5))
+                        .when(selected, |element| {
+                            element.bg(accent.alpha(0.16)).text_color(accent)
+                        })
+                        .when(!selected, |element| {
+                            element
+                                .text_color(theme.fg2)
+                                .cursor_pointer()
+                                .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                        })
+                        .child(display.clone()),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |view, _, _window, cx| view.select_theme(source.clone(), cx)),
+                ),
             );
         }
+        let open_json_label = i18n::t!("settings.open_json_button");
+        let open_json_focused = self.focus_run(|view, _, cx| view.request_settings_json(cx));
         let open_json = div()
             .id("open-settings-json")
+            .role(Role::Button)
+            .aria_label(open_json_label.clone())
             .px(px(8.))
             .py(px(3.))
             .rounded(px(5.))
@@ -56,11 +73,13 @@ impl SettingsView {
             .text_color(theme.fg1)
             .cursor_pointer()
             .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-            .child(SharedString::from(i18n::t!("settings.open_json_button")))
+            .child(SharedString::from(open_json_label))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|_, _, _window, cx| cx.emit(SettingsViewEvent::OpenSettingsJson)),
-            )
+                cx.listener(|view, _, _window, cx| view.request_settings_json(cx)),
+            );
+        let open_json = self
+            .focus_ring(open_json_focused, open_json)
             .into_any_element();
         div()
             .flex()
@@ -157,13 +176,19 @@ impl SettingsView {
                     Density::Compact => "compact",
                     Density::Cozy => "cozy",
                 },
-                false,
                 cx,
             ))
             .child(self.pref_row(i18n::t!("settings.open_json"), None, open_json))
     }
 
     /// One font row (O27): the subtitle shows the current font (or a default description if empty);
+    /// Clear a font setting back to the default (mouse and keyboard share this).
+    fn reset_font(&mut self, key: &'static str, cx: &mut Context<Self>) {
+        let result = set_user_value(cx, key, serde_json::Value::String(String::new()));
+        self.report_save(result, cx);
+        cx.notify();
+    }
+
     /// on the right are "Choose..." (the shell's picker) and "Reset to Default" (only when a setting
     /// is present).
     fn font_row(
@@ -178,6 +203,8 @@ impl SettingsView {
         let small_button = |id: String, label: String| {
             div()
                 .id(SharedString::from(id))
+                .role(Role::Button)
+                .aria_label(label.clone())
                 .px(px(8.))
                 .py(px(3.))
                 .rounded(px(5.))
@@ -190,34 +217,36 @@ impl SettingsView {
                 .child(SharedString::from(label))
         };
         let current = current.trim().to_string();
+        let pick_focused =
+            self.focus_run(move |_view, _, cx| cx.emit(SettingsViewEvent::PickFont { key }));
+        let reset_focused =
+            !current.is_empty() && self.focus_run(move |view, _, cx| view.reset_font(key, cx));
         let control = div()
             .flex()
             .items_center()
             .gap(px(6.))
             .child(
-                small_button(format!("font-pick-{key}"), i18n::t!("settings.font_pick"))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |_, _, _window, cx| {
-                            cx.emit(SettingsViewEvent::PickFont { key })
-                        }),
-                    ),
+                self.focus_ring(
+                    pick_focused,
+                    small_button(format!("font-pick-{key}"), i18n::t!("settings.font_pick")),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |_, _, _window, cx| {
+                        cx.emit(SettingsViewEvent::PickFont { key })
+                    }),
+                ),
             )
             .when(!current.is_empty(), |row| {
                 row.child(
-                    small_button(format!("font-reset-{key}"), i18n::t!("settings.font_reset"))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |view, _, _window, cx| {
-                                let result = set_user_value(
-                                    cx,
-                                    key,
-                                    serde_json::Value::String(String::new()),
-                                );
-                                view.report_save(result, cx);
-                                cx.notify();
-                            }),
-                        ),
+                    self.focus_ring(
+                        reset_focused,
+                        small_button(format!("font-reset-{key}"), i18n::t!("settings.font_reset")),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |view, _, _window, cx| view.reset_font(key, cx)),
+                    ),
                 )
             })
             .into_any_element();

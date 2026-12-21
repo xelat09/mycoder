@@ -14,7 +14,7 @@ fn open_picker<'a>(
     std::fs::remove_dir_all(root).ok();
     std::fs::create_dir_all(root).expect("can create");
     let user = root.join("settings.json");
-    std::fs::write(&user, r#"{ "onboarded": true }"#).expect("can write");
+    std::fs::write(&user, r#"{}"#).expect("can write");
     cx.update(|cx| crate::init(Some(user.clone()), None, cx));
     let (view, cx) = cx.add_window_view(|_window, cx| {
         let mut view = SettingsView::new(Theme::dark(), gpui::red(), cx);

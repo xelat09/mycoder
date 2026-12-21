@@ -1,3 +1,6 @@
+use gpui::{App, SharedString};
+use keymap_core::user_keymap::ActionBinding;
+
 #[derive(Clone, Copy)]
 pub(crate) struct CommandEntry {
     pub(crate) label_key: &'static str,
@@ -144,6 +147,18 @@ impl CommandRegistry {
                 action_name: "workspace::ProjectColor",
             },
             CommandEntry {
+                label_key: "cmd.zoom_in",
+                action_name: "workspace::ZoomIn",
+            },
+            CommandEntry {
+                label_key: "cmd.zoom_out",
+                action_name: "workspace::ZoomOut",
+            },
+            CommandEntry {
+                label_key: "cmd.zoom_reset",
+                action_name: "workspace::ZoomReset",
+            },
+            CommandEntry {
                 label_key: "cmd.toggle_terminal",
                 action_name: "workspace::ToggleTerminal",
             },
@@ -194,6 +209,30 @@ impl CommandRegistry {
             CommandEntry {
                 label_key: "cmd.toggle_fleet",
                 action_name: "workspace::ToggleFleet",
+            },
+            CommandEntry {
+                label_key: "cmd.new_task",
+                action_name: "workspace::NewTask",
+            },
+            CommandEntry {
+                label_key: "cmd.stage_one",
+                action_name: "workspace::StageOne",
+            },
+            CommandEntry {
+                label_key: "cmd.stage_two",
+                action_name: "workspace::StageTwo",
+            },
+            CommandEntry {
+                label_key: "cmd.stage_three",
+                action_name: "workspace::StageThree",
+            },
+            CommandEntry {
+                label_key: "cmd.toggle_lineage",
+                action_name: "workspace::ToggleLineage",
+            },
+            CommandEntry {
+                label_key: "cmd.control_next",
+                action_name: "workspace::ControlNext",
             },
             CommandEntry {
                 label_key: "cmd.toggle_chat",
@@ -359,6 +398,26 @@ impl CommandRegistry {
                 label_key: "cmd.show_cleanup",
                 action_name: "workspace::ShowCleanup",
             },
+            CommandEntry {
+                label_key: "cmd.cleanup_task",
+                action_name: "workspace::CleanupTask",
+            },
+            CommandEntry {
+                label_key: "cmd.undo_file_operation",
+                action_name: "workspace::UndoFileOperation",
+            },
+            CommandEntry {
+                label_key: "cmd.review_pulls_requested",
+                action_name: "workspace::ReviewPullsRequested",
+            },
+            CommandEntry {
+                label_key: "cmd.review_pulls_assigned",
+                action_name: "workspace::ReviewPullsAssigned",
+            },
+            CommandEntry {
+                label_key: "cmd.review_pulls_authored",
+                action_name: "workspace::ReviewPullsAuthored",
+            },
         ]
     }
 
@@ -368,6 +427,191 @@ impl CommandRegistry {
 }
 
 pub(crate) static COMMAND_REGISTRY: CommandRegistry = CommandRegistry;
+
+/// Display names (i18n keys) for bound actions not in `COMMAND_REGISTRY`: editor/agent/others.
+/// **Every bound action in the default keymap must have a label in the registry or here**
+/// (enforced by `every_bound_action_has_a_label` in `shortcut_sheet.rs`).
+pub(crate) const ACTION_LABELS: &[(&str, &str)] = &[
+    // ── Editor: editing ──
+    ("editor::Backspace", "key.backspace"),
+    ("editor::Delete", "key.delete"),
+    ("editor::Newline", "key.newline"),
+    ("editor::InsertNewline", "key.insert_newline"),
+    ("editor::Copy", "key.copy"),
+    ("editor::Cut", "key.cut"),
+    ("editor::Paste", "key.paste"),
+    ("editor::Undo", "key.undo"),
+    ("editor::Redo", "key.redo"),
+    ("editor::DeleteWordBackward", "key.delete_word_backward"),
+    ("editor::DeleteWordForward", "key.delete_word_forward"),
+    ("editor::DeleteToLineStart", "key.delete_to_line_start"),
+    ("editor::DeleteToLineEnd", "key.delete_to_line_end"),
+    ("editor::DeleteLine", "key.delete_line"),
+    ("editor::DuplicateLineUp", "key.duplicate_line_up"),
+    ("editor::DuplicateLineDown", "key.duplicate_line_down"),
+    ("editor::MoveLineUp", "key.move_line_up"),
+    ("editor::MoveLineDown", "key.move_line_down"),
+    ("editor::ToggleComment", "key.toggle_comment"),
+    ("editor::Fold", "key.fold"),
+    ("editor::Unfold", "key.unfold"),
+    ("editor::ToggleFold", "key.toggle_fold"),
+    ("editor::UnfoldAll", "key.unfold_all"),
+    ("editor::TabIndent", "key.tab_indent"),
+    ("editor::Indent", "key.indent"),
+    ("editor::Outdent", "key.outdent"),
+    ("editor::ToggleSoftWrap", "key.toggle_soft_wrap"),
+    (
+        "editor::ToggleRenderedMarkdown",
+        "key.toggle_rendered_markdown",
+    ),
+    ("editor::ToggleSidePreview", "key.toggle_side_preview"),
+    // ── Editor: navigation ──
+    ("editor::MoveLeft", "key.move_left"),
+    ("editor::MoveRight", "key.move_right"),
+    ("editor::MoveUp", "key.move_up"),
+    ("editor::MoveDown", "key.move_down"),
+    ("editor::MoveWordLeft", "key.move_word_left"),
+    ("editor::MoveWordRight", "key.move_word_right"),
+    ("editor::MoveToLineStart", "key.move_line_start"),
+    ("editor::MoveToLineEnd", "key.move_line_end"),
+    ("editor::MoveToStart", "key.move_to_start"),
+    ("editor::MoveToEnd", "key.move_to_end"),
+    // ── Editor: selection and cursor ──
+    ("editor::SelectAll", "key.select_all"),
+    ("editor::SelectLeft", "key.select_left"),
+    ("editor::SelectRight", "key.select_right"),
+    ("editor::SelectUp", "key.select_up"),
+    ("editor::SelectDown", "key.select_down"),
+    ("editor::SelectWordLeft", "key.select_word_left"),
+    ("editor::SelectWordRight", "key.select_word_right"),
+    ("editor::SelectToLineStart", "key.select_to_line_start"),
+    ("editor::SelectToLineEnd", "key.select_to_line_end"),
+    ("editor::SelectToStart", "key.select_to_start"),
+    ("editor::SelectToEnd", "key.select_to_end"),
+    ("editor::SelectNext", "key.select_next"),
+    ("editor::AddCursorAbove", "key.add_cursor_above"),
+    ("editor::AddCursorBelow", "key.add_cursor_below"),
+    ("editor::Cancel", "key.cancel"),
+    // ── Scrolling (active in pane contexts, common UI) ──
+    ("ui::ScrollPageUp", "key.scroll_page_up"),
+    ("ui::ScrollPageDown", "key.scroll_page_down"),
+    ("ui::ScrollLineUp", "key.scroll_line_up"),
+    ("ui::ScrollLineDown", "key.scroll_line_down"),
+    ("ui::ScrollToTop", "key.scroll_to_top"),
+    ("ui::ScrollToBottom", "key.scroll_to_bottom"),
+    // ── AI chat ──
+    ("agent::SubmitPrompt", "key.submit_prompt"),
+    ("agent::CloseActiveThread", "key.close_active_thread"),
+    ("agent::FindInTranscript", "key.find_in_transcript"),
+    ("agent::CycleAgent", "key.cycle_agent"),
+    ("agent::CycleAgentBackward", "key.cycle_agent_backward"),
+    ("agent::CycleVariant", "key.cycle_variant"),
+    ("agent::CycleVariantBackward", "key.cycle_variant_backward"),
+    ("agent::CycleMode", "key.cycle_mode"),
+    ("agent::AgentSelector", "key.agent_selector"),
+    ("agent::ModelSelector", "key.model_selector"),
+    ("agent::VariantSelector", "key.variant_selector"),
+    ("agent::ResumeSession", "key.resume_session"),
+    // ── Terminal ──
+    ("terminal::Copy", "key.terminal_copy"),
+    ("terminal::Paste", "key.terminal_paste"),
+    ("terminal::SelectAll", "key.terminal_select_all"),
+    ("terminal::Clear", "key.terminal_clear"),
+    ("terminal::Find", "key.terminal_find"),
+    ("terminal::NewTab", "key.terminal_new_tab"),
+    ("terminal::CloseTab", "key.terminal_close_tab"),
+    ("terminal::Split", "key.terminal_split"),
+    ("terminal::SplitDown", "key.terminal_split_down"),
+    ("terminal::ZoomIn", "key.terminal_zoom_in"),
+    ("terminal::ZoomOut", "key.terminal_zoom_out"),
+    ("terminal::ZoomReset", "key.terminal_zoom_reset"),
+    ("terminal::ScrollPageUp", "key.terminal_scroll_page_up"),
+    ("terminal::ScrollPageDown", "key.terminal_scroll_page_down"),
+    // ── Other (workspace / mycoder entries not in the registry) ──
+    ("workspace::CommandPalette", "key.command_palette"),
+    ("workspace::Minimize", "key.minimize"),
+    ("workspace::Hide", "key.hide"),
+    ("workspace::HideOthers", "key.hide_others"),
+    ("workspace::ActivateProject1", "key.activate_project"),
+    ("workspace::ActivateProject2", "key.activate_project"),
+    ("workspace::ActivateProject3", "key.activate_project"),
+    ("workspace::ActivateProject4", "key.activate_project"),
+    ("workspace::ActivateProject5", "key.activate_project"),
+    ("workspace::ActivateProject6", "key.activate_project"),
+    ("workspace::ActivateProject7", "key.activate_project"),
+    ("workspace::ActivateProject8", "key.activate_project"),
+    ("workspace::ActivateProject9", "key.activate_project"),
+    ("mycoder::Quit", "key.quit"),
+];
+
+/// Action name → display name. Prefer the registry, then the auxiliary table, then format the action name (fallback).
+pub(crate) fn label_for_action(action: &str) -> SharedString {
+    if let Some(entry) = COMMAND_REGISTRY
+        .entries()
+        .iter()
+        .find(|entry| entry.action_name == action)
+    {
+        return SharedString::from(i18n::t!(entry.label_key));
+    }
+    if let Some((_, key)) = ACTION_LABELS.iter().find(|(name, _)| *name == action) {
+        return SharedString::from(i18n::t!(key));
+    }
+    SharedString::from(prettify_action(action))
+}
+
+/// Keymap context predicate → section heading (i18n). Unknown contexts keep their context name.
+pub(crate) fn section_label(context: &str) -> SharedString {
+    let key = match context {
+        "Editor" => Some("key.section_editor"),
+        "AgentPanel" => Some("key.section_agent"),
+        "FleetControl" => Some("key.section_control"),
+        keymap_core::TERMINAL_CONTEXT => Some("key.section_terminal"),
+        "Explorer" => Some("key.section_explorer"),
+        "" => Some("key.section_global"),
+        _ => None,
+    };
+    match key {
+        Some(key) => SharedString::from(i18n::t!(key)),
+        None => SharedString::from(context.to_string()),
+    }
+}
+
+/// Fallback display name (`editor::MoveWordLeft` → `Move word left`), for actions without a label.
+/// Not reached in normal operation (the test guarantees labels for all bound actions).
+fn prettify_action(action: &str) -> String {
+    let name = action.rsplit("::").next().unwrap_or(action);
+    let mut out = String::new();
+    for (index, ch) in name.chars().enumerate() {
+        if ch.is_uppercase() && index > 0 {
+            out.push(' ');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// The effective keymap rows for display surfaces that do not have the shortcut sheet's editing
+/// state: the platform defaults with the user's keymap.json on disk laid over them (the same
+/// merge the sheet uses while it is open).
+pub(crate) fn effective_binding_rows(cx: &App) -> Vec<ActionBinding> {
+    super::keymap_editing::KeymapEditing::load(settings::user_keymap_path(cx)).rows
+}
+
+/// Key to advertise for `action`: a binding that works everywhere first (the palette opens
+/// anywhere), then the first contextual one. Mirrors `keymap_core::key_for_action`.
+pub(crate) fn display_key_for_action(rows: &[ActionBinding], action: &str) -> Option<String> {
+    let mut contextual = None;
+    for row in rows.iter().filter(|row| row.action == action) {
+        let Some(key) = row.keys.first() else {
+            continue;
+        };
+        if row.context.trim().is_empty() {
+            return Some(key.clone());
+        }
+        contextual.get_or_insert_with(|| key.clone());
+    }
+    contextual
+}
 
 #[cfg(test)]
 mod command_registry_tests {
@@ -427,6 +671,29 @@ mod command_registry_tests {
         );
     }
 
+    /// Fleet and explorer commands that used to be key-only are palette rows too.
+    #[test]
+    fn fleet_and_explorer_actions_are_in_the_palette() {
+        for action in [
+            "workspace::NewTask",
+            "workspace::StageOne",
+            "workspace::StageTwo",
+            "workspace::StageThree",
+            "workspace::ToggleLineage",
+            "workspace::ControlNext",
+            "workspace::CleanupTask",
+            "workspace::UndoFileOperation",
+        ] {
+            assert!(
+                COMMAND_REGISTRY
+                    .entries()
+                    .iter()
+                    .any(|entry| entry.action_name == action),
+                "{action} is missing from the palette"
+            );
+        }
+    }
+
     /// O16: do not show "New thread (...)" for unused agents in the palette, and do not open it
     /// even when invoked from a key left in keymap.json (only show a notification).
     #[gpui::test]
@@ -439,7 +706,7 @@ mod command_registry_tests {
         let settings_path = root.join("settings.json");
         std::fs::write(
             &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false,"enabled_agents":["codex"]}"#,
+            r#"{"agent_prewarm":false,"enabled_agents":["codex"]}"#,
         )
         .unwrap();
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
@@ -468,6 +735,8 @@ mod command_registry_tests {
             };
             assert!(!shown.contains(&index_of("workspace::NewThreadKimi")));
             assert!(shown.contains(&index_of("workspace::NewThreadCodex")));
+            // Fleet commands are listed too, not only reachable by their keys.
+            assert!(shown.contains(&index_of("workspace::NewTask")));
 
             let before = workspace
                 .active_session_mut()

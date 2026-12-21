@@ -71,7 +71,7 @@ fn the_agents_page_turns_agents_off_and_sets_the_permission_default(cx: &mut gpu
     ));
     std::fs::write(
             &path,
-            r#"{ "onboarded": true,
+            r#"{ 
                 "agent_config_defaults": { "claude": { "mode": "plan" }, "qwen": { "mode": "yolo" } } }"#,
         )
         .expect("seed");
@@ -119,7 +119,7 @@ fn enabled_agents_round_trip_and_every_agent_can_be_turned_off(cx: &mut gpui::Te
     ));
     std::fs::write(
             &path,
-            r#"{ "onboarded": true, "default_agent": "DeepSeek Harness",
+            r#"{ "default_agent": "DeepSeek Harness",
                 "enabled_agents": ["dsh"],
                 "agent_servers": {
                     "dsh": { "name": "DeepSeek Harness", "command": "definitely-not-dsh-acp" } } }"#,
@@ -264,7 +264,7 @@ fn the_agents_page_assesses_agents_from_facts(cx: &mut gpui::TestAppContext) {
     ));
     std::fs::write(
             &path,
-            r#"{ "onboarded": true, "enabled_agents": ["claude", "codex", "dsh", "pi-acp"],
+            r#"{ "enabled_agents": ["claude", "codex", "dsh", "pi-acp"],
                 "agent_servers": {
                     "pi-acp": { "type": "registry", "name": "pi ACP" },
                     "dsh": { "name": "DeepSeek Harness", "command": "dsh-acp", "args": ["--acp"] } } }"#,
@@ -412,4 +412,20 @@ fn dismissed_captain_reads_back_as_unappointed() {
     ])
     .expect("can merge");
     assert_eq!(store.settings().captain_agent, None);
+}
+
+/// The preset classification lives in acp_client's spec table; settings' own constants must
+/// agree with it (otherwise "the default agent" and "the preset row" drift apart).
+#[test]
+fn the_preset_capability_matches_the_settings_constants() {
+    let presets: Vec<&str> = acp_client::AGENTS
+        .iter()
+        .filter(|kind| kind.capabilities().preset)
+        .map(|kind| kind.id)
+        .collect();
+    assert_eq!(presets, vec![crate::PRESET_AGENT_ID]);
+    assert_eq!(
+        acp_client::AgentKind::by_id(crate::PRESET_AGENT_ID).map(|kind| kind.label),
+        Some(crate::PRESET_AGENT_LABEL)
+    );
 }

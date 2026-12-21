@@ -966,11 +966,8 @@ mod tests {
         std::fs::write(repo.join("a.txt"), "1\n").expect("can write");
         git(&repo, &["add", "-A"]);
         git(&repo, &["commit", "-qm", "first"]);
-        std::fs::write(
-            base.join("settings.json"),
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .expect("can write settings");
+        std::fs::write(base.join("settings.json"), r#"{"agent_prewarm":false}"#)
+            .expect("can write settings");
         Some((base, repo))
     }
 

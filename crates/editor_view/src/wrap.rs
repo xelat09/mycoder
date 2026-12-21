@@ -55,7 +55,10 @@ impl EditorView {
     /// After replacing the entire buffer, make sure to recreate the wrapping table in the next prepaint.
     /// The version of the new buffer starts from 0, so the previous buffer also has version 0 (no keys were pressed).
     /// composer/replacement), the table keys match and the old table remains, **only the first row appears**.
+    /// Folds are line numbers too, so they are dropped with the old text.
     pub(crate) fn invalidate_wrap_map(&mut self) {
+        self.folds.clear();
+        self.fold_ranges_version = u64::MAX;
         let lines = self.buffer.snapshot().line_count();
         self.wrap_map = WrapMap::identity(lines, (u64::MAX, 0, false));
     }
@@ -148,47 +151,72 @@ pub(crate) fn compute_wrap_segments_by_width(
 }
 
 /// Logical line ↔ display line map. Recreate (prepaint) if (buffer version, columns, valid) changes.
+/// Folding is layered on top: [`Self::refold`] hides the lines of collapsed [`FoldState`] ranges
+/// without recomputing the wrap segments.
 pub(crate) struct WrapMap {
-    /// Segment start byte column for each logical row. `[0]` when invalid or short lines.
+    /// Segment start byte column for each logical row. `[0]` when short lines.
     segments: Vec<Vec<usize>>,
-    /// First displayed line (cumulative) of logical line i. len = number of lines + 1, end = total number of displayed lines.
+    /// Logical lines that still have display rows (lines hidden by folding are skipped).
+    lines: Vec<usize>,
+    /// First displayed line (cumulative) of `lines[i]`. len = lines.len() + 1, end = total number of displayed lines.
     prefix_rows: Vec<usize>,
     /// Computed this map (buffer version, wrapping width, enabled). The unit of folding width is equal width = number of digits.
     /// composer=px (the same EditorView will never go back and forth between both, so the key is shared).
     pub(crate) key: (u64, usize, bool),
+    /// [`FoldState::generation`] this visibility was computed from.
+    pub(crate) fold_gen: u64,
 }
 
 impl WrapMap {
     pub(crate) fn identity(line_count: usize, key: (u64, usize, bool)) -> WrapMap {
-        WrapMap {
+        let mut map = WrapMap {
             segments: vec![vec![0]; line_count],
-            prefix_rows: (0..=line_count).collect(),
+            lines: Vec::new(),
+            prefix_rows: Vec::new(),
             key,
-        }
+            fold_gen: 0,
+        };
+        map.refold(&editor_core::fold::FoldState::new());
+        map
     }
 
     /// `segments_for(linetext)` returns the segment start byte column for that line (monospace = number of digits / composer = pixels).
+    /// Segments are computed for every line; folding then decides which lines are visible, so unfolding never
+    /// needs a reshape.
     pub(crate) fn build(
         snapshot: &BufferSnapshot,
         key: (u64, usize, bool),
+        folds: &editor_core::fold::FoldState,
         mut segments_for: impl FnMut(&str) -> Vec<usize>,
     ) -> WrapMap {
         let line_count = snapshot.line_count();
         let mut segments = Vec::with_capacity(line_count);
-        let mut prefix_rows = Vec::with_capacity(line_count + 1);
-        let mut total = 0usize;
         for row in 0..line_count {
-            prefix_rows.push(total);
-            let starts = segments_for(&snapshot.line_text(row));
-            total += starts.len();
-            segments.push(starts);
+            segments.push(segments_for(&snapshot.line_text(row)));
         }
-        prefix_rows.push(total);
-        WrapMap {
+        let mut map = WrapMap {
             segments,
-            prefix_rows,
+            lines: Vec::new(),
+            prefix_rows: Vec::new(),
             key,
+            fold_gen: 0,
+        };
+        map.refold(folds);
+        map
+    }
+
+    /// Recompute the visible rows for `folds` (the wrap segments do not depend on folding).
+    pub(crate) fn refold(&mut self, folds: &editor_core::fold::FoldState) {
+        self.lines.clear();
+        self.prefix_rows.clear();
+        let mut total = 0usize;
+        for line in folds.visible_lines(self.segments.len()) {
+            self.lines.push(line);
+            self.prefix_rows.push(total);
+            total += self.segments[line].len().max(1);
         }
+        self.prefix_rows.push(total);
+        self.fold_gen = folds.generation();
     }
 
     pub(crate) fn total_display_rows(&self) -> usize {
@@ -197,26 +225,43 @@ impl WrapMap {
 
     /// Display line → (logical line, segment number).
     pub(crate) fn display_to_logical(&self, display_row: usize) -> (usize, usize) {
-        let line = self
+        let index = self
             .prefix_rows
             .partition_point(|&first| first <= display_row)
-            .saturating_sub(1)
-            .min(self.segments.len().saturating_sub(1));
-        let segment = display_row.saturating_sub(self.prefix_rows[line]);
+            .saturating_sub(1);
+        let line = self.lines.get(index).copied().unwrap_or(0);
+        let segment = display_row.saturating_sub(self.prefix_rows.get(index).copied().unwrap_or(0));
         (
             line,
-            segment.min(self.segments[line].len().saturating_sub(1)),
+            segment.min(
+                self.segments
+                    .get(line)
+                    .map_or(0, |s| s.len())
+                    .saturating_sub(1),
+            ),
         )
     }
 
-    /// (logical row, in-row byte column) → display row.
+    /// (logical row, in-row byte column) → display row. A line hidden by a fold maps to the first
+    /// display row of its fold header (the caret is never drawn inside a folded region).
     pub(crate) fn logical_to_display(&self, line: usize, column: usize) -> usize {
         let line = line.min(self.segments.len().saturating_sub(1));
+        let index = self
+            .lines
+            .partition_point(|&visible| visible <= line)
+            .saturating_sub(1);
+        let (Some(&visible), Some(&prefix)) = (self.lines.get(index), self.prefix_rows.get(index))
+        else {
+            return 0;
+        };
+        if visible != line {
+            return prefix;
+        }
         let starts = &self.segments[line];
         let segment = starts
             .partition_point(|&start| start <= column)
             .saturating_sub(1);
-        self.prefix_rows[line] + segment
+        prefix + segment
     }
 
     /// Segment byte range of display line (inline relative). end is clipped by the line byte length (passed by the caller).

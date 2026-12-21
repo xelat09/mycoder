@@ -141,23 +141,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Immediately after the initial guide: If you have an agent to use, open the right panel and attach an empty thread to that agent.
-    /// (create a new one if it's not empty) and put focus on the input field = you can type it as is. If it's not there, I won't do anything
-    /// (Don't impose empty panels on people who started without AI).
-    pub(crate) fn open_first_thread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(agent) = settings::default_agent(cx) else {
-            return;
-        };
-        self.select_surface(SurfaceSelection::Agent);
-        let label = agent.label().to_string();
-        let panel = self.active_session_mut().agent_panel.clone();
-        panel.update(cx, |panel, cx| panel.start_first_thread(&label, cx));
-        window.defer(cx, move |window, cx| {
-            panel.update(cx, |panel, cx| panel.focus_composer(window, cx));
-        });
-        cx.notify();
-    }
-
     /// Decide on an agent and create a new thread (B28). If you decide not to use the agent (O16), notify it without opening it.
     /// (When it came from the key I left at keymap.json).
     pub(crate) fn new_agent_thread_with(&mut self, agent: &str, cx: &mut Context<Self>) {
@@ -845,11 +828,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let settings_path = root.join("settings.json");
-        std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .unwrap();
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
         std::fs::write(root.join("a.txt"), "alpha\n").unwrap();
         std::fs::write(root.join("b.txt"), "beta\n").unwrap();
         cx.update(|cx| settings::init(Some(settings_path), None, cx));

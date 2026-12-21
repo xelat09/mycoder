@@ -1,6 +1,6 @@
 use super::*;
 use crate::settings_global::write_user_file;
-use gpui::{svg, Div, FontWeight, MouseButton, Stateful};
+use gpui::{svg, Div, FontWeight, MouseButton, Role, Stateful};
 
 impl SettingsView {
     /// Counts added to the sidebar badge (number of connected connectors, and how many are enabled).
@@ -177,6 +177,8 @@ impl SettingsView {
         let theme = self.theme.clone();
         div()
             .id(id)
+            .role(Role::Button)
+            .aria_label(label.clone())
             .flex_none()
             .h(px(22.))
             .px(px(8.))
@@ -208,24 +210,31 @@ impl SettingsView {
                     .text_color(theme.fg1)
                     .child(SharedString::from(i18n::t!("settings.connectors_services"))),
             )
-            .child(
-                div()
-                    .id("connectors-recheck")
-                    .flex_none()
-                    .text_size(px(11.))
-                    .text_color(theme.fg2)
-                    .cursor_pointer()
-                    .hover(|style| style.text_color(theme.fg0))
-                    .child(SharedString::from(if self.connectors.checking {
-                        i18n::t!("settings.connectors_checking")
-                    } else {
-                        i18n::t!("settings.connectors_recheck")
-                    }))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|view, _, _window, cx| view.refresh_connectors(cx)),
-                    ),
-            );
+            .child({
+                let label = if self.connectors.checking {
+                    i18n::t!("settings.connectors_checking")
+                } else {
+                    i18n::t!("settings.connectors_recheck")
+                };
+                let focused = self.focus_run(|view, _, cx| view.refresh_connectors(cx));
+                self.focus_ring(
+                    focused,
+                    div()
+                        .id("connectors-recheck")
+                        .role(Role::Button)
+                        .aria_label(label.clone())
+                        .flex_none()
+                        .text_size(px(11.))
+                        .text_color(theme.fg2)
+                        .cursor_pointer()
+                        .hover(|style| style.text_color(theme.fg0))
+                        .child(SharedString::from(label))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|view, _, _window, cx| view.refresh_connectors(cx)),
+                        ),
+                )
+            });
         let body = if self.connectors.services.is_empty() {
             let message = if self.connectors.failed {
                 i18n::t!("settings.connectors_failed")
@@ -290,6 +299,8 @@ impl SettingsView {
         };
         let row = div()
             .id(("connector-row", index))
+            .role(Role::ListItem)
+            .aria_label(format!("{}: {sub}", connector.display_name()))
             .flex()
             .items_center()
             .gap(px(10.))
@@ -324,6 +335,12 @@ impl SettingsView {
             );
         if connected {
             let toggle_name = name.clone();
+            let key_name = toggle_name.clone();
+            let open_name = name.clone();
+            let switch_focused = self
+                .focus_run(move |view, _, cx| view.set_connector_enabled(&key_name, !enabled, cx));
+            let open_focused =
+                self.focus_run(move |view, _, cx| view.open_connector(open_name.clone(), cx));
             row.cursor_pointer()
                 .on_mouse_down(
                     MouseButton::Left,
@@ -331,7 +348,13 @@ impl SettingsView {
                 )
                 .child(self.connector_ai_badge(connector))
                 .child(
-                    self.switch(("connector-switch", index), enabled)
+                    self.focus_ring(
+                        switch_focused,
+                        self.switch(
+                            ("connector-switch", index),
+                            enabled,
+                            connector.display_name().to_string(),
+                        )
                         .flex_none()
                         .on_mouse_down(
                             MouseButton::Left,
@@ -340,21 +363,34 @@ impl SettingsView {
                                 view.set_connector_enabled(&toggle_name, !enabled, cx);
                             }),
                         ),
+                    ),
                 )
                 .child(
-                    div()
-                        .flex_none()
-                        .w(px(14.))
-                        .text_size(px(13.))
-                        .text_color(theme.fg2)
-                        .child("›"),
+                    self.focus_ring(
+                        open_focused,
+                        div()
+                            .id(("connector-open", index))
+                            .role(Role::Button)
+                            .aria_label(connector.display_name().to_string())
+                            .flex_none()
+                            .w(px(14.))
+                            .text_size(px(13.))
+                            .text_color(theme.fg2)
+                            .child("›"),
+                    ),
                 )
                 .into_any_element()
         } else {
+            let label = i18n::t!("settings.connectors_login");
+            let focused = self.focus_run(|_view, _, cx| {
+                cx.emit(SettingsViewEvent::OpenUrl(
+                    CLAUDE_CONNECTORS_URL.to_string(),
+                ));
+            });
             row.child(
-                self.connector_action(
-                    ("connector-login", index),
-                    i18n::t!("settings.connectors_login"),
+                self.focus_ring(
+                    focused,
+                    self.connector_action(("connector-login", index), label),
                 )
                 .on_mouse_down(
                     MouseButton::Left,

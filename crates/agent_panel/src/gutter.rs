@@ -1,4 +1,5 @@
 use super::*;
+use gpui::Role;
 
 /// Operations shown on the goal row (O17): among those the agent accepts, the ones fitting the current state.
 pub(crate) fn goal_actions_for(
@@ -76,6 +77,9 @@ impl AgentPanel {
             .child(
                 div()
                     .id(SharedString::from(format!("{id}-head")))
+                    .role(Role::Button)
+                    .aria_label(title.clone())
+                    .aria_expanded(open)
                     .flex()
                     .items_center()
                     .gap(px(6.))
@@ -526,6 +530,9 @@ impl AgentPanel {
                 let theme_for_tip = theme.clone();
                 div()
                     .id(("gutter-context-chip", index))
+                    .role(Role::ListItem)
+                    .aria_label(label.clone())
+                    .aria_description(path.clone())
                     .flex()
                     .items_center()
                     .gap(px(4.))
@@ -547,12 +554,14 @@ impl AgentPanel {
                     // State here that the chip remains after sending, i.e. it attaches to the next send too (2026-09-30
                     // when the author wondered "is it sent every time? or actually not?").
                     .tooltip(Tooltip::text(
-                        i18n::t!("agent.attach_chip_tip", "path" => path),
+                        i18n::t!("agent.attach_chip_tip", "path" => path.clone()),
                         theme_for_tip,
                     ))
                     .child(
                         div()
                             .id(("gutter-context-chip-x", index))
+                            .role(Role::Button)
+                            .aria_label(i18n::t!("agent.attach_chip_tip", "path" => path.clone()))
                             .flex_none()
                             .text_color(theme.fg2)
                             .cursor_pointer()
@@ -572,6 +581,8 @@ impl AgentPanel {
         body = body.child(
             div()
                 .id("gutter-add-context")
+                .role(Role::Button)
+                .aria_label(i18n::t!("agent.attach_tip"))
                 .flex()
                 .items_center()
                 .px(px(7.))

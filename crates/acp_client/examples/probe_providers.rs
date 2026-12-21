@@ -1,11 +1,10 @@
 //! Confirmation probe that sends `providers/set` to the real adapter (claude-agent-acp) and checks the reflection with `providers/list`
-//! (issue #38 H3). **Does not open session or send prompt** — Destination and keys are fake (`example.invalid` and
-//! Dummy string) and nothing goes to the API.
+//! (issue #38 H3). **Does not open session or send prompt** — the destination is fake (`example.invalid`) and
+//! nothing goes to the API.
 //!
 //! Usage: `cargo run -p acp_client --example probe_providers [adapter executable file]`
 //! (Same resolution as thread for default startup: public registry cache version → built-in catalog)
 use acp_client::connections::ProviderRoute;
-use std::collections::BTreeMap;
 
 fn main() {
     let host = host::LocalHost::shared();
@@ -24,10 +23,6 @@ fn main() {
 
     let route = ProviderRoute {
         base_url: "https://example.invalid/anthropic".to_string(),
-        headers: BTreeMap::from([(
-            "Authorization".to_string(),
-            "Bearer mycoder-probe-dummy".to_string(),
-        )]),
     };
     let probe = futures::executor::block_on(acp_client::probe_providers(&command, &route))
         .expect("Unable to verify providers/*");

@@ -114,6 +114,10 @@ actions!(
         ShowAll,
         Minimize,
         Zoom,
+        // Text-only zoom (Ctrl+Alt+= / Ctrl+Alt+- / Ctrl+Alt+0): scales the text sizes, not the layout.
+        ZoomIn,
+        ZoomOut,
+        ZoomReset,
         // Thread history (past thread list → restore, #5 / agents' past conversations, full-text search, O15).
         ThreadHistory,
         // Continue the current thread in a new session (O15, palette).
@@ -175,5 +179,9 @@ actions!(
         NewChat,
         // Undo one explorer file operation (⌘Z, only in the Explorer context, H30).
         UndoFileOperation,
+        // GitHub pull-request review queue (P6 D1): open the picker filtered by review state.
+        ReviewPullsRequested,
+        ReviewPullsAssigned,
+        ReviewPullsAuthored,
     ]
 );

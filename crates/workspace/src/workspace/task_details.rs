@@ -312,11 +312,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let root = paths::canonicalize(&root).unwrap();
         let settings_path = root.join("settings.json");
-        std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .unwrap();
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
         let (workspace, cx) = cx.add_window_view(|_window, cx| {
             Workspace::new(vec![root.clone()], Theme::dark(), None, cx)

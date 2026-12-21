@@ -214,6 +214,7 @@ impl EditorView {
         self.buffer = Buffer::from_str(text);
         self.buffer
             .set_selections(vec![Selection::cursor(text.len())]);
+        self.snippets = None;
         self.marked_range = None;
         self.highlight_version = self.buffer.version();
         self.invalidate_wrap_map();
@@ -224,6 +225,7 @@ impl EditorView {
     /// Return text to empty (after composer send).
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.buffer = Buffer::new();
+        self.snippets = None;
         self.marked_range = None;
         self.highlight_version = self.buffer.version();
         self.invalidate_wrap_map();

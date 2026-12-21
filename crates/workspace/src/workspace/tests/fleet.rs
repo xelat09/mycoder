@@ -15,11 +15,7 @@ fn clicking_add_task_leaves_the_dialog_input_focused(cx: &mut gpui::TestAppConte
     ));
     std::fs::create_dir_all(&root).unwrap();
     let settings_path = root.join("settings.json");
-    std::fs::write(
-        &settings_path,
-        r#"{"onboarded":true,"agent_prewarm":false}"#,
-    )
-    .unwrap();
+    std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
     cx.update(|cx| {
         settings::init(Some(settings_path), None, cx);
         // Install the default keymap so Esc (`editor::Cancel`) goes through as a real key.
@@ -130,11 +126,7 @@ fn fleet_panes_keep_their_threads(cx: &mut gpui::TestAppContext) {
     ));
     std::fs::create_dir_all(&root).unwrap();
     let settings_path = root.join("settings.json");
-    std::fs::write(
-        &settings_path,
-        r#"{"onboarded":true,"agent_prewarm":false}"#,
-    )
-    .unwrap();
+    std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
     cx.update(|cx| settings::init(Some(settings_path), None, cx));
     let (workspace, cx) =
         cx.add_window_view(|_, cx| Workspace::new(vec![root.clone()], Theme::dark(), None, cx));

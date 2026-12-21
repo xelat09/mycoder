@@ -11,7 +11,7 @@
 use super::*;
 use crate::rows::agent_logo;
 use gpui::Focusable as _;
-use gpui::{Div, FontWeight, MouseButton};
+use gpui::{Div, FontWeight, MouseButton, Role};
 use std::sync::Arc;
 
 /// The open "Add Agent" dialog.
@@ -146,6 +146,13 @@ impl SettingsView {
         }
     }
 
+    /// "Open settings.json" from the Add Agent dialog (the mouse link and the keyboard stop share
+    /// this).
+    pub(crate) fn open_settings_json_from_dialog(&mut self, cx: &mut Context<Self>) {
+        self.close_add_agent(cx);
+        cx.emit(SettingsViewEvent::OpenSettingsJson);
+    }
+
     /// "Fetch" / "Refresh": fetch the registry and write it to the cache (in the background, only when the user asks).
     pub(crate) fn fetch_registry(&mut self, cx: &mut Context<Self>) {
         let Some(dialog) = self.add_agent.as_mut() else {
@@ -211,30 +218,36 @@ impl SettingsView {
     /// The "＋ Add Agent" row below the list (button plus a one-line hint).
     pub(crate) fn add_agent_row(&self, cx: &mut Context<Self>) -> Div {
         let theme = self.theme.clone();
+        let focused = self.focus_run(|view, window, cx| view.open_add_agent(window, cx));
         div()
             .flex()
             .items_center()
             .gap(px(10.))
             .child(
-                div()
-                    .id("add-agent-open")
-                    .flex_none()
-                    .px(px(10.))
-                    .h(px(26.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(theme.border)
-                    .text_size(px(11.5))
-                    .text_color(theme.fg1)
-                    .cursor_pointer()
-                    .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-                    .child(SharedString::from(i18n::t!("settings.agents_add")))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|view, _, window, cx| view.open_add_agent(window, cx)),
-                    ),
+                self.focus_ring(
+                    focused,
+                    div()
+                        .id("add-agent-open")
+                        .role(Role::Button)
+                        .aria_label(i18n::t!("settings.agents_add"))
+                        .flex_none()
+                        .px(px(10.))
+                        .h(px(26.))
+                        .flex()
+                        .items_center()
+                        .rounded(px(6.))
+                        .border_1()
+                        .border_color(theme.border)
+                        .text_size(px(11.5))
+                        .text_color(theme.fg1)
+                        .cursor_pointer()
+                        .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                        .child(SharedString::from(i18n::t!("settings.agents_add")))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|view, _, window, cx| view.open_add_agent(window, cx)),
+                        ),
+                ),
             )
             .child(
                 div()
@@ -311,28 +324,37 @@ impl SettingsView {
                 .into_any_element()
         } else {
             let (id, name) = (agent.id.clone(), agent.name.clone());
-            div()
-                .id(("add-agent", index))
-                .flex_none()
-                .px(px(10.))
-                .h(px(24.))
-                .flex()
-                .items_center()
-                .rounded(px(5.))
-                .border_1()
-                .border_color(theme.border)
-                .text_size(px(11.))
-                .text_color(theme.fg1)
-                .cursor_pointer()
-                .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-                .child(SharedString::from(i18n::t!("settings.add_agent_add")))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |view, _, _window, cx| {
-                        view.add_registry_agent(&id, &name, cx)
-                    }),
-                )
-                .into_any_element()
+            let key_id = id.clone();
+            let key_name = name.clone();
+            let focused =
+                self.focus_run(move |view, _, cx| view.add_registry_agent(&key_id, &key_name, cx));
+            self.focus_ring(
+                focused,
+                div()
+                    .id(("add-agent", index))
+                    .role(Role::Button)
+                    .aria_label(format!("{} {name}", i18n::t!("settings.add_agent_add")))
+                    .flex_none()
+                    .px(px(10.))
+                    .h(px(24.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(5.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .text_size(px(11.))
+                    .text_color(theme.fg1)
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                    .child(SharedString::from(i18n::t!("settings.add_agent_add")))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |view, _, _window, cx| {
+                            view.add_registry_agent(&id, &name, cx)
+                        }),
+                    ),
+            )
+            .into_any_element()
         };
         div()
             .flex()
@@ -425,6 +447,8 @@ impl SettingsView {
         let link = |id: &'static str, label: String| {
             div()
                 .id(id)
+                .role(Role::Button)
+                .aria_label(label.clone())
                 .flex_none()
                 .text_size(px(11.))
                 .text_color(theme.fg2)
@@ -450,20 +474,20 @@ impl SettingsView {
                             .child(SharedString::from(i18n::t!("settings.add_agent_title"))),
                     )
                     .when(registry.is_some(), |row| {
-                        row.child(
-                            link(
-                                "add-agent-refresh",
-                                if dialog.fetching {
-                                    i18n::t!("settings.add_agent_fetching")
-                                } else {
-                                    i18n::t!("settings.add_agent_refresh")
-                                },
-                            )
-                            .on_mouse_down(
+                        let label = if dialog.fetching {
+                            i18n::t!("settings.add_agent_fetching")
+                        } else {
+                            i18n::t!("settings.add_agent_refresh")
+                        };
+                        let focused =
+                            self.focus_run(|view, _, cx| view.fetch_registry(cx));
+                        row.child(self.focus_ring(
+                            focused,
+                            link("add-agent-refresh", label).on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|view, _, _window, cx| view.fetch_registry(cx)),
                             ),
-                        )
+                        ))
                     }),
             )
             .child(
@@ -507,6 +531,12 @@ impl SettingsView {
             );
         let body: gpui::AnyElement = match registry.as_deref() {
             None => {
+                let label = if dialog.fetching {
+                    i18n::t!("settings.add_agent_fetching")
+                } else {
+                    i18n::t!("settings.add_agent_fetch")
+                };
+                let focused = self.focus_run(|view, _, cx| view.fetch_registry(cx));
                 div()
                     .flex()
                     .flex_col()
@@ -517,28 +547,29 @@ impl SettingsView {
                         SharedString::from(i18n::t!("settings.add_agent_no_registry")),
                     ))
                     .child(
-                        div()
-                            .id("add-agent-fetch")
-                            .px(px(10.))
-                            .h(px(26.))
-                            .flex()
-                            .items_center()
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(theme.border)
-                            .text_size(px(11.5))
-                            .text_color(theme.fg1)
-                            .cursor_pointer()
-                            .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-                            .child(SharedString::from(if dialog.fetching {
-                                i18n::t!("settings.add_agent_fetching")
-                            } else {
-                                i18n::t!("settings.add_agent_fetch")
-                            }))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|view, _, _window, cx| view.fetch_registry(cx)),
-                            ),
+                        self.focus_ring(
+                            focused,
+                            div()
+                                .id("add-agent-fetch")
+                                .role(Role::Button)
+                                .aria_label(label.clone())
+                                .px(px(10.))
+                                .h(px(26.))
+                                .flex()
+                                .items_center()
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(theme.border)
+                                .text_size(px(11.5))
+                                .text_color(theme.fg1)
+                                .cursor_pointer()
+                                .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                                .child(SharedString::from(label))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|view, _, _window, cx| view.fetch_registry(cx)),
+                                ),
+                        ),
                     )
                     .into_any_element()
             }
@@ -557,6 +588,9 @@ impl SettingsView {
             }
         };
         let card = div()
+            .id("add-agent-dialog")
+            .role(Role::Dialog)
+            .aria_label(i18n::t!("settings.add_agent_title"))
             .w(px(640.))
             .max_h(px(640.))
             .flex()
@@ -610,39 +644,50 @@ impl SettingsView {
                                 "settings.add_agent_custom_hint"
                             ))),
                     )
-                    .child(
-                        link(
-                            "add-agent-settings-json",
-                            i18n::t!("settings.add_agent_open_settings_json"),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|view, _, _window, cx| {
-                                view.close_add_agent(cx);
-                                cx.emit(SettingsViewEvent::OpenSettingsJson);
-                            }),
-                        ),
-                    )
-                    .child(
-                        div()
-                            .id("add-agent-close")
-                            .flex_none()
-                            .px(px(13.))
-                            .py(px(5.))
-                            .rounded(px(6.))
-                            .border_1()
-                            .border_color(theme.border)
-                            .bg(theme.bg1)
-                            .text_size(px(12.))
-                            .text_color(theme.fg1)
-                            .cursor_pointer()
-                            .hover(|style| style.bg(theme.bg3))
-                            .child(SharedString::from(i18n::t!("settings.add_agent_close")))
+                    .child({
+                        let focused =
+                            self.focus_run(|view, _, cx| view.open_settings_json_from_dialog(cx));
+                        self.focus_ring(
+                            focused,
+                            link(
+                                "add-agent-settings-json",
+                                i18n::t!("settings.add_agent_open_settings_json"),
+                            )
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(|view, _, _window, cx| view.close_add_agent(cx)),
+                                cx.listener(|view, _, _window, cx| {
+                                    view.open_settings_json_from_dialog(cx)
+                                }),
                             ),
-                    ),
+                        )
+                    })
+                    .child({
+                        let label = i18n::t!("settings.add_agent_close");
+                        let focused = self.focus_run(|view, _, cx| view.close_add_agent(cx));
+                        self.focus_ring(
+                            focused,
+                            div()
+                                .id("add-agent-close")
+                                .role(Role::Button)
+                                .aria_label(label.clone())
+                                .flex_none()
+                                .px(px(13.))
+                                .py(px(5.))
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(theme.border)
+                                .bg(theme.bg1)
+                                .text_size(px(12.))
+                                .text_color(theme.fg1)
+                                .cursor_pointer()
+                                .hover(|style| style.bg(theme.bg3))
+                                .child(SharedString::from(label))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|view, _, _window, cx| view.close_add_agent(cx)),
+                                ),
+                        )
+                    }),
             );
         Some(
             div()

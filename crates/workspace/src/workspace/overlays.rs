@@ -162,10 +162,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let sections = keymap_core::parse(&keymap_core::default_keymap_json(
-            keymap_core::KeymapPlatform::current(),
-        ))
-        .unwrap_or_default();
+        // Effective keymap (defaults + the user's keymap.json), so hints match what is bound.
+        let rows = effective_binding_rows(cx);
         let mut items: Vec<PickerItem> = COMMAND_REGISTRY
             .entries()
             .iter()
@@ -177,11 +175,10 @@ impl Workspace {
             })
             .map(|(id, entry)| {
                 let mut item = PickerItem::new(id, i18n::t!(entry.label_key));
-                if let Some(keystrokes) = keymap_core::key_for_action(&sections, entry.action_name)
-                {
+                if let Some(key) = display_key_for_action(&rows, entry.action_name) {
                     item = item.with_detail(keymap_core::pretty_keystroke_for(
                         keymap_core::KeymapPlatform::current(),
-                        &keystrokes,
+                        &key,
                     ));
                 }
                 item
@@ -893,6 +890,7 @@ impl Workspace {
                     PickerMode::ShellsForNewTerminal => {
                         self.commit_new_terminal_shell(id, window, cx)
                     }
+                    PickerMode::Pulls => self.open_selected_pull(id, window, cx),
                     PickerMode::Files => {
                         // The create action for an empty project (sentinel id): connects to the Explorer's
                         // inline naming (the left dock is opened so the naming input is visible).

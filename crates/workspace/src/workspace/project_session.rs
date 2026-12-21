@@ -860,13 +860,9 @@ impl Workspace {
                     _ => GraphView::Hub,
                 },
                 fleet_clock: false,
-                show_settings: std::env::var_os("MYCODER_SETTINGS").is_some()
-                    || !(settings::get(cx).onboarded
-                        || cfg!(debug_assertions)
-                            && std::env::var_os("MYCODER_SCREENSHOT").is_some()),
+                show_settings: std::env::var_os("MYCODER_SETTINGS").is_some(),
                 show_git: std::env::var_os("MYCODER_GIT_PANEL").is_some(),
                 settings_view,
-                confetti: std::env::var_os("MYCODER_CONFETTI").is_some(),
                 resize_start_x: 0.0,
                 resize_start_width: 0.0,
                 explorer_width: DOCK_WIDTH,
@@ -905,6 +901,8 @@ impl Workspace {
                 picker_shells: Vec::new(),
                 picker_shell_dock: None,
                 picker_agent_threads: Vec::new(),
+                picker_pulls: Vec::new(),
+                pulls_generation: 0,
                 theme_before_preview: None,
                 picker_input: None,
                 picker_subscriptions: Vec::new(),
@@ -915,6 +913,7 @@ impl Workspace {
                 quit_confirm: None,
                 add_project_dialog_open: false,
                 shortcut_sheet: None,
+                shortcut_filter: None,
                 keymap_editing: None,
                 // offscreen QA: MYCODER_ABOUT=1 opens the About modal at startup (same mechanism as MYCODER_SETTINGS).
                 about: std::env::var_os("MYCODER_ABOUT").map(|_| cx.focus_handle()),
@@ -941,7 +940,6 @@ impl Workspace {
                 session_writer: None,
                 storage: None,
             },
-            updater: UpdateController { status: None },
             window_active: true,
             visual_tick: 0,
             visual_ticker: false,
@@ -1053,18 +1051,6 @@ impl Workspace {
         workspace.schedule_agent_registry_refresh(cx); // ACP registry refresh (in the background after 12s)
         workspace.check_crash_notice(cx); // notice about a previous crash (M13, consumes the pending marker once)
         workspace.check_update_notice(cx); // "What's new" on first launch after an update (O45, H17, once)
-                                           // Development: MYCODER_UPDATE_PROBE="x.y.z" paints the chip directly (no network needed).
-        if let Ok(version) = std::env::var("MYCODER_UPDATE_PROBE") {
-            if !version.is_empty() {
-                let action = updater::UpdateAction::InstallDmg {
-                    dmg_url: String::new(),
-                };
-                workspace.updater.status = Some((
-                    updater::UpdateInfo { version, action },
-                    UpdateState::Available,
-                ));
-            }
-        }
         if let Some(handle) = storage_handle {
             // Pass the same handle to the Agent panel too (thread persistence, M12-1; share one worker).
             for (index, session) in workspace.project_sessions.sessions().enumerate() {

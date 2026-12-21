@@ -1,5 +1,5 @@
 use super::*;
-use gpui::{Div, MouseButton, Stateful};
+use gpui::{Div, MouseButton, Role, Stateful};
 use std::path::Path;
 
 impl SettingsView {
@@ -46,37 +46,59 @@ impl SettingsView {
         let agent_index = acp_client::AGENTS
             .iter()
             .position(|known| known.id == kind.id)?;
-        let kind: &'static acp_client::AgentKind = &acp_client::AGENTS[agent_index];
+        let key_text = text.clone();
+        let focused = self.focus_run(move |view, _, cx| {
+            view.run_agent_action(agent_index, command, login, cx);
+        });
         Some(
-            div()
-                .id(("agent-action", index))
-                .flex_none()
-                .h(px(22.))
-                .px(px(8.))
-                .flex()
-                .items_center()
-                .rounded(px(5.))
-                .border_1()
-                .border_color(theme.border)
-                .text_size(px(11.))
-                .text_color(theme.fg1)
-                .whitespace_nowrap()
-                .cursor_pointer()
-                .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-                .child(SharedString::from(text))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |view, _, _window, cx| {
-                        cx.stop_propagation();
-                        if login {
-                            view.start_agent_login(kind, cx);
-                        } else {
-                            view.run_agent_command(agent_index, command, cx);
-                        }
-                    }),
-                )
-                .into_any_element(),
+            self.focus_ring(
+                focused,
+                div()
+                    .id(("agent-action", index))
+                    .role(Role::Button)
+                    .aria_label(key_text)
+                    .flex_none()
+                    .h(px(22.))
+                    .px(px(8.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(5.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .text_size(px(11.))
+                    .text_color(theme.fg1)
+                    .whitespace_nowrap()
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                    .child(SharedString::from(text))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |view, _, _window, cx| {
+                            cx.stop_propagation();
+                            view.run_agent_action(agent_index, command, login, cx);
+                        }),
+                    ),
+            )
+            .into_any_element(),
         )
+    }
+
+    /// Run a row action from both its keyboard stop and its click handler: a background login when
+    /// `login`, otherwise the install / CLI command in a terminal.
+    fn run_agent_action(
+        &mut self,
+        agent_index: usize,
+        command: &'static str,
+        login: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if login {
+            if let Some(kind) = acp_client::AGENTS.get(agent_index) {
+                self.start_agent_login(kind, cx);
+            }
+        } else {
+            self.run_agent_command(agent_index, command, cx);
+        }
     }
 
     /// Run an install / login command in a terminal. Its completion cannot be detected (the terminal drops to a shell),
@@ -265,6 +287,8 @@ impl SettingsView {
         let theme = self.theme.clone();
         div()
             .id(id)
+            .role(Role::Button)
+            .aria_label(text.clone())
             .flex_none()
             .whitespace_nowrap()
             .text_color(theme.fg2)
@@ -324,11 +348,15 @@ impl SettingsView {
         }
         if default_role.can_pin && usable {
             let label = label.clone();
+            let key_label = label.clone();
+            let text = i18n::t!("settings.make_default");
+            let focused = self.focus_run(move |view, _, cx| view.set_default_agent(&key_label, cx));
             controls = controls.child(
-                self.detail_button(
-                    ("agent-make-default", index),
-                    i18n::t!("settings.make_default"),
-                    false,
+                self.focus_ring(
+                    focused,
+                    self.detail_button(("agent-make-default", index), text.clone(), false)
+                        .role(Role::Button)
+                        .aria_label(text),
                 )
                 .on_mouse_down(
                     MouseButton::Left,
@@ -338,17 +366,24 @@ impl SettingsView {
         }
         if is_captain || usable {
             let current = settings.captain_agent.clone();
+            let text = if is_captain {
+                i18n::t!("settings.captain_dismiss")
+            } else {
+                i18n::t!("settings.make_captain")
+            };
+            let key_label = label.clone();
+            let key_current = current.clone();
+            let focused = self.focus_run(move |view, _, cx| {
+                view.toggle_captain(&key_label, key_current.as_deref(), cx)
+            });
             controls = controls.child(
-                self.detail_button(
-                    ("agent-captain", index),
-                    if is_captain {
-                        i18n::t!("settings.captain_dismiss")
-                    } else {
-                        i18n::t!("settings.make_captain")
-                    },
-                    is_captain,
+                self.focus_ring(
+                    focused,
+                    self.detail_button(("agent-captain", index), text.clone(), is_captain)
+                        .cursor_pointer()
+                        .role(Role::Button)
+                        .aria_label(text),
                 )
-                .cursor_pointer()
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |view, _, _window, cx| {
@@ -431,8 +466,10 @@ impl SettingsView {
                     .child(SharedString::new_static(command)),
             )
             .when_some(run, |controls, (text, agent_index)| {
+                let focused = self
+                    .focus_run(move |view, _, cx| view.run_agent_command(agent_index, command, cx));
                 controls.child(
-                    self.detail_link((id.0, index * 10 + 1), text)
+                    self.focus_ring(focused, self.detail_link((id.0, index * 10 + 1), text))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |view, _, _window, cx| {
@@ -441,16 +478,21 @@ impl SettingsView {
                         ),
                 )
             })
-            .child(
-                self.detail_link(
-                    (id.0, index * 10 + 2),
-                    i18n::t!("settings.agent_detail_copy"),
+            .child({
+                let focused =
+                    self.focus_run(move |view, _, cx| view.copy_agent_command(command, cx));
+                self.focus_ring(
+                    focused,
+                    self.detail_link(
+                        (id.0, index * 10 + 2),
+                        i18n::t!("settings.agent_detail_copy"),
+                    ),
                 )
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |view, _, _window, cx| view.copy_agent_command(command, cx)),
-                ),
-            )
+                )
+            })
     }
 
     /// Accounts (O14, Claude Code / Codex): default / created accounts / + New account / Log in.

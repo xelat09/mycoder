@@ -5,6 +5,38 @@
 
 use super::*;
 
+mod actions;
+mod transcript_markdown;
+
+use gpui::Role;
+
+/// What a screen reader calls a transcript row: the kind of entry (short, before its
+/// text is read) and the role it plays in the conversation list.
+/// Tooltip for a fold button: what clicking it does.
+fn fold_tip(expanded: bool) -> SharedString {
+    if expanded {
+        i18n::t!("agent.input_collapse_tip").into()
+    } else {
+        i18n::t!("agent.input_expand_tip").into()
+    }
+}
+
+fn entry_a11y(entry: &Entry) -> (Role, SharedString) {
+    match entry {
+        Entry::User(_) => (Role::ListItem, i18n::t!("chat.export_you").into()),
+        Entry::AutoPrompt(_) => (Role::ListItem, i18n::t!("agent.auto_prompt").into()),
+        Entry::Thinking(_) => (Role::ListItem, i18n::t!("agent.thinking").into()),
+        Entry::Step { tool, .. } => (Role::ListItem, tool.clone()),
+        Entry::Agent(_) => (Role::ListItem, i18n::t!("chat.export_assistant").into()),
+        Entry::Checkpoint { label, .. } => (
+            Role::ListItem,
+            i18n::t!("agent.checkpoint_card_title", "label" => label).into(),
+        ),
+        Entry::Notice(text) => (Role::ListItem, text.clone()),
+        Entry::Shell(run) => (Role::ListItem, run.command.clone()),
+    }
+}
+
 impl AgentPanel {
     /// Return the last `max` transcript entries of a thread as (bullet, text) (formation grid's Agent cell, M14 #3).
     /// bullet = ⏺ step/body / ✳ thinking / ▸ user / ⟲ checkpoint. Empty thread yields an empty Vec.
@@ -71,9 +103,12 @@ impl AgentPanel {
         let requested = self.is_input_expanded(last_user);
         let (body, foldable) = pinned_prompt_body(&prompt, requested);
         let expanded = foldable && requested;
+        let fold_tip = fold_tip(expanded);
         Some(
             div()
                 .id("pinned-prompt")
+                .role(Role::Button)
+                .aria_label(i18n::t!("agent.jump_to_latest"))
                 .flex_none()
                 .flex()
                 .items_center()
@@ -98,20 +133,16 @@ impl AgentPanel {
                 .children(foldable.then(|| {
                     div()
                         .id("pinned-prompt-fold")
+                        .role(Role::Button)
+                        .aria_label(fold_tip.clone())
+                        .aria_expanded(expanded)
                         .flex_none()
                         .text_size(px(9.))
                         .text_color(theme.fg2)
                         .cursor_pointer()
                         .hover(|style| style.text_color(theme.fg0))
                         .child(if expanded { "▾" } else { "▸" })
-                        .tooltip(Tooltip::text(
-                            if expanded {
-                                i18n::t!("agent.input_collapse_tip")
-                            } else {
-                                i18n::t!("agent.input_expand_tip")
-                            },
-                            theme.clone(),
-                        ))
+                        .tooltip(Tooltip::text(fold_tip, theme.clone()))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _, _window, cx| {
@@ -256,64 +287,68 @@ impl AgentPanel {
             return None;
         }
         let theme = self.theme.clone();
-        Some(
-            div()
-                .absolute()
-                .bottom(px(12.))
-                // Fixed slot to the left of the "up" (previous instruction) button. Since that button stays put at the edge,
-                // showing/hiding this button does not move the up button.
-                .right(px(50.))
-                .child(
-                    // Following the rule that color is reserved for identity, the button itself is neutral (bg2/border/fg1); lift slightly on hover.
-                    div()
-                        .id("jump-to-latest")
-                        .size(px(30.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .bg(theme.bg2)
-                        .border_1()
-                        .border_color(theme.border)
-                        .shadow(vec![gpui::BoxShadow::new(
-                            px(0.),
-                            px(3.),
-                            gpui::hsla(0., 0., 0., 0.35),
-                        )
-                        .blur_radius(px(10.))])
-                        .cursor_pointer()
-                        .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-                        // A plain down arrow paired with the up button's "↑". The download icon (arrow-down-to-line) would
-                        // look like a download and be confusing, so a text arrow plainly means "back to latest".
-                        .text_size(px(15.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.fg1)
-                        .child("↓")
-                        .tooltip(Tooltip::text(
-                            i18n::t!("agent.jump_to_latest"),
-                            theme.clone(),
-                        ))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _window, cx| {
-                                cx.stop_propagation(); // do not double-fire transcript drag-selection start
-                                this.transcript_list.scroll_to_end();
-                                cx.notify();
-                            }),
-                        ),
-                )
-                .with_animation(
-                    "jump-to-latest-in",
-                    Animation::new(std::time::Duration::from_millis(140))
-                        .with_easing(gpui::ease_out_quint()),
-                    |element, delta| {
-                        element
-                            .opacity(delta)
-                            .bottom(px(12.0 - 6.0 * (1.0 - delta)))
-                    },
-                )
-                .into_any_element(),
-        )
+        let slot = div()
+            .absolute()
+            .bottom(px(12.))
+            // Fixed slot to the left of the "up" (previous instruction) button. Since that button stays put at the edge,
+            // showing/hiding this button does not move the up button.
+            .right(px(50.))
+            .child(
+                // Following the rule that color is reserved for identity, the button itself is neutral (bg2/border/fg1); lift slightly on hover.
+                div()
+                    .id("jump-to-latest")
+                    .role(Role::Button)
+                    .aria_label(i18n::t!("agent.jump_to_latest"))
+                    .size(px(30.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(theme.bg2)
+                    .border_1()
+                    .border_color(theme.border)
+                    .shadow(vec![gpui::BoxShadow::new(
+                        px(0.),
+                        px(3.),
+                        gpui::hsla(0., 0., 0., 0.35),
+                    )
+                    .blur_radius(px(10.))])
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                    // A plain down arrow paired with the up button's "↑". The download icon (arrow-down-to-line) would
+                    // look like a download and be confusing, so a text arrow plainly means "back to latest".
+                    .text_size(px(15.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.fg1)
+                    .child("↓")
+                    .tooltip(Tooltip::text(
+                        i18n::t!("agent.jump_to_latest"),
+                        theme.clone(),
+                    ))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _window, cx| {
+                            cx.stop_propagation(); // do not double-fire transcript drag-selection start
+                            this.transcript_list.scroll_to_end();
+                            cx.notify();
+                        }),
+                    ),
+            );
+        Some(if cx.reduce_motion() {
+            slot.into_any_element()
+        } else {
+            slot.with_animation(
+                "jump-to-latest-in",
+                Animation::new(std::time::Duration::from_millis(140))
+                    .with_easing(gpui::ease_out_quint()),
+                |element, delta| {
+                    element
+                        .opacity(delta)
+                        .bottom(px(12.0 - 6.0 * (1.0 - delta)))
+                },
+            )
+            .into_any_element()
+        })
     }
 
     /// Message rail (O17): a thin strip at the transcript's right edge with a mark per user utterance. Clicking a mark
@@ -328,6 +363,8 @@ impl AgentPanel {
         let theme = self.theme.clone();
         let color = thread.color;
         let mut rail = div()
+            .id("message-rail")
+            .role(Role::Navigation)
             .absolute()
             .top(px(10.))
             .bottom(px(56.))
@@ -342,6 +379,9 @@ impl AgentPanel {
             rail = rail.child(
                 div()
                     .id(("message-rail", entry))
+                    .role(Role::Button)
+                    .aria_label(preview.clone())
+                    .aria_selected(mark.current)
                     .absolute()
                     .top(relative(mark.position))
                     .right(px(0.))
@@ -401,6 +441,8 @@ impl AgentPanel {
                 .child(
                     div()
                         .id("jump-to-previous-user")
+                        .role(Role::Button)
+                        .aria_label(i18n::t!("agent.jump_to_previous_user"))
                         .size(px(30.))
                         .flex()
                         .items_center()
@@ -477,8 +519,14 @@ impl AgentPanel {
         // StyledText/TextLayout (drag selection targets the current viewport only).
         self.transcript_regions.borrow_mut().clear();
         self.styled_text_cache.borrow_mut().occurrences.clear();
+        let thread_label = self
+            .threads
+            .get(self.active)
+            .map(|thread| thread.name.clone());
         div()
             .id("agent-transcript")
+            .role(Role::List)
+            .when_some(thread_label, |element, name| element.aria_label(name))
             // Anchor for absolutely positioning the auto-hiding scrollbar (overlaid at the right edge).
             .relative()
             .track_focus(&self.transcript_focus)
@@ -547,19 +595,27 @@ impl AgentPanel {
             item: index,
             sub: 0,
         });
+        // A checkpoint card loads its file rows (and current content hashes) the first time its row is
+        // drawn. The reads run on the background executor, never on the UI thread.
+        if let Some(checkpoint_id) = self.checkpoint_id_at(self.active, index) {
+            self.ensure_checkpoint_card(checkpoint_id, cx);
+        }
         let theme = self.theme.clone();
         let color = self.active_color();
         let Some(thread) = self.threads.get(self.active) else {
+            let empty =
+                i18n::t!("agent.empty", "key" => keymap_core::keystroke_label("cmd-shift-a"));
             return div()
+                .id(("transcript-empty", index))
+                .role(Role::ListItem)
+                .aria_label(empty.clone())
                 .h(px(180.))
                 .flex()
                 .items_center()
                 .justify_center()
                 .text_size(px(12.5))
                 .text_color(theme.fg2)
-                .child(SharedString::from(
-                    i18n::t!("agent.empty", "key" => keymap_core::keystroke_label("cmd-shift-a")),
-                ))
+                .child(SharedString::from(empty))
                 .into_any_element();
         };
         let entry_count = thread.entries.len();
@@ -568,6 +624,9 @@ impl AgentPanel {
                 .live_digest()
                 .unwrap_or_else(|| SharedString::from(i18n::t!("agent.running_thinking")));
             return div()
+                .id(("transcript-running", index))
+                .role(Role::Status)
+                .aria_label(digest.clone())
                 .px(px(12.))
                 .pt(px(6.))
                 .pb(px(12.))
@@ -609,9 +668,13 @@ impl AgentPanel {
             _ => false,
         };
         let input_expanded = self.is_input_expanded(index);
+        let fold_tip = fold_tip(input_expanded);
         let fold_button = foldable_input.then(|| {
             div()
                 .id(("entry-fold", index))
+                .role(Role::Button)
+                .aria_label(fold_tip.clone())
+                .aria_expanded(input_expanded)
                 .size(px(ENTRY_CONTROL_SIZE))
                 .flex()
                 .items_center()
@@ -625,14 +688,7 @@ impl AgentPanel {
                 .cursor_pointer()
                 .hover(|style| style.text_color(theme.fg0).bg(theme.bg3))
                 .child(if input_expanded { "▾" } else { "▸" })
-                .tooltip(Tooltip::text(
-                    if input_expanded {
-                        i18n::t!("agent.input_collapse_tip")
-                    } else {
-                        i18n::t!("agent.input_expand_tip")
-                    },
-                    theme.clone(),
-                ))
+                .tooltip(Tooltip::text(fold_tip, theme.clone()))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _window, cx| {
@@ -647,6 +703,8 @@ impl AgentPanel {
         // Overlaid on transcript body, so a 1px border outlines the clickable area.
         let copy_button = div()
             .id(("entry-copy", index))
+            .role(Role::Button)
+            .aria_label(i18n::t!("agent.copy_tip"))
             .size(px(ENTRY_CONTROL_SIZE))
             .flex()
             .items_center()
@@ -677,6 +735,8 @@ impl AgentPanel {
         // Copy the whole response around this entry (question + its answer) as Markdown.
         let response_button = div()
             .id(("entry-copy-response", index))
+            .role(Role::Button)
+            .aria_label(i18n::t!("agent.copy_response_tip"))
             .size(px(ENTRY_CONTROL_SIZE))
             .flex()
             .items_center()
@@ -706,9 +766,12 @@ impl AgentPanel {
                     }
                 }),
             );
-        // Action row (collapse → entry copy → response copy).
+        // Action row (collapse → entry copy → response copy → retry/edit/fork).
         // one click is enough; full strength on hover over the entry.
+        let entry_actions = self.render_entry_actions(index, entry, cx);
         let controls = div()
+            .id(("entry-controls", index))
+            .role(Role::Toolbar)
             .absolute()
             .top(px(0.))
             .right(px(0.))
@@ -719,23 +782,35 @@ impl AgentPanel {
             .gap(px(4.))
             .children(fold_button)
             .child(copy_button)
-            .child(response_button);
+            .child(response_button)
+            .children(entry_actions);
+        let (row_role, row_label) = entry_a11y(entry);
+        let entry_body = div()
+            .relative()
+            .group("transcript-entry")
+            .child(rendered_entry)
+            .child(controls);
+        let entry_body = if cx.reduce_motion() {
+            entry_body.into_any_element()
+        } else {
+            entry_body
+                .with_animation(
+                    ("transcript-entry", index),
+                    Animation::new(std::time::Duration::from_millis(200)),
+                    |element, delta| element.opacity(delta),
+                )
+                .into_any_element()
+        };
         div()
+            .id(("transcript-row", index))
+            .role(row_role)
+            .aria_label(row_label)
+            .aria_position_in_set(index + 1)
+            .aria_size_of_set(entry_count)
             .px(px(12.))
             .pt(if index == 0 { px(12.) } else { px(0.) })
             .pb(px(13.))
-            .child(
-                div()
-                    .relative()
-                    .group("transcript-entry")
-                    .child(rendered_entry)
-                    .child(controls)
-                    .with_animation(
-                        ("transcript-entry", index),
-                        Animation::new(std::time::Duration::from_millis(200)),
-                        |element, delta| element.opacity(delta),
-                    ),
-            )
+            .child(entry_body)
             .into_any_element()
     }
 
@@ -770,47 +845,9 @@ impl AgentPanel {
                 )
                 .child(div().flex_1().h(px(1.)).bg(theme.border))
                 .into_any_element(),
-            // Checkpoint row (⟲ Return to this point, M12-2). Clicking writes all files back from the blob.
-            Entry::Checkpoint { id, label } => {
-                let checkpoint_id = *id;
-                div()
-                    .id(("checkpoint-row", checkpoint_id as usize))
-                    .flex()
-                    .items_center()
-                    .gap(px(7.))
-                    .px(px(9.))
-                    .py(px(4.))
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(color.alpha(0.35))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(color.alpha(0.10)))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(11.))
-                            .text_color(color)
-                            .child("⟲"),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_size(px(11.))
-                            .text_color(theme.fg2)
-                            .child(SharedString::from(
-                                i18n::t!("agent.checkpoint_row", "label" => label),
-                            )),
-                    )
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(move |panel, _, _window, cx| {
-                            panel.restore_checkpoint(checkpoint_id, cx)
-                        }),
-                    )
-                    .into_any_element()
-            }
+            // Checkpoint card (⟲): per-file post-turn Keep/Undo, a whole-turn Undo and a diff review.
+            // Its rows are loaded lazily in the background (see `render_transcript_item`).
+            Entry::Checkpoint { id, label } => self.render_checkpoint_card(*id, label, color, cx),
             // Long input is collapsed by default (first 8 lines plus an "all N lines" chip). The expanded state is
             // toggled from both the top-right action button and this chip.
             Entry::User(text) => {
@@ -869,6 +906,9 @@ impl AgentPanel {
                 };
                 let header = div()
                     .id(("thinking-header", index))
+                    .role(Role::Button)
+                    .aria_label(i18n::t!("agent.thinking"))
+                    .aria_expanded(expanded)
                     .flex()
                     .items_center()
                     .gap(px(5.))
@@ -1008,6 +1048,9 @@ impl AgentPanel {
                         let expanded = self.is_args_expanded(index);
                         let header = div()
                             .id(("step-args", index))
+                            .role(Role::Button)
+                            .aria_label(i18n::t!("tools.input_label"))
+                            .aria_expanded(expanded)
                             .flex()
                             .items_center()
                             .gap(px(4.))
@@ -1106,6 +1149,9 @@ impl AgentPanel {
                     if collapsible {
                         let header = div()
                             .id(("step-result", index))
+                            .role(Role::Button)
+                            .aria_label(i18n::t!("agent.result_lines", "n" => line_count))
+                            .aria_expanded(expanded)
                             .flex()
                             .items_center()
                             .gap(px(4.))
@@ -1225,8 +1271,13 @@ impl AgentPanel {
         };
         let theme = &self.theme;
         let expanded = self.is_subagent_expanded(index);
+        let label: SharedString =
+            i18n::t!("agent.subagent_steps", "count" => children.len()).into();
         let header = div()
             .id(("subagent-steps", index))
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .aria_expanded(expanded)
             .flex()
             .items_center()
             .gap(px(5.))
@@ -1241,10 +1292,7 @@ impl AgentPanel {
                     .text_size(px(8.))
                     .child(if expanded { "▾" } else { "▸" }),
             )
-            .child(div().flex_none().child(SharedString::from(i18n::t!(
-                "agent.subagent_steps",
-                "count" => children.len()
-            ))))
+            .child(div().flex_none().child(label))
             .when(!expanded, |row| {
                 row.child(
                     div()
@@ -1294,271 +1342,6 @@ impl AgentPanel {
             gpui::combine_highlights(self.md_highlights(spans), self.link_highlights(&links))
                 .collect();
         self.push_selectable_with_links(text.into(), highlights, links, cx)
-    }
-
-    /// Draw markdown text into a list of blocks (GPUI elements). Each block = one selection region (M13;
-    /// one per table cell), and decorations are safely combined with the selection background via `combine_highlights`. Inline code is
-    /// not mono (`HighlightStyle` has no font-family), so it is shown with syn-mac color + a faint background. Quote styling follows.
-    pub(crate) fn render_markdown(
-        &self,
-        entry_index: usize,
-        text: &str,
-        cx: &mut Context<Self>,
-    ) -> Vec<gpui::AnyElement> {
-        let theme = &self.theme;
-        let blocks = self.markdown_cache.borrow_mut().parse(text);
-        blocks
-            .iter()
-            .cloned()
-            .enumerate()
-            .map(|(block_index, block)| match block {
-                markdown::Block::Heading { level, text, spans } => {
-                    let size = self.transcript_font_sizes.1
-                        + match level {
-                            1 => 3.5,
-                            2 => 2.0,
-                            3 => 1.0,
-                            _ => 0.0,
-                        };
-                    div()
-                        .pt(px(2.))
-                        .text_size(px(size))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.fg0)
-                        .child(self.push_markdown_text(text, &spans, cx))
-                        .into_any_element()
-                }
-                markdown::Block::Paragraph { text, spans } => div()
-                    .child(self.push_markdown_text(text, &spans, cx))
-                    .into_any_element(),
-                markdown::Block::Code { lang, text } => {
-                    let language = lang.as_deref().and_then(lang::LanguageId::from_name);
-                    let total_lines = text.lines().count();
-                    let collapsible = total_lines > CODE_COLLAPSE_MIN_LINES;
-                    let expanded = self.is_code_expanded(entry_index, block_index);
-                    // Long code shows only the first CODE_COLLAPSE_HEAD_LINES lines by default; the rest is toggleable.
-                    let shown_text: SharedString = if !collapsible || expanded {
-                        text.clone().into()
-                    } else {
-                        text.lines()
-                            .take(CODE_COLLAPSE_HEAD_LINES)
-                            .collect::<Vec<_>>()
-                            .join("\n")
-                            .into()
-                    };
-                    let highlights = self.syntax_highlights(language, shown_text.as_ref());
-                    // Copy per code block (appears top-right on hover). Copies the **full text** even when collapsed.
-                    // Place this at the top-right inside the block so it does not overlap the entry's ⧉ at the top-right.
-                    let copy_source = text.clone();
-                    let copy_button = div()
-                        .id(("code-copy", entry_index * 256 + block_index))
-                        .absolute()
-                        .top(px(4.))
-                        .right(px(4.))
-                        .invisible()
-                        .group_hover("code-block", |style| style.visible())
-                        .size(px(22.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(5.))
-                        .border_1()
-                        .border_color(theme.border)
-                        .bg(theme.bg1)
-                        .font_family(ui::ui_font(cx))
-                        .text_size(px(12.5))
-                        .text_color(theme.fg2)
-                        .cursor_pointer()
-                        .hover(|style| style.text_color(theme.fg0).bg(theme.bg3))
-                        .child("⧉")
-                        .tooltip(Tooltip::text(
-                            i18n::t!("agent.code_copy_tip"),
-                            theme.clone(),
-                        ))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |_this, _, _window, cx| {
-                                cx.stop_propagation();
-                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                    copy_source.clone(),
-                                ));
-                            }),
-                        );
-                    let mut card = div()
-                        .relative()
-                        .group("code-block")
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.))
-                        .rounded(px(6.))
-                        .bg(theme.bg2)
-                        .border_1()
-                        .border_color(theme.border)
-                        .px(px(9.))
-                        .py(px(7.))
-                        .font_family(ui::code_font(cx))
-                        .text_size(px(11.5))
-                        .text_color(theme.fg0)
-                        .child(self.push_selectable(shown_text, highlights, cx))
-                        .child(copy_button);
-                    if collapsible {
-                        let hidden = total_lines.saturating_sub(CODE_COLLAPSE_HEAD_LINES);
-                        let (glyph, label) = if expanded {
-                            ("▾", SharedString::from(i18n::t!("agent.code_collapse")))
-                        } else {
-                            (
-                                "▸",
-                                SharedString::from(i18n::t!("agent.code_show_more", "n" => hidden)),
-                            )
-                        };
-                        card = card.child(
-                            div()
-                                .id(("code-fold", entry_index * 256 + block_index))
-                                .flex()
-                                .items_center()
-                                .gap(px(5.))
-                                .pt(px(1.))
-                                .cursor_pointer()
-                                .text_size(px(11.))
-                                .text_color(theme.fg2)
-                                .child(glyph)
-                                .child(label)
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _, _window, cx| {
-                                        cx.stop_propagation();
-                                        this.toggle_code(entry_index, block_index, cx);
-                                    }),
-                                ),
-                        );
-                    }
-                    card.into_any_element()
-                }
-                markdown::Block::ListItem {
-                    depth,
-                    marker,
-                    text,
-                    spans,
-                } => {
-                    let bullet: SharedString = match marker {
-                        markdown::ListMarker::Bullet => "•".into(),
-                        markdown::ListMarker::Ordered(number) => format!("{number}.").into(),
-                        markdown::ListMarker::Task(true) => "☑".into(),
-                        markdown::ListMarker::Task(false) => "☐".into(),
-                    };
-                    div()
-                        .flex()
-                        .gap(px(7.))
-                        .pl(px(2.0 + depth as f32 * 16.0))
-                        .child(div().flex_none().text_color(theme.fg2).child(bullet))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(self.push_markdown_text(text, &spans, cx)),
-                        )
-                        .into_any_element()
-                }
-                markdown::Block::Rule => div()
-                    .my(px(2.))
-                    .h(px(1.))
-                    .bg(theme.border)
-                    .into_any_element(),
-                // The transcript is tied to the selection-region mechanism (M13), so v1 stays a text representation
-                // (paths/URLs being copyable with ⌘C is more useful; inline image drawing belongs to the .md preview).
-                markdown::Block::Image { source, alt } => {
-                    let label: SharedString = if alt.is_empty() {
-                        source.into()
-                    } else {
-                        format!("{alt} — {source}").into()
-                    };
-                    let link = (
-                        0..label.len(),
-                        HighlightStyle {
-                            color: Some(theme.syntax.function),
-                            ..Default::default()
-                        },
-                    );
-                    div()
-                        .flex()
-                        .gap(px(7.))
-                        .child(div().flex_none().text_color(theme.fg2).child("🖼"))
-                        .child(div().flex_1().min_w_0().child(self.push_selectable(
-                            label,
-                            vec![link],
-                            cx,
-                        )))
-                        .into_any_element()
-                }
-                markdown::Block::Table {
-                    alignments,
-                    head,
-                    rows,
-                } => self.render_markdown_table(alignments, head, rows, cx),
-            })
-            .collect()
-    }
-
-    /// GFM table (for transcript). Layout follows the same conventions as the `.md` preview's `render_table`
-    /// (column widths by content ratio, rules = border, header bg2), but lives here because it pushes a selection region per cell.
-    pub(crate) fn render_markdown_table(
-        &self,
-        alignments: Vec<markdown::TableAlign>,
-        head: Vec<markdown::TableCell>,
-        rows: Vec<Vec<markdown::TableCell>>,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let theme = &self.theme;
-        let layout = markdown::table_columns(&head, &rows);
-        let columns = layout.len();
-        // One display-width unit → px (one ASCII char ≈ 0.75em of body size, including wrap slack).
-        let unit = self.transcript_font_sizes.1 * 0.75;
-        let render_row =
-            |mut cells: Vec<markdown::TableCell>, header: bool, cx: &mut Context<Self>| {
-                cells.resize_with(columns, || markdown::TableCell {
-                    text: String::new(),
-                    spans: Vec::new(),
-                });
-                div()
-                    .flex()
-                    .w_full()
-                    .when(header, |row| {
-                        row.bg(theme.bg2)
-                            .rounded_t(px(5.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                    })
-                    .when(!header, |row| row.border_t_1().border_color(theme.border))
-                    .children(cells.into_iter().zip(&layout).enumerate().map(
-                        |(index, (cell, column))| {
-                            let mut element = div()
-                                .w(relative(column.fraction))
-                                .min_w(px(column.min_units * unit + 14.))
-                                .px(px(7.))
-                                .py(px(4.))
-                                .when(index > 0, |cell| {
-                                    cell.border_l_1().border_color(theme.border)
-                                });
-                            element = match alignments.get(index) {
-                                Some(markdown::TableAlign::Center) => element.text_center(),
-                                Some(markdown::TableAlign::Right) => element.text_right(),
-                                _ => element,
-                            };
-                            element.child(self.push_markdown_text(cell.text, &cell.spans, cx))
-                        },
-                    ))
-            };
-        div()
-            .my(px(2.))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(theme.border)
-            .child(render_row(head, true, cx))
-            .children(
-                rows.into_iter()
-                    .map(|cells| render_row(cells, false, cx))
-                    .collect::<Vec<_>>(),
-            )
-            .into_any_element()
     }
 
     /// Markdown inline span → GPUI highlight (theme colors; links/code use syntax colors).
@@ -1705,8 +1488,11 @@ impl AgentPanel {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme = &self.theme;
+        let label: SharedString = i18n::t!("agent.input_expand", "n" => lines).into();
         div()
             .id(("user-fold", index))
+            .role(Role::Button)
+            .aria_label(label.clone())
             .mt(px(6.))
             .flex()
             .items_center()
@@ -1717,9 +1503,7 @@ impl AgentPanel {
             .cursor_pointer()
             .hover(|style| style.text_color(theme.fg0))
             .child(div().flex_none().text_size(px(8.)).child("▸"))
-            .child(SharedString::from(
-                i18n::t!("agent.input_expand", "n" => lines),
-            ))
+            .child(label)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _window, cx| {
@@ -1919,6 +1703,8 @@ impl AgentPanel {
         div().flex().pt(px(2.)).child(
             div()
                 .id(("step-preview", entry_index))
+                .role(Role::Button)
+                .aria_label(i18n::t!("chat.preview_tip"))
                 .flex()
                 .items_center()
                 .gap(px(5.))
@@ -1946,5 +1732,35 @@ impl AgentPanel {
                     }),
                 ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The transcript reaches the accessibility tree as a labeled list of rows, one per
+    /// entry kind, and the row controls are buttons.
+    #[gpui::test]
+    fn transcript_rows_reach_the_accessibility_tree(cx: &mut gpui::TestAppContext) {
+        let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new(Theme::dark(), cx));
+        panel.update_in(cx, |panel, _window, cx| {
+            if let Some(thread) = panel.threads.get_mut(0) {
+                thread.entries.push(Entry::User("hello".into()));
+                thread.entries.push(Entry::Agent("hi".into()));
+            }
+            panel.reset_transcript_list(true);
+            cx.notify();
+        });
+        cx.simulate_accessibility_activation();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let json = cx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .expect("a tree was captured");
+        assert!(json.contains("\"role\": \"List\""), "{json}");
+        assert!(json.contains("\"role\": \"ListItem\""), "{json}");
+        assert!(json.contains("\"label\": \"You\""), "{json}");
+        assert!(json.contains("\"label\": \"Assistant\""), "{json}");
+        assert!(json.contains("\"role\": \"Button\""), "{json}");
     }
 }

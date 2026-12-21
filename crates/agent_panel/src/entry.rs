@@ -29,7 +29,7 @@ pub(crate) enum Entry {
     },
     /// The agent's body text (conclusion, etc.).
     Agent(SharedString),
-    /// A checkpoint (you can return to this point, M12-2). The pre-change content from just before approval is stored in a blob.
+    /// A checkpoint (post-turn Keep/Undo card, M12-2). The pre-change content from just before approval is stored in a blob.
     Checkpoint { id: i64, label: SharedString },
     /// A conversation-boundary notice (O15): "the previous N entries are omitted" (at the head of replayed history) or "continuing in
     /// a new session". It is not conversation body text, so it is excluded from full-text search, handoff preambles, and digests.

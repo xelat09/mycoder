@@ -504,7 +504,8 @@ impl AgentPanel {
         if !settings.chat.connectors {
             preferences.mcp_servers = Vec::new();
         }
-        if self.threads[thread_index].agent.as_ref() == "OpenCode" {
+        let preset = acp_client::chat_profile(&self.threads[thread_index].agent).preset;
+        if preset == acp_client::ChatPreset::OpenCode {
             // Chat carries no ACP mode: `set_mode` is not sent and a remembered build/plan choice
             // is discarded (session.rs maps it to the config option only for editor threads).
             preferences.mode = None;
@@ -521,7 +522,7 @@ impl AgentPanel {
             };
             return preferences;
         }
-        if self.threads[thread_index].agent.as_ref() == "Codex" {
+        if preset == acp_client::ChatPreset::Codex {
             let override_env = agent_server_override("codex", cx)
                 .map(|entry| entry.env)
                 .unwrap_or_default();
@@ -1070,25 +1071,21 @@ fn chat_agent_label(chosen: &str, cx: &App) -> &'static str {
 /// Permission mode for starting a chat (chosen in Chat's input; the editor's memory is not inherited).
 pub(super) fn chat_start_mode(agent: &str, cx: &App) -> SharedString {
     let chat = settings::get(cx).chat;
-    let id = match agent {
-        "Codex" => "codex",
-        "OpenCode" => "opencode",
-        _ => "claude",
-    };
-    let remembered = chat
-        .permission_modes
-        .get(id)
-        .cloned()
-        .or_else(|| (id == "claude").then_some(chat.permission_mode))
-        .filter(|mode| !mode.is_empty());
+    let profile = acp_client::chat_profile(agent);
+    let mut remembered = chat.permission_modes.get(profile.permission_key).cloned();
+    if remembered.is_none() && profile.legacy_permission_mode {
+        remembered = Some(chat.permission_mode);
+    }
+    let remembered = remembered.filter(|mode| !mode.is_empty());
     remembered
-        .unwrap_or_else(|| match id {
-            "codex" => "read-only".into(),
-            // OpenCode does not advertise ACP modes (`session/new` config option
-            // `mode`, build/plan; verified on real hardware 2026-11-20). Default is to leave it to the agent
-            // (empty = do not send a mode; `chat_session_preferences`).
-            "opencode" => String::new(),
-            _ => chat_core::preset::PERMISSION_MODE.into(),
+        .unwrap_or_else(|| match profile.default_permission_mode {
+            // OpenCode does not advertise ACP modes (`session/new` config option `mode`,
+            // build/plan; verified on real hardware 2026-11-20), so send no mode.
+            acp_client::ChatModeDefault::None => String::new(),
+            acp_client::ChatModeDefault::AcpDefault => {
+                chat_core::preset::PERMISSION_MODE.to_string()
+            }
+            acp_client::ChatModeDefault::Mode(mode) => mode.to_string(),
         })
         .into()
 }
@@ -1142,7 +1139,7 @@ mod tests {
             std::fs::write(
                 &settings,
                 serde_json::json!({
-                    "onboarded": true,
+
                     "chat": { "directory": chats, "instructions": "Do not use honorifics" },
                 })
                 .to_string(),

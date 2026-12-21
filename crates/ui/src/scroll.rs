@@ -19,7 +19,7 @@
 
 use gpui::{
     actions, canvas, div, prelude::*, px, App, Bounds, Context, IntoElement, ListOffset, ListState,
-    MouseButton, Pixels, Point, ScrollHandle, Window,
+    MouseButton, Orientation, Pixels, Point, Role, ScrollHandle, Window,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -502,7 +502,17 @@ fn scrollbar_for_axis(
         Axis::Vertical => container.top_0().right_0().bottom_0().w(px(TRACK_WIDTH)),
         Axis::Horizontal => container.bottom_0().left_0().right_0().h(px(TRACK_WIDTH)),
     }
-    .bg(track_color);
+    .bg(track_color)
+    // Scroll bars are exposed as such, with their axis and position, so a screen reader can
+    // report where in the surface it is (the thumb itself is painted, not an element).
+    .role(Role::ScrollBar)
+    .aria_orientation(match axis {
+        Axis::Vertical => Orientation::Vertical,
+        Axis::Horizontal => Orientation::Horizontal,
+    })
+    .aria_min_numeric_value(0.0)
+    .aria_max_numeric_value(max_offset as f64)
+    .aria_numeric_value(offset as f64);
     container
         .on_hover(move |hovered, window, _| {
             if hover_state.set_hovering(*hovered) {
@@ -594,12 +604,34 @@ where
     E: gpui::InteractiveElement + 'static,
     T: 'static,
 {
+    let top_target = target.clone();
+    let bottom_target = target.clone();
+    on_scroll_actions_with_edges(
+        element,
+        cx,
+        target,
+        move |this, cx| top_target(this).to_top(cx),
+        move |this, cx| bottom_target(this).to_bottom(cx),
+    )
+}
+
+/// Like [`on_scroll_actions`], but Home/End run `to_top` / `to_bottom` instead of scrolling the
+/// target (e.g. to move a selection to its edge).
+pub fn on_scroll_actions_with_edges<E, T>(
+    element: E,
+    cx: &mut Context<T>,
+    target: impl Fn(&T) -> ScrollTarget + Clone + 'static,
+    to_top: impl Fn(&mut T, &mut Context<T>) + 'static,
+    to_bottom: impl Fn(&mut T, &mut Context<T>) + 'static,
+) -> E
+where
+    E: gpui::InteractiveElement + 'static,
+    T: 'static,
+{
     let page_up = target.clone();
     let page_down = target.clone();
     let line_up = target.clone();
-    let line_down = target.clone();
-    let to_top = target.clone();
-    let to_bottom = target;
+    let line_down = target;
 
     element
         .on_action(cx.listener(move |this, _: &ScrollPageUp, _window, cx| {
@@ -619,11 +651,11 @@ where
             cx.notify();
         }))
         .on_action(cx.listener(move |this, _: &ScrollToTop, _window, cx| {
-            to_top(this).to_top(cx);
+            to_top(this, cx);
             cx.notify();
         }))
         .on_action(cx.listener(move |this, _: &ScrollToBottom, _window, cx| {
-            to_bottom(this).to_bottom(cx);
+            to_bottom(this, cx);
             cx.notify();
         }))
 }

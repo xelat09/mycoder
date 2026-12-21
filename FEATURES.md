@@ -41,7 +41,7 @@ This file is a backlog, not a spec — rewrite entries from the top as work begi
 - [x] v1: **theme skinning**: theme selector with live preview (Zed-style) + **user themes = a single JSON of token overrides** (`themes/*.json`). Coexists independently of project colors (Peacock equivalent)
 - [ ] later: import VSCode / Zed themes by parsing their published formats (independent implementation), distribute themes as extensions
 - [x] MVP: status bar (items register themselves)
-- [x] v1: pane splitting, docks (left + bottom; the right dock was replaced by the permanent Agents tab), decoration infrastructure (common foundation for search/diff/diagnostic highlights)
+- [x] v1: pane splitting, docks (left + bottom; the right dock was replaced by the permanent Threads tab), decoration infrastructure (common foundation for search/diff/diagnostic highlights)
 - [x] v1: notifications/toasts, context menus, toolbar + breadcrumbs
 - [x] later: Markdown preview and image preview
 - [ ] later: minimap, sticky scroll, indent guides, Zen mode

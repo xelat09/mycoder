@@ -1,6 +1,16 @@
 use super::*;
 
 impl SettingsView {
+    /// Open / close "Change individual colors" (the toggle and its keyboard stop share this).
+    pub(crate) fn toggle_theme_details(&mut self, cx: &mut Context<Self>) {
+        self.theme_details_open = !self.theme_details_open;
+        if !self.theme_details_open {
+            self.color_editor = None;
+            self.theme_save = None;
+        }
+        cx.notify();
+    }
+
     /// "Change individual colors" placed under the theme chip. When open, shows the selected theme's colors grouped by category.
     pub(crate) fn theme_details(&self, settings: &Settings, cx: &mut Context<Self>) -> Div {
         let theme = self.theme.clone();
@@ -10,8 +20,13 @@ impl SettingsView {
             .into_iter()
             .map(|(key, _)| key)
             .collect();
+        let toggle_label = i18n::t!("settings.theme_details");
+        let toggle_focused = self.focus_run(|view, _, cx| view.toggle_theme_details(cx));
         let toggle = div()
             .id("theme-details-toggle")
+            .role(Role::Button)
+            .aria_label(toggle_label.clone())
+            .aria_expanded(open)
             .flex()
             .items_center()
             .gap(px(4.))
@@ -31,18 +46,12 @@ impl SettingsView {
                     .flex_none()
                     .text_color(theme.fg2),
             )
-            .child(SharedString::from(i18n::t!("settings.theme_details")))
+            .child(SharedString::from(toggle_label))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|view, _, _window, cx| {
-                    view.theme_details_open = !view.theme_details_open;
-                    if !view.theme_details_open {
-                        view.color_editor = None;
-                        view.theme_save = None;
-                    }
-                    cx.notify();
-                }),
+                cx.listener(|view, _, _window, cx| view.toggle_theme_details(cx)),
             );
+        let toggle = self.focus_ring(toggle_focused, toggle);
         let mut details = div().flex().flex_col().gap(px(8.)).child(toggle);
         if !open {
             return details;
@@ -70,46 +79,63 @@ impl SettingsView {
             }
             details = details.child(rows);
         }
-        let reset_all = div()
-            .id("theme-reset-all")
-            .px(px(8.))
-            .py(px(3.))
-            .rounded(px(5.))
-            .border_1()
-            .border_color(theme.border)
-            .text_size(px(11.))
-            .when(overridden.is_empty(), |element| {
-                element.text_color(theme.fg2)
-            })
-            .when(!overridden.is_empty(), |element| {
-                element
-                    .text_color(theme.fg1)
-                    .cursor_pointer()
-                    .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|view, _, _window, cx| view.reset_all_colors(cx)),
-                    )
-            })
-            .child(SharedString::from(i18n::t!("settings.theme_reset_all")));
+        let reset_all_label = i18n::t!("settings.theme_reset_all");
+        let reset_all_focused =
+            !overridden.is_empty() && self.focus_run(|view, _, cx| view.reset_all_colors(cx));
+        let reset_all = self.focus_ring(
+            reset_all_focused,
+            div()
+                .id("theme-reset-all")
+                .role(Role::Button)
+                .aria_label(reset_all_label.clone())
+                .aria_disabled(overridden.is_empty())
+                .px(px(8.))
+                .py(px(3.))
+                .rounded(px(5.))
+                .border_1()
+                .border_color(theme.border)
+                .text_size(px(11.))
+                .when(overridden.is_empty(), |element| {
+                    element.text_color(theme.fg2)
+                })
+                .when(!overridden.is_empty(), |element| {
+                    element
+                        .text_color(theme.fg1)
+                        .cursor_pointer()
+                        .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|view, _, _window, cx| view.reset_all_colors(cx)),
+                        )
+                })
+                .child(SharedString::from(reset_all_label)),
+        );
         let saving = self.theme_save.is_some();
-        let save_as = div()
-            .id("theme-save-as")
-            .px(px(8.))
-            .py(px(3.))
-            .rounded(px(5.))
-            .border_1()
-            .border_color(theme.border)
-            .text_size(px(11.))
-            .text_color(if saving { theme.fg0 } else { theme.fg1 })
-            .when(saving, |element| element.bg(theme.bg3))
-            .cursor_pointer()
-            .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|view, _, window, cx| view.toggle_theme_save(window, cx)),
-            )
-            .child(SharedString::from(i18n::t!("settings.theme_save_as")));
+        let save_as_label = i18n::t!("settings.theme_save_as");
+        let save_as_focused = self.focus_run(|view, window, cx| view.toggle_theme_save(window, cx));
+        let save_as = self.focus_ring(
+            save_as_focused,
+            div()
+                .id("theme-save-as")
+                .role(Role::Button)
+                .aria_label(save_as_label.clone())
+                .aria_expanded(saving)
+                .px(px(8.))
+                .py(px(3.))
+                .rounded(px(5.))
+                .border_1()
+                .border_color(theme.border)
+                .text_size(px(11.))
+                .text_color(if saving { theme.fg0 } else { theme.fg1 })
+                .when(saving, |element| element.bg(theme.bg3))
+                .cursor_pointer()
+                .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|view, _, window, cx| view.toggle_theme_save(window, cx)),
+                )
+                .child(SharedString::from(save_as_label)),
+        );
         details = details.child(div().flex().gap(px(6.)).child(save_as).child(reset_all));
         if let Some(form) = self.theme_save.as_ref() {
             details = details.child(self.render_theme_save(form, cx));
@@ -127,6 +153,13 @@ impl SettingsView {
                     || matches!(source, ThemeSource::BuiltIn(id) if *id == name)
             })
             .cloned()
+    }
+
+    /// Close the "Save as My Theme" name input (its Cancel button, Esc and the keyboard stop share this).
+    pub(crate) fn close_theme_save(&mut self, cx: &mut Context<Self>) {
+        if self.theme_save.take().is_some() {
+            cx.notify();
+        }
     }
 
     /// Open the "Save as My Theme" name input (press again to close). When using one of your own themes,
@@ -171,6 +204,8 @@ impl SettingsView {
         let button = |id: &'static str, text: String, primary: bool| {
             div()
                 .id(id)
+                .role(Role::Button)
+                .aria_label(text.clone())
                 .px(px(10.))
                 .py(px(3.))
                 .rounded(px(5.))
@@ -200,9 +235,8 @@ impl SettingsView {
             .gap(px(4.))
             .capture_key_down(cx.listener(|view, event: &KeyDownEvent, _window, cx| {
                 if event.keystroke.key == "escape" {
-                    view.theme_save = None;
+                    view.close_theme_save(cx);
                     cx.stop_propagation();
-                    cx.notify();
                 }
             }))
             .child(
@@ -211,31 +245,36 @@ impl SettingsView {
                     .items_center()
                     .gap(px(6.))
                     .child(field)
-                    .child(
-                        button(
-                            "theme-save-confirm",
-                            i18n::t!("settings.theme_save_confirm"),
-                            true,
+                    .child({
+                        let focused = self.focus_run(|view, _, cx| view.save_theme_as(cx));
+                        self.focus_ring(
+                            focused,
+                            button(
+                                "theme-save-confirm",
+                                i18n::t!("settings.theme_save_confirm"),
+                                true,
+                            ),
                         )
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|view, _, _window, cx| view.save_theme_as(cx)),
-                        ),
-                    )
-                    .child(
-                        button(
-                            "theme-save-cancel",
-                            i18n::t!("settings.theme_save_cancel"),
-                            false,
+                        )
+                    })
+                    .child({
+                        let focused = self.focus_run(|view, _, cx| view.close_theme_save(cx));
+                        self.focus_ring(
+                            focused,
+                            button(
+                                "theme-save-cancel",
+                                i18n::t!("settings.theme_save_cancel"),
+                                false,
+                            ),
                         )
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(|view, _, _window, cx| {
-                                view.theme_save = None;
-                                cx.notify();
-                            }),
-                        ),
-                    ),
+                            cx.listener(|view, _, _window, cx| view.close_theme_save(cx)),
+                        )
+                    }),
             )
             .when_some(form.error.clone(), |element, error| {
                 element.child(

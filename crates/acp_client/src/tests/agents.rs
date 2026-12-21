@@ -369,3 +369,99 @@ fn every_pinned_agent_package_survives_bounding() {
         );
     }
 }
+
+/// Every built-in has exactly one spec row, the rows keep the catalog order, and ids are unique.
+/// A new agent in `AGENTS` cannot be added without its spec (and the snapshot below then fails
+/// until its capabilities are written down deliberately).
+#[test]
+fn every_builtin_has_exactly_one_spec_row() {
+    assert_eq!(AGENT_SPECS.len(), AGENTS.len(), "one row per built-in");
+    for (index, kind) in AGENTS.iter().enumerate() {
+        let rows: Vec<&AgentSpec> = AGENT_SPECS
+            .iter()
+            .filter(|spec| spec.kind.id == kind.id)
+            .collect();
+        assert_eq!(rows.len(), 1, "{}: exactly one spec row", kind.id);
+        assert_eq!(
+            AGENT_SPECS[index].kind.id, kind.id,
+            "spec rows stay in AGENTS order"
+        );
+        assert_eq!(kind.spec().map(|spec| spec.kind.id), Some(kind.id));
+        assert_eq!(AgentKind::by_id(kind.id).map(|kind| kind.id), Some(kind.id));
+    }
+    let mut ids: Vec<&str> = AGENT_SPECS.iter().map(|spec| spec.kind.id).collect();
+    let count = ids.len();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), count, "spec ids are unique");
+}
+
+/// Compact one-line view of a spec (every capability the UI may query).
+fn capability_line(spec: &AgentSpec) -> String {
+    let capabilities = spec.capabilities;
+    let chat = capabilities.chat;
+    let mode = match chat.default_permission_mode {
+        ChatModeDefault::None => "none",
+        ChatModeDefault::AcpDefault => "acp",
+        ChatModeDefault::Mode(mode) => mode,
+    };
+    let preset = match chat.preset {
+        ChatPreset::Standard => "standard",
+        ChatPreset::OpenCode => "opencode",
+        ChatPreset::Codex => "codex",
+    };
+    let status = spec.auth.status.map(|status| status.binary).unwrap_or("-");
+    let install = match spec.install.prerequisite {
+        Some(InstallPrerequisite::Node) => "node",
+        Some(InstallPrerequisite::Uv) => "uv",
+        None => "-",
+    };
+    format!(
+        "{}: oneshot={} relogin={} seat={} chat={}/{mode}/legacy={}/config={}/preset={preset} \
+         featured={} preset={} auth_status={status} login_bg={} install={install} unix={}",
+        spec.kind.id,
+        capabilities.oneshot.is_some(),
+        capabilities.relogin_command.is_some(),
+        capabilities.seat_permission_mode.unwrap_or("-"),
+        chat.permission_key,
+        chat.legacy_permission_mode,
+        chat.mode_is_config,
+        capabilities.featured,
+        capabilities.preset,
+        spec.auth.login_in_background,
+        spec.install.unix_only,
+    )
+}
+
+/// Pins each agent's whole capability set: changing one is a deliberate edit of this list, not a
+/// side effect of editing a match arm somewhere.
+#[test]
+fn capability_snapshot_is_deliberate() {
+    let lines: Vec<String> = AGENT_SPECS.iter().map(capability_line).collect();
+    assert_eq!(
+        lines,
+        vec![
+            "claude: oneshot=true relogin=true seat=default chat=claude/acp/legacy=true/config=false/preset=standard featured=false preset=false auth_status=claude login_bg=true install=node unix=false",
+            "codex: oneshot=true relogin=true seat=read-only chat=codex/read-only/legacy=false/config=false/preset=codex featured=false preset=false auth_status=codex login_bg=true install=node unix=false",
+            "copilot: oneshot=false relogin=false seat=- chat=claude/acp/legacy=true/config=false/preset=standard featured=false preset=false auth_status=gh login_bg=false install=node unix=false",
+            "qwen: oneshot=false relogin=false seat=- chat=claude/acp/legacy=true/config=false/preset=standard featured=false preset=false auth_status=- login_bg=false install=node unix=false",
+            "opencode: oneshot=true relogin=true seat=- chat=opencode/none/legacy=false/config=true/preset=opencode featured=true preset=true auth_status=- login_bg=false install=node unix=false",
+            "kimi: oneshot=false relogin=false seat=- chat=claude/acp/legacy=true/config=false/preset=standard featured=false preset=false auth_status=- login_bg=false install=uv unix=false",
+            "grok: oneshot=false relogin=false seat=- chat=claude/acp/legacy=true/config=false/preset=standard featured=false preset=false auth_status=- login_bg=false install=- unix=true",
+        ]
+    );
+}
+
+/// Added (unknown) agents have always been treated like Claude in Chat; the fallback profile is
+/// defined as Claude's, so that stays true while the table evolves.
+#[test]
+fn unknown_agents_keep_the_claude_compatible_chat_profile() {
+    let claude = AgentKind::by_label("Claude Code").expect("Claude Code");
+    assert_eq!(claude.capabilities().chat, ChatProfile::FALLBACK);
+    assert_eq!(chat_profile("Nonexistent"), ChatProfile::FALLBACK);
+    assert_eq!(
+        chat_profile("Kimi CLI"),
+        ChatProfile::FALLBACK,
+        "agents with no chat-specific behavior keep the fallback"
+    );
+}

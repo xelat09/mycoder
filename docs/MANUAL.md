@@ -32,21 +32,19 @@ The first build compiles GPUI and takes a while. Wayland and X11 backends are bo
 
 ### Linux limits
 
-This build is Linux-only and three things have no Linux implementation yet:
-
-- **API keys cannot be saved.** There is no keychain backend (Secret Service), so Settings → Connections cannot store a provider key; hand the key to the agent through its launch environment instead. Agents that log in through their own CLI are unaffected.
-- **Notification sounds are silent.** The bundled sounds and their settings exist, but no playback mechanism is wired up, so `sound_done` / `sound_waiting` do nothing.
-- **There is no packaged build and no update path.** Install by building from source, and rebuild to upgrade: the app never offers or installs an update.
+This build is Linux-only. There is no packaged build and no update path: install
+by building from source, and rebuild to upgrade (the app never offers or
+installs an update).
 
 ### Command-line command
 
-- Install `mycodercli` from **Settings → AI Agents → Command line**, or run `mycoder install-cli`. It writes `/usr/local/bin/mycodercli`; without write permission it gives sudo guidance. `mycoder uninstall-cli` removes a shim mycoder created.
+- Install `mycodercli` from **Settings → AI Agents → Command line**, or run `mycoder install-cli`. It writes `~/.local/bin/mycodercli` (and prints a PATH hint when that directory is not on PATH). `mycoder uninstall-cli` removes a shim mycoder created.
 - The shim passes `config`, `fleet`, `mcp`, `skills` and `terminal` straight through; everything else becomes `mycoder cli <args>`.
 - `mycodercli .` opens a folder in the running mycoder (or launches it); `mycodercli file:42` jumps to a line; `mycodercli --diff a b` opens a read-only two-file diff tab.
 
 ### First launch
 
-Onboarding has three steps: enable AI agents, install `mycodercli`, and choose a folder. Finishing writes `onboarded: true`, closes Settings and focuses the composer. Agents are off by default; **Settings → AI Agents** shows which are ready. New threads use the default agent — OpenCode (the preset) if it is ready, otherwise the first ready one. The small helpers (AI commit messages, inline edit, daily plan, thread titles) use the default agent and currently work with Claude Code, Codex and OpenCode.
+mycoder opens as a normal editor on first launch: no setup wizard, and AI agents are off by default. Turn on the agents you want in **Settings → AI Agents** (rail ⚙); the same page installs `mycodercli`, and **Settings → AI Agents** shows which agents are ready. With no file open, the center shows the welcome hints (open a project or file, start a new thread, open the command palette). New threads use the default agent — OpenCode (the preset) if it is ready, otherwise the first ready one. The small helpers (AI commit messages, inline edit, daily plan, thread titles) use the default agent and currently work with Claude Code, Codex and OpenCode.
 
 ### Where files live
 
@@ -65,7 +63,7 @@ Onboarding has three steps: enable AI agents, install `mycodercli`, and choose a
 - The titlebar holds the project chip (name and branch), the `Editor | Fleet | Chat` switch, running-thread beacons, a bell, dock toggles and window controls. Click the name for the project switcher and the branch for the branch/worktree menu. The bell opens notification history (the latest 100 events for this window) with a count of unseen threads.
 - The statusbar shows branch, diagnostics, a terminal button, and on the right usage and cursor/encoding/language. Its center rollup reads `[n] Waiting for you · Unread n · Working n`, omitting zero values; click it or press `Ctrl+Shift+U` for the next item. Right-click the statusbar to show or hide items.
 - **Color means identity.** Project color runs through the window frame, rail, active tab, caret and selection bars; thread color through thread tabs, beacon, token meter, composer border and send button. Color never encodes state: Waiting for you has an error-colored surface and line, Unread a faint thread-color surface, Working a spinner, Read plain text.
-- The Agents surface is a permanent icon-only tab at the far left of the tab row. It stays fixed while file tabs scroll, and has no close button and cannot be unpinned or dragged. Selecting it makes the Agent panel fill the main pane; selecting a file tab returns to the editor.
+- The Threads tab is a permanent icon-only tab at the far left of the tab row. It stays fixed while file tabs scroll, and has no close button and cannot be unpinned or dragged. Selecting it makes the Agent panel fill the main pane; selecting a file tab returns to the editor.
 
 ## 3. Projects & files
 
@@ -184,9 +182,17 @@ The thread tab/tools/token band is one row whose height never grows; overflow go
 
 Sending while a turn runs queues the prompt for the end of the turn. The Queued gutter shows the count; "Interrupt & send" sends immediately and "Steer now" injects it into the running turn.
 
+### Approvals and checkpoints
+
+- An approval request shows what the agent wants to do before it runs: a summary, the command or arguments as text, and the folder it runs in. Control and bidirectional characters appear as `[U+202E]`-style markers, and risky-looking commands (`sudo`, `rm -rf`, `mkfs`, `dd of=`, `curl | sh`, `chmod 777 /`) get a red "check" alert — a heuristic, not a guarantee. Long bodies fold; "show N more lines" expands them.
+- The card is keyboard-operable: Up/Down choose an option, Enter activates it, Escape rejects. The default selection is Reject.
+- Before every approved write, mycoder records a checkpoint. The ⟲ card under the turn lists the changed files: per file Keep or Undo, and for the whole turn Undo turn or Keep; Review shows the diff. Undo is locked while another agent runs in the project, and a file changed after the turn is flagged.
+- Hovering a message shows Retry (on a failed last turn), Edit (loads the last prompt into the composer) and Fork (a new thread from that point).
+- Notices above the composer gather sign-in, usage, queued prompts, removed worktrees and handoff recaps; the chip in the tab band counts running, queued and waiting threads.
+
 ### Threads and history
 
-- Double-click a thread tab to rename it; right-click for Rename / Continue in a new session / Close. `Ctrl+T` / `Ctrl+W` inside the Agents tab create/close threads; `Ctrl+Tab` / `Ctrl+Shift+Tab` or `Ctrl+Alt+Left/Right` switch them.
+- Double-click a thread tab to rename it; right-click for Rename / Continue in a new session / Close. `Ctrl+T` / `Ctrl+W` inside the Threads tab create/close threads; `Ctrl+Tab` / `Ctrl+Shift+Tab` or `Ctrl+Alt+Left/Right` switch them.
 - `Ctrl+Shift+H` opens history: this project's threads, the agent's past CLI conversations, and full-text matches across all threads. Continue in a new session keeps the old conversation and attaches an excerpt to the next request.
 - The transcript shows `⏺ tool(args)` and `⎿ result`, with long results, thinking and user messages collapsed; subagent steps fold under their parent. A message rail appears at three or more of your messages and "Jump to latest" while reading back.
 
@@ -198,7 +204,7 @@ The statusbar usage chip shows rate limits; its popover separates values by agen
 
 ### Integrations and idle agents
 
-Settings → Connectors enables discovered MCP servers; Settings → AI Agents → Skills installs a SKILL.md entry point, and `mycodercli skills get --full` prints the generated command reference. Settings → Connections stores provider API keys in the OS keychain, which is unavailable on Linux (see §1): keys are passed through the launch environment instead. Idle agents stop after 15 minutes in the editor and 10 minutes in Chat, resuming the conversation on the next send; `agent_prewarm` keeps pills populated and `agent_auto_name` names threads from the first exchange.
+Settings → Connectors enables discovered MCP servers; Settings → AI Agents → Skills installs a SKILL.md entry point, and `mycodercli skills get --full` prints the generated command reference. Settings → Connections configures model-provider endpoints (a key a CLI needs comes from that CLI's own login or environment). Idle agents stop after 15 minutes in the editor and 10 minutes in Chat, resuming the conversation on the next send; `agent_prewarm` keeps pills populated and `agent_auto_name` names threads from the first exchange.
 
 ## 9. Fleet
 
@@ -218,6 +224,8 @@ Press `Ctrl+,` or choose Settings from the app menu. The left navigation has fiv
 
 User settings are `~/.config/mycoder/settings.json`; a project's `.mycoder/settings.json` can override appearance and behavior but never security-sensitive keys (connections, launch commands, MCP, permission defaults, shell settings, Chat settings, connectors). Hand edits propagate within about a second; invalid JSON is never overwritten. The palette's "Settings: Open settings.json" opens the file.
 
+**Text zoom:** `Ctrl+Alt+=` / `Ctrl+Alt+-` raise or lower the text sizes (editor, AI conversation, AI replies and terminal) in 1px steps, clamped to 8–32px; `Ctrl+Alt+0` restores the defaults. The values are written to `settings.json`, so they survive a restart. Only text scales: layout spacing (rail and dock widths, row heights, padding) is defined in pixels and stays fixed. Inside a terminal, its own `Ctrl+=` / `Ctrl+-` / `Ctrl+0` zoom wins. `Ctrl+0` (Fleet: Captain, §9) and `Ctrl+-` (Go: Back) keep their existing meaning.
+
 | Key | Default | Meaning |
 |---|---|---|
 | `theme`, `theme_overrides`, `density` | `mycoder-dark`, `{}`, `compact` | Theme, per-theme color overrides, row spacing (`compact` / `cozy`) |
@@ -227,9 +235,8 @@ User settings are `~/.config/mycoder/settings.json`; a project's `.mycoder/setti
 | `auto_save` | `off` | `off` / `focus_change` / `after_delay` |
 | `submit_on_enter` | `false` | Enter sends in the composer (default: `Ctrl+Enter` sends, Enter inserts a newline) |
 | `agent_auto_name`, `agent_prewarm` | `true` | Auto-name threads, prewarm agent sessions |
-| `sound_done`, `sound_waiting`, `sound_volume` | `nyaan`, `nyaan`, `100` | Notification sounds and volume (silent on Linux, §1) |
 | `system_notifications` | `true` | OS notifications when the window is not being viewed |
-| `update_check`, `reduce_motion`, `tier2_summaries` | `true`, `false`, `true` | Automatic network checks, still animations, Fleet one-line summaries |
+| `update_check`, `reduce_motion`, `tier2_summaries` | `true`, `false`, `true` | Automatic AI-agent list refresh, still animations, Fleet one-line summaries |
 | `default_agent`, `enabled_agents`, `agent_permission_default` | empty, `[]`, `default` | Default agent, agents in use, `bypass` starts in a no-ask mode where available |
 | `agent_config_defaults` | `{}` | Remembered model / effort / mode per agent |
 | `agent_servers`, `connections`, `agent_connections` | `{}` | Launch overrides, provider connections, connection per agent |
@@ -287,6 +294,7 @@ These are the effective Linux-build defaults. The in-app Shortcut Sheet (`Ctrl+K
 | `Ctrl+I` | Inline edit |
 | `Ctrl+Alt+C` | Copy path with line |
 | `Ctrl+K Ctrl+T` / `Ctrl+K Ctrl+C` | Theme / project color |
+| `Ctrl+Alt+=` / `Ctrl+Alt+-` / `Ctrl+Alt+0` | Text zoom in / out / reset (layout does not scale) |
 | `Alt+F4` | Quit |
 
 ### Editor
@@ -307,7 +315,7 @@ These are the effective Linux-build defaults. The in-app Shortcut Sheet (`Ctrl+K
 | `F8` / `F7` | Next diagnostic / next hunk |
 | `PageUp`/`PageDown`, `Ctrl+Up`/`Ctrl+Down`, `Ctrl+Alt+Home`/`Ctrl+Alt+End` | Scrolling |
 
-Explorer (focused): `Ctrl+Z` undo file operation, Escape closes a menu or returns to the editor. Agents tab: `Ctrl+T` new thread, `Ctrl+W` close thread, `Ctrl+F` search transcript. Terminal: `Ctrl+Shift+C/V/A` copy/paste/select all, `Ctrl+Shift+F` find, `Ctrl+Shift+K` clear, `Ctrl+Shift+T/W` new/close tab, `Ctrl+Shift+\` split, `Shift+PageUp/Down` scrollback, `Shift+Enter` newline. Fleet: `Ctrl+N` new Task, `Ctrl+0` Captain, `Ctrl+Shift+1/2/3` cards, `Ctrl+Alt+G` Formation, `Ctrl+Shift+Backspace` or Delete cleanup.
+Explorer (focused): `Ctrl+Z` undo file operation, Escape closes a menu or returns to the editor. Threads tab: `Ctrl+T` new thread, `Ctrl+W` close thread, `Ctrl+F` search transcript. Terminal: `Ctrl+Shift+C/V/A` copy/paste/select all, `Ctrl+Shift+F` find, `Ctrl+Shift+K` clear, `Ctrl+Shift+T/W` new/close tab, `Ctrl+Shift+\` split, `Shift+PageUp/Down` scrollback, `Shift+Enter` newline. Fleet: `Ctrl+N` new Task, `Ctrl+0` Captain, `Ctrl+Shift+1/2/3` cards, `Ctrl+Alt+G` Formation, `Ctrl+Shift+Backspace` or Delete cleanup.
 
 ## 14. CLI
 

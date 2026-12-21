@@ -5,6 +5,7 @@ use crate::*;
 mod add_agent;
 mod agents;
 mod global;
+mod keyboard;
 mod launch;
 mod pages;
 mod preferences;

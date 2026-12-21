@@ -1,55 +1,7 @@
 use super::*;
-use gpui::{Div, FontWeight, MouseButton};
+use gpui::{Div, FontWeight, MouseButton, Role};
 
 impl SettingsView {
-    /// Re-read whether each connection has a key in the background (query the keychain without reading its contents).
-    pub(crate) fn refresh_connection_keys(&mut self, cx: &mut Context<Self>) {
-        let ids: Vec<String> = get(cx).connections.keys().cloned().collect();
-        self.connection_keys_generation = self.connection_keys_generation.wrapping_add(1);
-        let generation = self.connection_keys_generation;
-        if ids.is_empty() {
-            self.connection_keys.clear();
-            return;
-        }
-        let store = secret_store(cx);
-        cx.spawn(async move |view, cx| {
-            let states = cx
-                .background_executor()
-                .spawn(async move {
-                    ids.into_iter()
-                        .map(|id| {
-                            let state = match store.contains(&id) {
-                                Ok(true) => KeyState::Present,
-                                Ok(false) => KeyState::Missing,
-                                Err(error)
-                                    if error
-                                        .downcast_ref::<conn::secrets::KeychainUnavailable>()
-                                        .is_some() =>
-                                {
-                                    KeyState::Unavailable
-                                }
-                                Err(error) => {
-                                    KeyState::Failed(SharedString::from(format!("{error:#}")))
-                                }
-                            };
-                            (id, state)
-                        })
-                        .collect::<std::collections::BTreeMap<_, _>>()
-                })
-                .await;
-            let updated = view.update(cx, |view, cx| {
-                if view.connection_keys_generation == generation {
-                    view.connection_keys = states;
-                    cx.notify();
-                }
-            });
-            if let Err(error) = updated {
-                eprintln!("cannot return connection key presence to the UI: {error:#}");
-            }
-        })
-        .detach();
-    }
-
     /// The "Connections" page.
     pub(crate) fn connections_section(&self, settings: &Settings, cx: &mut Context<Self>) -> Div {
         let theme = self.theme.clone();
@@ -84,7 +36,7 @@ impl SettingsView {
             .child(self.agent_connection_rows(settings, cx))
     }
 
-    /// A card for one connection (name, template, format and endpoint, whether a key exists, agents using it, and actions on the right).
+    /// A card for one connection (name, template, format and endpoint, agents using it, and actions on the right).
     fn connection_card(
         &self,
         index: usize,
@@ -99,25 +51,6 @@ impl SettingsView {
         let preset_text = preset
             .map(preset_label)
             .unwrap_or_else(|| setting.preset.clone());
-        let key_line = match (self.connection_keys.get(id), connection.needs_key()) {
-            (Some(KeyState::Present), _) => {
-                (i18n::t!("settings.connection_key_present"), theme.fg1)
-            }
-            (Some(KeyState::Missing), true) => {
-                (i18n::t!("settings.connection_key_missing"), theme.fg1)
-            }
-            (Some(KeyState::Missing), false) => {
-                (i18n::t!("settings.connection_key_not_needed"), theme.fg2)
-            }
-            (Some(KeyState::Unavailable), _) => {
-                (i18n::t!("settings.connection_key_unavailable"), theme.fg1)
-            }
-            (Some(KeyState::Failed(reason)), _) => (
-                i18n::t!("settings.connection_key_failed", "reason" => reason.as_ref()),
-                theme.err,
-            ),
-            (None, _) => (i18n::t!("settings.connection_key_checking"), theme.fg2),
-        };
         let users: Vec<String> = settings
             .agent_connections
             .iter()
@@ -132,6 +65,8 @@ impl SettingsView {
         let link = |id: (&'static str, usize), label: String| {
             div()
                 .id(id)
+                .role(Role::Button)
+                .aria_label(label.clone())
                 .flex_none()
                 .px(px(6.))
                 .text_size(px(11.))
@@ -179,30 +114,43 @@ impl SettingsView {
                                 )
                             }),
                     )
-                    .child(
-                        link(
-                            ("connection-edit", index),
-                            i18n::t!("settings.connection_edit"),
+                    .child({
+                        let key_id = edit_id.clone();
+                        let focused = self.focus_run(move |view, window, cx| {
+                            view.open_connection_editor(Some(key_id.clone()), window, cx)
+                        });
+                        self.focus_ring(
+                            focused,
+                            link(
+                                ("connection-edit", index),
+                                i18n::t!("settings.connection_edit"),
+                            ),
                         )
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |view, _, window, cx| {
                                 view.open_connection_editor(Some(edit_id.clone()), window, cx)
                             }),
-                        ),
-                    )
-                    .child(
-                        link(
-                            ("connection-remove", index),
-                            i18n::t!("settings.connection_remove"),
+                        )
+                    })
+                    .child({
+                        let key_id = remove_id.clone();
+                        let focused =
+                            self.focus_run(move |view, _, cx| view.remove_connection(&key_id, cx));
+                        self.focus_ring(
+                            focused,
+                            link(
+                                ("connection-remove", index),
+                                i18n::t!("settings.connection_remove"),
+                            ),
                         )
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |view, _, _window, cx| {
                                 view.remove_connection(&remove_id, cx)
                             }),
-                        ),
-                    ),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -221,12 +169,6 @@ impl SettingsView {
             .child(
                 div()
                     .text_size(px(10.5))
-                    .text_color(key_line.1)
-                    .child(SharedString::from(key_line.0)),
-            )
-            .child(
-                div()
-                    .text_size(px(10.5))
                     .text_color(theme.fg2)
                     .child(SharedString::from(if users.is_empty() {
                         i18n::t!("settings.connection_used_by_none")
@@ -239,28 +181,36 @@ impl SettingsView {
     /// The "+ Add connection" row (same format as "Add agent").
     fn add_connection_row(&self, cx: &mut Context<Self>) -> Div {
         let theme = self.theme.clone();
+        let label = i18n::t!("settings.connections_add");
+        let focused =
+            self.focus_run(|view, window, cx| view.open_connection_editor(None, window, cx));
         div().flex().items_center().gap(px(10.)).child(
-            div()
-                .id("connection-add")
-                .flex_none()
-                .px(px(10.))
-                .h(px(26.))
-                .flex()
-                .items_center()
-                .rounded(px(6.))
-                .border_1()
-                .border_color(theme.border)
-                .text_size(px(11.5))
-                .text_color(theme.fg1)
-                .cursor_pointer()
-                .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-                .child(SharedString::from(i18n::t!("settings.connections_add")))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|view, _, window, cx| {
-                        view.open_connection_editor(None, window, cx)
-                    }),
-                ),
+            self.focus_ring(
+                focused,
+                div()
+                    .id("connection-add")
+                    .role(Role::Button)
+                    .aria_label(label.clone())
+                    .flex_none()
+                    .px(px(10.))
+                    .h(px(26.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .text_size(px(11.5))
+                    .text_color(theme.fg1)
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                    .child(SharedString::from(label))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|view, _, window, cx| {
+                            view.open_connection_editor(None, window, cx)
+                        }),
+                    ),
+            ),
         )
     }
 
@@ -292,6 +242,13 @@ impl SettingsView {
         let chip = |id: (&'static str, usize), label: String, chosen: bool| {
             div()
                 .id(id)
+                .role(Role::Button)
+                .aria_label(label.clone())
+                .aria_toggled(if chosen {
+                    gpui::Toggled::True
+                } else {
+                    gpui::Toggled::False
+                })
                 .flex_none()
                 .px(px(9.))
                 .h(px(24.))
@@ -316,11 +273,17 @@ impl SettingsView {
             let mut chips = div().flex().flex_wrap().items_center().gap(px(4.));
             {
                 let agent_id = agent_id.clone();
+                let key_id = agent_id.clone();
+                let focused = self
+                    .focus_run(move |view, _, cx| view.choose_agent_connection(&key_id, None, cx));
                 chips = chips.child(
-                    chip(
-                        ("agent-connection", chip_index),
-                        i18n::t!("settings.connection_own_login"),
-                        chosen.is_none(),
+                    self.focus_ring(
+                        focused,
+                        chip(
+                            ("agent-connection", chip_index),
+                            i18n::t!("settings.connection_own_login"),
+                            chosen.is_none(),
+                        ),
                     )
                     .on_mouse_down(
                         MouseButton::Left,
@@ -338,11 +301,19 @@ impl SettingsView {
                 match harness.accepts(&connection) {
                     Ok(()) => {
                         let (agent_id, id) = (agent_id.clone(), id.clone());
+                        let key_id = id.clone();
+                        let key_agent = agent_id.clone();
+                        let focused = self.focus_run(move |view, _, cx| {
+                            view.choose_agent_connection(&key_agent, Some(key_id.clone()), cx)
+                        });
                         chips = chips.child(
-                            chip(
-                                ("agent-connection", chip_index),
-                                connection.name.clone(),
-                                chosen.as_deref() == Some(id.as_str()),
+                            self.focus_ring(
+                                focused,
+                                chip(
+                                    ("agent-connection", chip_index),
+                                    connection.name.clone(),
+                                    chosen.as_deref() == Some(id.as_str()),
+                                ),
                             )
                             .on_mouse_down(
                                 MouseButton::Left,
@@ -450,8 +421,8 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// Remove a connection (delete it from settings.json and remove its keychain key in the background). Agents using it
-    /// revert to their own login (the referring row is removed too).
+    /// Remove a connection (delete it from settings.json). Agents using it revert to their own login
+    /// (the referring row is removed too).
     pub(crate) fn remove_connection(&mut self, connection_id: &str, cx: &mut Context<Self>) {
         let settings = get(cx);
         let name = settings
@@ -462,33 +433,12 @@ impl SettingsView {
         let result = set_connection(cx, connection_id, None);
         let removed = result.is_ok();
         self.report_save(result, cx);
-        if !removed {
-            return;
+        if removed {
+            cx.emit(SettingsViewEvent::Notice(SharedString::from(i18n::t!(
+                "settings.connection_removed",
+                "name" => &name
+            ))));
         }
-        let store = secret_store(cx);
-        let id = connection_id.to_string();
-        cx.spawn(async move |view, cx| {
-            let deleted = cx
-                .background_executor()
-                .spawn(async move { store.delete(&id) })
-                .await;
-            let updated = view.update(cx, |view, cx| {
-                let message = match deleted {
-                    Ok(()) => i18n::t!("settings.connection_removed", "name" => &name),
-                    Err(error) => i18n::t!(
-                        "settings.connection_removed_key_left",
-                        "name" => &name,
-                        "reason" => format!("{error:#}")
-                    ),
-                };
-                cx.emit(SettingsViewEvent::Notice(SharedString::from(message)));
-                view.refresh_connection_keys(cx);
-            });
-            if let Err(error) = updated {
-                eprintln!("cannot show the notice about a removed connection: {error:#}");
-            }
-        })
-        .detach();
         cx.notify();
     }
 }

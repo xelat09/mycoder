@@ -1,5 +1,4 @@
 //! editor_core — the core of text editing (GPUI-independent, pure logic).
-//!
 //! The rule of ARCHITECTURE §1/§3: this crate **knows nothing about GPUI**. It is pure data plus
 //! logic, the fastest layer for unit tests. The rendering side (editor_view) reads only
 //! [`BufferSnapshot`].
@@ -10,6 +9,8 @@
 //! into anchors when multibuffer arrives).
 // Clippy baseline: should_implement_trait: these `from_str` helpers intentionally return `Option`, not `FromStr::Result`; single_range_in_vec_init: the edit APIs take a slice of ranges, so one-element slices are the intended shape.
 #![allow(clippy::should_implement_trait, clippy::single_range_in_vec_init)]
+pub mod fold;
+pub mod snippet;
 
 use anyhow::{Context as _, Result};
 use host::{FileRevision, Host, LocalHost, WriteCondition};

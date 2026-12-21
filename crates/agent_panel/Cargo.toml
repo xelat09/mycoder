@@ -38,11 +38,5 @@ gpui = { workspace = true, features = ["test-support"] }
 # Verify Esc delivery (default keymap's Editor context → parent panel) with real key dispatch.
 keymap_core.workspace = true
 
-[features]
-# Suppress notification sounds (for tests and offscreen captures). Enable only through
-# workspace / mycoder dev-dependencies and mycoder's screenshot feature; a shipping
-# `cargo build -p mycoder` does not include it.
-silent = []
-
 [lints]
 workspace = true

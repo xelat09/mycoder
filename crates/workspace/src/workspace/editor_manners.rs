@@ -452,11 +452,7 @@ mod tests {
         let plan = project.join("docs/PLAN.md");
         std::fs::write(&plan, "# Plan\n## Steps\n1. Build\n2. Try\n").unwrap();
         let settings_path = root.join("settings.json");
-        std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .unwrap();
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
         cx.update(|cx| {
             settings::init(Some(settings_path), None, cx);
             let bindings = keymap_core::load_bindings(keymap_core::DEFAULT_KEYMAP_JSON, cx)
@@ -525,11 +521,7 @@ mod tests {
             std::fs::write(project.join(name), format!("{name}\n")).unwrap();
         }
         let settings_path = root.join("settings.json");
-        std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .unwrap();
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
         let (workspace, cx) = cx.add_window_view(|_window, cx| {
             Workspace::new(vec![project.clone()], Theme::dark(), None, cx)

@@ -1,0 +1,46 @@
+{
+  "machine": {
+    "arch": "x86_64",
+    "cpu_cores": 16,
+    "cpu_model": "AMD Ryzen 7 PRO 6850U with Radeon Graphics",
+    "hostname": "home",
+    "kernel": "6.18.55-1-MANJARO"
+  },
+  "recorded_at": "2026-12-21T08:30:29+00:00",
+  "soak_seconds": 300,
+  "stages": {
+    "idle_rss_mb": 138.2,
+    "soak_end_rss_mb": 157.5,
+    "soak_growth_mb": 18.8,
+    "soak_max_rss_mb": 157.5,
+    "soak_start_rss_mb": 138.7,
+    "startup_ms": 62.7
+  },
+  "tolerances": {
+    "idle_rss_mb": {
+      "absolute": 20.0,
+      "relative": 0.1
+    },
+    "soak_end_rss_mb": {
+      "absolute": 40.0,
+      "relative": 0.1
+    },
+    "soak_growth_mb": {
+      "absolute": 20.0,
+      "relative": 0.4
+    },
+    "soak_max_rss_mb": {
+      "absolute": 40.0,
+      "relative": 0.1
+    },
+    "soak_start_rss_mb": {
+      "absolute": 20.0,
+      "relative": 0.1
+    },
+    "startup_ms": {
+      "absolute": 25.0,
+      "relative": 0.15
+    }
+  },
+  "version": 1
+}

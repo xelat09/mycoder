@@ -108,8 +108,10 @@ pub async fn run_session_on(
     } else {
         command
     };
-    // `.mycoder/task.env` of the repository. In the session where you pass the connection key, enter the destination, communication path, and code to insert.
-    // Do not read the variable to be changed (if read, the key can be intercepted/`connections::guarded_from_task_env`).
+    // `.mycoder/task.env` of the repository. When this session passes a connection, its endpoint
+    // wins: drop the guarded variables (they could redirect the agent) and report them.
+    // Never read the value being replaced: reading it would expose the credential
+    // (`connections::guarded_from_task_env`).
     let mut task_env = host::task_environment(host.as_ref(), &command.cwd)?;
     if preferences.connection.is_some() {
         let mut dropped: Vec<String> = task_env
@@ -127,10 +129,10 @@ pub async fn run_session_on(
                 .ok();
         }
     }
-    // How to pass the connection (issue #38 H3). Connections that can be passed with `providers/set` are first created without env (adapter's
-    // Don't put the key in the process's env. The adapter sends the received destination and key to Claude Code's env and settings.
-    // stronger than the env of `.claude/settings.json` in the repository). If it's an old adapter that doesn't advertise,
-    //Add env and wake it up only once.
+    // How to pass the connection (issue #38 H3). Connections that can be passed with `providers/set`
+    // are first created without env: the adapter receives the endpoint and writes it to Claude
+    // Code's env and settings (stronger than the env of `.claude/settings.json` in the repository).
+    // If it's an old adapter that doesn't advertise, add env and wake it up only once.
     let mut route = match &preferences.connection {
         Some(connection) if connection.provider.is_some() => ConnectionRoute::Providers,
         Some(_) => ConnectionRoute::Env,

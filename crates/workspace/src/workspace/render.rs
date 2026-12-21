@@ -4,6 +4,8 @@ use crate::workspace::*;
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Text-zoom keys are runtime defaults (not in the frozen keymap file); bind them once.
+        crate::workspace::zoom::install_bindings(cx);
         self.chrome.stage_width = f32::from(window.viewport_size().width)
             - 70.
             - if self.chrome.show_left {
@@ -111,6 +113,9 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::open_buffer_replace))
             .on_action(cx.listener(Self::open_theme_selector))
             .on_action(cx.listener(Self::open_project_color))
+            .on_action(cx.listener(Self::review_pulls_requested))
+            .on_action(cx.listener(Self::review_pulls_assigned))
+            .on_action(cx.listener(Self::review_pulls_authored))
             .on_action(cx.listener(Self::toggle_terminal))
             .on_action(cx.listener(Self::new_terminal_tab))
             .on_action(cx.listener(Self::move_terminal_to_editor))
@@ -175,6 +180,10 @@ impl Render for Workspace {
             .on_action(cx.listener(|_, _: &ShowAll, _window, cx| cx.unhide_other_apps()))
             .on_action(cx.listener(|_, _: &Minimize, window, _| window.minimize_window()))
             .on_action(cx.listener(|_, _: &Zoom, window, _| window.zoom_window()))
+            // Text-only zoom (layout spacing does not scale).
+            .on_action(cx.listener(Self::zoom_in))
+            .on_action(cx.listener(Self::zoom_out))
+            .on_action(cx.listener(Self::zoom_reset))
             .on_action(cx.listener(Self::open_thread_history))
             .on_action(cx.listener(Self::continue_in_new_session))
             .on_action(cx.listener(Self::open_tools_launcher_action))
@@ -411,6 +420,5 @@ impl Render for Workspace {
             .children(self.render_explorer_context_menu(cx))
             .children(self.render_explorer_discard_confirm(cx))
             .children(self.render_project_flash(cx)) // Flash of the destination name for keyboard switching
-            .children(self.render_confetti(cx)) // Frontmost (celebration confetti)
     }
 }

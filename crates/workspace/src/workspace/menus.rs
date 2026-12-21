@@ -21,6 +21,8 @@ pub(crate) enum PickerMode {
     Shells,
     /// Terminal's "▾": choose a shell and open a new terminal (without changing settings). id = index into `picker_shells`.
     ShellsForNewTerminal,
+    /// GitHub pull-request review queue. id = index into `picker_pulls`.
+    Pulls,
 }
 
 /// Rail item right-click menu (color swatches + new window / remove from rail / delete worktree or branch, M10-2).

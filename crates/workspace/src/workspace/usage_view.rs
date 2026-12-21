@@ -902,7 +902,7 @@ mod tests {
         ));
         std::fs::create_dir_all(&root).expect("Could not create working directory");
         let settings_path = root.join("settings.json");
-        std::fs::write(&settings_path, r#"{"onboarded":true}"#).expect("Could not write settings");
+        std::fs::write(&settings_path, r#"{}"#).expect("Could not write settings");
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
         let storage = storage::Storage::open(&root.join("mycoder.db")).expect("Could not open DB");
         storage

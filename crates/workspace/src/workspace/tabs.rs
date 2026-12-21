@@ -2,6 +2,8 @@
 
 use crate::workspace::*;
 
+use gpui::Role;
+
 /// Tab contents (ARCHITECTURE §3 Pane/Item polymorphism. Four concrete types: editor / image / change review / terminal).
 /// Add variants to the enum — revisit traits if an Item other than "display-only tabs that never edit or save" is needed.
 pub(crate) enum TabContent {
@@ -152,6 +154,9 @@ pub(crate) struct DraggedEditorTab {
 impl Render for DraggedEditorTab {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         div()
+            .id("dragged-editor-tab")
+            .role(Role::Label)
+            .aria_label(self.name.clone())
             .px(px(12.))
             .py(px(4.))
             .rounded(px(6.))

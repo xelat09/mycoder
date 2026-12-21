@@ -92,9 +92,12 @@ fn wrap_segments_by_width_follow_measured_glyph_widths() {
 fn wrap_map_round_trips_display_and_logical_rows() {
     let buffer = Buffer::from_str("short\naaaaaaaaaaaa\nx");
     let snapshot = buffer.snapshot();
-    let map = WrapMap::build(&snapshot, (0, 5, true), |line| {
-        compute_wrap_segments(line, 5)
-    });
+    let map = WrapMap::build(
+        &snapshot,
+        (0, 5, true),
+        &editor_core::fold::FoldState::new(),
+        |line| compute_wrap_segments(line, 5),
+    );
     // Line 0 = 1seg, line 1 = 3seg (12 characters/5), line 2 = 1seg → total 5 display lines
     assert_eq!(map.total_display_rows(), 5);
     assert_eq!(map.display_to_logical(0), (0, 0));

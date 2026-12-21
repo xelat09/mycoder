@@ -43,7 +43,6 @@ pub(crate) enum ShellEffect {
         column: usize,
     },
     SwitchProject(usize),
-    OpenFirstThread,
     EnterChatMode,
     // ── Session-level effects (applied to `target` once it is on screen) ──
     TransientTab {
@@ -161,7 +160,6 @@ impl ShellEffect {
                 });
             }
             ShellEffect::SwitchProject(index) => workspace.switch_project(index, window, cx),
-            ShellEffect::OpenFirstThread => workspace.open_first_thread(window, cx),
             ShellEffect::EnterChatMode => workspace.set_chat_mode(true, window, cx),
             ShellEffect::TransientTab { title, buffer, .. } => {
                 workspace.open_transient_tab(title, *buffer, window, cx)
@@ -412,7 +410,6 @@ mod tests {
                     column: 2,
                 },
                 ShellEffect::SwitchProject(0),
-                ShellEffect::OpenFirstThread,
                 ShellEffect::EnterChatMode,
                 ShellEffect::TransientTab {
                     target: target.clone(),

@@ -130,8 +130,6 @@ pub(crate) struct PendingPermission {
     pub(crate) chat_grantable: Vec<PathBuf>,
 }
 
-/// One choice button for a permission request. Style varies by kind (Allow = thread color / Deny = neutral).
-/// Clicking passes the index to [`AgentPanel::answer_permission`].
 /// Round long labels with middle ellipsis (e.g. `Always Allow access to /very/long/path`).
 /// Both ends of a path are meaningful, so drop the middle. Show the full text in a tooltip.
 pub(crate) fn ellipsize_middle(text: &str, max_chars: usize) -> SharedString {
@@ -145,66 +143,6 @@ pub(crate) fn ellipsize_middle(text: &str, max_chars: usize) -> SharedString {
     out.push('…');
     out.extend(chars[chars.len() - tail..].iter());
     SharedString::from(out)
-}
-
-/// One approval button. Labels are chosen by the ACP agent (no length limit), so
-/// use middle ellipsis to keep it inside the card at any dock width.
-pub(crate) const PERMISSION_LABEL_MAX_CHARS: usize = 42;
-
-pub(crate) fn permission_button(
-    index: usize,
-    option: &PermissionChoice,
-    color: Hsla,
-    theme: &Theme,
-    cx: &mut Context<AgentPanel>,
-) -> gpui::AnyElement {
-    let label = ellipsize_middle(&option.label, PERMISSION_LABEL_MAX_CHARS);
-    let truncated = label.as_ref() != option.label;
-    let base = div()
-        .id(("permission-option", index))
-        .flex()
-        .flex_none()
-        .items_center()
-        .px(px(11.))
-        .py(px(3.))
-        .rounded(px(6.))
-        .text_size(px(11.5))
-        .font_weight(FontWeight::SEMIBOLD)
-        .cursor_pointer()
-        .child(label)
-        .when(truncated, |element| {
-            element.tooltip(Tooltip::text(option.label.clone(), theme.clone()))
-        })
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |this, _, _window, cx| this.answer_permission(index, cx)),
-        );
-    // Allow-type options come forward in the thread color. Deny/unknown are neutral (outlined) with a meaningful color on hover.
-    match option.kind {
-        PermissionKind::Allow => base
-            .bg(color)
-            .text_color(theme.bg0)
-            .hover(|style| style.opacity(0.85))
-            .into_any_element(),
-        PermissionKind::AllowAlways => base
-            .border_1()
-            .border_color(color.alpha(0.7))
-            .text_color(color)
-            .hover(|style| style.bg(theme.bg3))
-            .into_any_element(),
-        PermissionKind::Reject | PermissionKind::RejectAlways => base
-            .border_1()
-            .border_color(theme.border)
-            .text_color(theme.fg1)
-            .hover(|style| style.text_color(theme.err).border_color(theme.err))
-            .into_any_element(),
-        PermissionKind::Other => base
-            .border_1()
-            .border_color(theme.border)
-            .text_color(theme.fg1)
-            .hover(|style| style.text_color(theme.fg0))
-            .into_any_element(),
-    }
 }
 
 /// Diff tones (added = ok / removed = err / context = fg2; text color only, no surface fill, per UI-SPEC color rules).
@@ -239,7 +177,7 @@ pub(crate) fn render_diff(
                 .font_family(code_font.clone())
                 .text_size(px(10.5))
                 .text_color(theme.fg1)
-                .child(SharedString::from(diff.path.clone())),
+                .child(SharedString::from(reveal_hidden_chars(&diff.path).text)),
         );
     let mut rows = div()
         .flex()
@@ -257,7 +195,7 @@ pub(crate) fn render_diff(
         rows = rows.child(
             div()
                 .text_color(tone_color)
-                .child(format!("{prefix} {text}")),
+                .child(format!("{prefix} {}", reveal_hidden_chars(&text).text)),
         );
     }
     body.child(rows)
@@ -555,6 +493,9 @@ impl AgentPanel {
         }
         if grants_changed {
             self.persist_chat_state(thread_index);
+        }
+        if thread_index == self.active {
+            self.approval_focus.clear(); // the card is gone; the next request starts over on Reject
         }
         self.sync_running_registry(cx);
         cx.notify();
@@ -1312,13 +1253,22 @@ impl AgentPanel {
     }
 
     pub(crate) fn render_permission_card(
-        &self,
+        &mut self,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
+        // Follow the active request: a new one selects Reject (a stray Enter must never approve).
+        let Some(visible) = self.sync_permission_focus() else {
+            self.approval_focus.clear();
+            return None;
+        };
         let thread = self.threads.get(self.active)?;
         let pending = thread.pending_permission.as_ref()?;
         let theme = self.theme.clone();
         let color = thread.color;
+        let focus_handle = self.approval_focus_handle().clone();
+        let card_focused = focus_handle.is_focused(window);
+        let selected = self.approval_selected();
 
         // "Open in editor" (M12-6): open each diff as unified in a transient tab (compact display downgrades to a summary).
         let diff_payloads: Vec<(String, String, String)> = pending
@@ -1338,6 +1288,10 @@ impl AgentPanel {
             .collect();
         let mut card = div()
             .id("permission-card")
+            // The card is one focus target: Tab reaches it, ↑/↓/←/→/Enter/Esc answer it.
+            .key_context("PermissionCard")
+            .track_focus(&focus_handle)
+            .on_key_down(cx.listener(Self::on_permission_card_key_down))
             .mx(px(12.))
             .mb(px(8.))
             .flex()
@@ -1402,62 +1356,59 @@ impl AgentPanel {
                             .min_w_0()
                             .text_size(px(12.5))
                             .text_color(theme.fg0)
-                            .child(connector_card_title(&pending.title)),
+                            .child(SharedString::from(
+                                reveal_hidden_chars(&connector_card_title(&pending.title)).text,
+                            )),
                     ),
             );
 
-        // Tools without a diff (Bash/Fetch/MCP) show their actual arguments (rawInput) verbatim. Without this,
-        // approving on the agent-supplied title alone cannot detect tool poisoning (ACP #1979 / GHSA-f2g4).
-        // Make each line a child so newlines are reliably reflected (long lines wrap at the card width).
-        if let Some(raw_input) = &pending.raw_input {
-            let mut block = div()
-                .id("permission-raw-input")
-                .flex()
-                .flex_col()
-                .max_h(px(168.))
-                .overflow_hidden()
-                .rounded(px(6.))
-                .bg(theme.bg1)
-                .border_1()
-                .border_color(theme.border)
-                .px(px(8.))
-                .py(px(6.))
-                .font_family(ui::code_font(cx))
-                .text_size(px(11.))
-                .text_color(theme.fg1);
-            for line in raw_input.lines() {
-                block = block.child(SharedString::from(line.to_string()));
-            }
-            card = card.child(block);
-        }
+        // Alerts (hidden characters, shell, risk), the cwd, and the command/arguments body with
+        // its explicit fold toggle (P4; rendered in approval_focus.rs next to the card's keys).
+        card = card.child(self.render_permission_context(pending, &theme, cx));
 
         // Show the edit diff (if any) as a diff review.
         for diff in &pending.diffs {
             card = card.child(render_diff(diff, &theme, ui::code_font(cx)));
         }
 
-        // Allow/Deny button row (choices advertised by ACP; respond by index).
+        // Allow/Deny button row (choices advertised by ACP; respond by index). Only rendered options count.
         let buttons = div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap(px(6.))
-            .children(
-                pending
-                    .options
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, option)| {
-                        // A connector's "Always allow" is remembered in settings, so show it in Chat too.
-                        !(self.chat_mode
-                            && option.kind == PermissionKind::AllowAlways
-                            && pending.chat_grantable.is_empty()
-                            && settings_core::parse_connector_tool(&pending.title).is_none())
-                    })
-                    .map(|(index, option)| permission_button(index, option, color, &theme, cx)),
-            );
+            .children(visible.into_iter().map(|index| {
+                permission_button(
+                    index,
+                    &pending.options[index],
+                    color,
+                    &theme,
+                    selected == Some(index),
+                    card_focused,
+                    cx,
+                )
+            }));
         card = card.child(buttons);
 
         Some(card.into_any_element())
+    }
+}
+
+/// Shorten a local path for display (`~/project`); non-home paths stay whole.
+pub(crate) fn display_path(path: &Path) -> String {
+    match paths::home_dir().and_then(|home| path.strip_prefix(&home).ok().map(Path::to_path_buf)) {
+        Some(relative) if relative.as_os_str().is_empty() => "~".to_string(),
+        Some(relative) => format!("~/{}", relative.display()),
+        None => path.display().to_string(),
+    }
+}
+
+/// First `max` lines of a long body (all when `expanded`), and how many are left over.
+pub(crate) fn folded_lines(text: &str, expanded: bool, max: usize) -> (Vec<&str>, usize) {
+    let lines: Vec<&str> = text.lines().collect();
+    if expanded || lines.len() <= max {
+        (lines, 0)
+    } else {
+        (lines[..max].to_vec(), lines.len() - max)
     }
 }

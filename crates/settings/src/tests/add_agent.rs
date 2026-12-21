@@ -12,7 +12,7 @@ fn a_custom_agent_is_listed_edited_and_removed(cx: &mut gpui::TestAppContext) {
     ));
     std::fs::write(
         &path,
-        r#"{ "onboarded": true, "enabled_agents": ["dsh"],
+        r#"{ "enabled_agents": ["dsh"],
                 "agent_servers": {
                     "dsh": { "name": "DeepSeek Harness", "command": "definitely-not-dsh-acp",
                              "env": { "DEEPSEEK_MODEL": "v4" } },
@@ -148,7 +148,7 @@ fn removing_an_added_agent_deletes_its_downloaded_binary(cx: &mut gpui::TestAppC
     let user = root.join("settings.json");
     std::fs::write(
         &user,
-        r#"{ "onboarded": true, "agent_servers": {
+        r#"{ "agent_servers": {
                 "amp-acp": { "type": "registry", "name": "Amp" },
                 "vtcode": { "type": "registry", "name": "VT Code" } } }"#,
     )
@@ -208,7 +208,7 @@ fn registry_agents_are_added_from_the_dialog(cx: &mut gpui::TestAppContext) {
         "mycoder-settings-add-agent-{}.json",
         std::process::id()
     ));
-    std::fs::write(&path, r#"{ "onboarded": true }"#).expect("seed");
+    std::fs::write(&path, r#"{}"#).expect("seed");
     cx.update(|cx| init(Some(path.clone()), None, cx));
     let registry = acp_client::registry::parse(
             r#"{"version":"1.0.0","agents":[

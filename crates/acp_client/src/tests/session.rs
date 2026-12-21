@@ -204,7 +204,7 @@ fn secrets_in_stderr_are_masked() {
     .into_iter()
     .map(|(name, value)| (name.to_string(), value.to_string()))
     .collect();
-    let masked = mask_secrets(
+    let masked = crate::secrets::mask_secrets(
         vec![
             "key=sk-live-abcdef123456 model=gpt-5-codex dir=/Users/me/.claude-work".to_string(),
             "token ghp_0123456789abcdef0123 and sk-12".to_string(),

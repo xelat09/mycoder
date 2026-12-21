@@ -34,7 +34,7 @@ max_lines = 800
 
 [[rules]]
 path = "crates/acp_client/src/connections.rs"
-max_lines = 1064
+max_lines = 912
 
 [[rules]]
 path = "crates/acp_client/src/custom.rs"
@@ -58,11 +58,11 @@ max_lines = 813
 
 [[rules]]
 path = "crates/agent_panel/src/acp_events.rs"
-max_lines = 985
+max_lines = 972
 
 [[rules]]
 path = "crates/agent_panel/src/cards.rs"
-max_lines = 1463
+max_lines = 1414
 
 [[rules]]
 path = "crates/agent_panel/src/chat.rs"
@@ -74,19 +74,19 @@ max_lines = 861
 
 [[rules]]
 path = "crates/agent_panel/src/history.rs"
-max_lines = 1058
+max_lines = 1057
 
 [[rules]]
 path = "crates/agent_panel/src/panel_core.rs"
-max_lines = 1359
+max_lines = 1304
 
 [[rules]]
 path = "crates/agent_panel/src/pills.rs"
-max_lines = 1160
+max_lines = 1064
 
 [[rules]]
 path = "crates/agent_panel/src/session.rs"
-max_lines = 864
+max_lines = 826
 
 [[rules]]
 path = "crates/agent_panel/src/shell.rs"
@@ -94,7 +94,7 @@ max_lines = 1599
 
 [[rules]]
 path = "crates/agent_panel/src/tests.rs"
-max_lines = 6357
+max_lines = 6252
 
 [[rules]]
 path = "crates/agent_panel/src/thread.rs"
@@ -102,7 +102,7 @@ max_lines = 858
 
 [[rules]]
 path = "crates/agent_panel/src/transcript_view.rs"
-max_lines = 1950
+max_lines = 1765
 
 [[rules]]
 path = "crates/agent_panel/src/usage.rs"
@@ -190,7 +190,7 @@ max_lines = 822
 
 [[rules]]
 path = "crates/settings_core/src/settings_core.rs"
-max_lines = 2701
+max_lines = 2677
 
 [[rules]]
 path = "crates/terminal_view/src/dock.rs"
@@ -206,11 +206,7 @@ max_lines = 3563
 
 [[rules]]
 path = "crates/theme_core/src/theme_core.rs"
-max_lines = 1219
-
-[[rules]]
-path = "crates/ui/src/ui.rs"
-max_lines = 987
+max_lines = 830
 
 [[rules]]
 path = "crates/workspace/src/workspace/captain_proposals.rs"
@@ -230,15 +226,15 @@ max_lines = 1762
 
 [[rules]]
 path = "crates/workspace/src/workspace/chrome.rs"
-max_lines = 3099
+max_lines = 2902
 
 [[rules]]
 path = "crates/workspace/src/workspace/cleanup.rs"
-max_lines = 918
+max_lines = 914
 
 [[rules]]
 path = "crates/workspace/src/workspace/conflicts.rs"
-max_lines = 1935
+max_lines = 1923
 
 [[rules]]
 path = "crates/workspace/src/workspace/control_ipc.rs"
@@ -246,23 +242,23 @@ max_lines = 1875
 
 [[rules]]
 path = "crates/workspace/src/workspace/control_view.rs"
-max_lines = 1195
+max_lines = 1191
 
 [[rules]]
 path = "crates/workspace/src/workspace/dev_probes.rs"
-max_lines = 2082
+max_lines = 2077
 
 [[rules]]
 path = "crates/workspace/src/workspace/editor_area/diagnostics.rs"
-max_lines = 1131
+max_lines = 1119
 
 [[rules]]
 path = "crates/workspace/src/workspace/editor_area/language.rs"
-max_lines = 1496
+max_lines = 1488
 
 [[rules]]
 path = "crates/workspace/src/workspace/editor_area/tabs.rs"
-max_lines = 907
+max_lines = 886
 
 [[rules]]
 path = "crates/workspace/src/workspace/explorer_controller.rs"
@@ -274,7 +270,7 @@ max_lines = 1557
 
 [[rules]]
 path = "crates/workspace/src/workspace/fleet_sidebar.rs"
-max_lines = 2408
+max_lines = 2388
 
 [[rules]]
 path = "crates/workspace/src/workspace/fleet_stage.rs"
@@ -282,11 +278,11 @@ max_lines = 1438
 
 [[rules]]
 path = "crates/workspace/src/workspace/fleet_view.rs"
-max_lines = 3594
+max_lines = 3574
 
 [[rules]]
 path = "crates/workspace/src/workspace/git_controller.rs"
-max_lines = 2453
+max_lines = 2445
 
 [[rules]]
 path = "crates/workspace/src/workspace/herd_view.rs"
@@ -294,7 +290,7 @@ max_lines = 1359
 
 [[rules]]
 path = "crates/workspace/src/workspace/history_view.rs"
-max_lines = 1408
+max_lines = 1404
 
 [[rules]]
 path = "crates/workspace/src/workspace/notifications.rs"
@@ -302,23 +298,19 @@ max_lines = 1019
 
 [[rules]]
 path = "crates/workspace/src/workspace/overlays.rs"
-max_lines = 1660
+max_lines = 1657
 
 [[rules]]
 path = "crates/workspace/src/workspace/project_session.rs"
-max_lines = 1667
-
-[[rules]]
-path = "crates/workspace/src/workspace/rail.rs"
-max_lines = 899
+max_lines = 1652
 
 [[rules]]
 path = "crates/workspace/src/workspace/task_creation.rs"
-max_lines = 1472
+max_lines = 1469
 
 [[rules]]
 path = "crates/workspace/src/workspace/terminal_float.rs"
-max_lines = 902
+max_lines = 898
 
 [[rules]]
 path = "crates/workspace/src/workspace/text_tools.rs"

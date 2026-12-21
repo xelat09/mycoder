@@ -94,6 +94,9 @@ impl Element for EditorElement {
                 view.text_font = Some(text_font.clone());
             }
             let snapshot = view.buffer.snapshot();
+            // Fold ranges follow the buffer version; collapsed folds also feed the line map below.
+            view.ensure_fold_ranges(&snapshot);
+            view.clamp_selections_to_folds();
             // wrap map: Recreate only when (version, columns, on/off) changes.
             // Plain (composer) **always wraps** (long text does not protrude to the right, there is no horizontal scrolling).
             let wrap_on = view.soft_wrap || view.plain;
@@ -104,7 +107,8 @@ impl Element for EditorElement {
                 } else {
                     let digits = snapshot.line_count().to_string().len() as f32;
                     let gutter =
-                        (digits * cell_width_estimate + GUTTER_PADDING * 2.0).max(GUTTER_MIN_WIDTH);
+                        (digits * cell_width_estimate + GUTTER_PADDING * 2.0 + FOLD_MARKER_WIDTH)
+                            .max(GUTTER_MIN_WIDTH);
                     (((f32::from(bounds.size.width) - gutter) / cell_width_estimate).floor()
                         as usize)
                         .max(10)
@@ -113,14 +117,14 @@ impl Element for EditorElement {
                 0
             };
             let key = (snapshot.version(), columns, wrap_on);
-            if view.wrap_map.key != key {
+            if view.wrap_map.key != key || view.wrap_map.fold_gen != view.folds.generation() {
                 let old_rows = view.wrap_map.total_display_rows();
                 view.wrap_map = if !key.2 {
-                    WrapMap::identity(snapshot.line_count(), key)
+                    WrapMap::build(&snapshot, key, &view.folds, |_| vec![0])
                 } else if view.plain {
                     // The shape of the same row is stored in GPUI's row layout cache, so each keystroke
                     // Only the edited lines are remeasured.
-                    WrapMap::build(&snapshot, key, |line| {
+                    WrapMap::build(&snapshot, key, &view.folds, |line| {
                         let shaped = shape_with_font(
                             line,
                             &text_font,
@@ -133,7 +137,9 @@ impl Element for EditorElement {
                         })
                     })
                 } else {
-                    WrapMap::build(&snapshot, key, |line| compute_wrap_segments(line, columns))
+                    WrapMap::build(&snapshot, key, &view.folds, |line| {
+                        compute_wrap_segments(line, columns)
+                    })
                 };
                 // The number of displayed lines has changed = content_height has changed. composer's auto-grow is
                 // The parent (agent_panel)'s render determines this, so send a signal to the parent to redraw.
@@ -253,7 +259,10 @@ impl Element for EditorElement {
         } else {
             let widest_number = line_count.to_string();
             let sample = shape_plain(&widest_number, theme.fg2, font_size, window);
-            px((f32::from(sample.width) + GUTTER_PADDING * 2.0).max(GUTTER_MIN_WIDTH))
+            px(
+                (f32::from(sample.width) + GUTTER_PADDING * 2.0 + FOLD_MARKER_WIDTH)
+                    .max(GUTTER_MIN_WIDTH),
+            )
         };
 
         let content_origin = point(bounds.left() + gutter_width, bounds.top());
@@ -297,6 +306,7 @@ impl Element for EditorElement {
 
         // Wrap map used in row loop (long borrow from here will not conflict with update).
         let wrap_map = &self.editor.read(cx).wrap_map;
+        let folds = &self.editor.read(cx).folds;
 
         let mut line_numbers = Vec::new();
         let mut text_lines = Vec::new();
@@ -396,12 +406,32 @@ impl Element for EditorElement {
             if !plain && is_first_segment {
                 let number_text = (row + 1).to_string();
                 let number_line = shape_plain(&number_text, theme.fg2, font_size, window);
-                let number_x =
-                    bounds.left() + gutter_width - px(GUTTER_PADDING) - number_line.width;
+                let number_x = bounds.left() + gutter_width
+                    - px(GUTTER_PADDING)
+                    - px(FOLD_MARKER_WIDTH)
+                    - number_line.width;
                 line_numbers.push(PositionedLine {
                     line: number_line,
                     origin: point(number_x, y),
                 });
+            }
+
+            // Fold marker in the gutter: ▾ when expanded, ▸ when collapsed (clickable, see on_mouse_down).
+            if !plain && is_first_segment {
+                if let Some(fold) = folds.range_starting_at(row) {
+                    let folded = folds.is_folded(fold.start_line);
+                    let marker = shape_plain(
+                        if folded { "▸" } else { "▾" },
+                        theme.fg2.alpha(0.8),
+                        font_size * 0.9,
+                        window,
+                    );
+                    let marker_x = bounds.left() + gutter_width - marker.width - px(3.);
+                    line_numbers.push(PositionedLine {
+                        line: marker,
+                        origin: point(marker_x, y),
+                    });
+                }
             }
 
             // Body (syntax highlighting + underline during IME conversion)
@@ -494,6 +524,31 @@ impl Element for EditorElement {
                             line: annotation,
                             origin: point(x, y),
                         });
+                    }
+                }
+            }
+
+            // Collapsed fold: a compact "⋯ N lines" placeholder after the header text (last segment,
+            // clipped to the content width like the blame annotation).
+            if !plain && is_last_segment {
+                if let Some(fold) = folds.range_starting_at(row) {
+                    if folds.is_folded(fold.start_line) {
+                        let label = shape_plain(
+                            &format!(
+                                "⋯ {}",
+                                i18n::t!("agent.result_lines", "n" => fold.hidden_line_count())
+                            ),
+                            theme.fg2.alpha(0.6),
+                            font_size * 0.9,
+                            window,
+                        );
+                        let x = content_origin.x - scroll_left + shaped.width + px(10.);
+                        if x + label.width < content_origin.x + content_width {
+                            text_lines.push(PositionedLine {
+                                line: label,
+                                origin: point(x, y),
+                            });
+                        }
                     }
                 }
             }

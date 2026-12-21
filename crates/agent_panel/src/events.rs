@@ -292,7 +292,7 @@ pub struct AgentStatus {
     pub files_touched: u32,
     /// Elapsed seconds of the current turn (None if not working).
     pub turn_elapsed_secs: Option<u64>,
-    /// Whether this agent is muted (P2; suppresses toasts/completion sound, shown as 🔕).
+    /// Whether this agent is muted (P2; suppresses toasts and OS notifications, shown as 🔕).
     pub muted: bool,
     /// Tier 2 ✳ one-line summary (P4; the ✳ marks LLM generation, so the UI colors ✳ terracotta).
     pub tier2: Option<SharedString>,

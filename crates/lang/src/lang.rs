@@ -1,8 +1,8 @@
 //! lang — Syntax highlighting with tree-sitter (M7). GPUI independent and testable.
 //!
 //! ROADMAP M7 "tree-sitter highlight (from Rust. Connected to theme's syn-* token)".
-//! Output is [`HighlightSpan`] column with **unique and start ascending order**. Returns only [`HighlightKind`] without color,
-//! The drawing side (editor_view) maps to syn-* of theme_core (= this crate does not know theme).
+//! Output is a column of [`HighlightSpan`]s, **unique and in ascending start order**. Only [`HighlightKind`] is
+//! returned, without color; the drawing side (editor_view) maps it to theme_core's syn-* (= this crate does not know theme).
 // Clippy baseline: large_enum_variant: the rare large variant is kept inline for exhaustive matching.
 #![allow(clippy::large_enum_variant)]
 
@@ -13,6 +13,7 @@ use std::ops::Range;
 use std::path::Path;
 use tree_sitter_highlight::{HighlightConfiguration, HighlightEvent, Highlighter as TsHighlighter};
 
+pub mod fold;
 /// LSP client (rust-analyzer). M7.
 pub mod lsp;
 

@@ -28,12 +28,15 @@ use acp_client::{
     SteerOutcome, ToolCallInfo, TurnEnd,
 };
 mod acp_events;
+mod approval_focus;
 mod attention;
 mod auto_prompt;
 mod cards;
 mod chat;
+mod checkpoint_card;
 mod completions;
 mod composer;
+mod composer_notices;
 mod composer_view;
 mod context;
 mod debug;
@@ -55,7 +58,6 @@ mod search;
 mod seat;
 mod session;
 mod shell;
-pub mod sound;
 mod thread;
 mod transcript_model;
 mod transcript_select;
@@ -73,7 +75,9 @@ pub use mascot::*;
 pub use thread::*;
 
 // Flat internal namespace: sibling modules and tests keep using bare names.
+use approval_focus::*;
 use cards::*;
+use checkpoint_card::*;
 use completions::*;
 use context::*;
 use entry::*;
@@ -99,7 +103,7 @@ pub use acp_client::PermissionKind as AgentPermissionKind;
 /// Built-in one-shot template for an agent label (bridge for the workspace layer, which does not
 /// depend on acp_client directly).
 pub fn oneshot_template(label: &str) -> Option<&'static str> {
-    acp_client::AgentKind::by_label(label).and_then(|kind| kind.oneshot())
+    acp_client::AgentKind::by_label(label).and_then(|kind| kind.capabilities().oneshot)
 }
 
 /// One-shot template for the **default agent** (titles, summaries, branch names and other helpers).
@@ -120,7 +124,7 @@ pub fn default_oneshot_or_reason(cx: &App) -> Result<String, String> {
     }
     agent
         .builtin()
-        .and_then(|kind| kind.oneshot())
+        .and_then(|kind| kind.capabilities().oneshot)
         .map(str::to_string)
         .ok_or_else(|| i18n::t!("agent.oneshot_unsupported", "agent" => agent.label()))
 }
@@ -296,6 +300,9 @@ pub struct AgentPanel {
     /// The keystroke interceptor that feeds [`Self::on_selector_menu_key`]; registered while a
     /// selector menu is open (None = closed), so Enter/arrows/letters reach the menu, not the composer.
     _selector_keys: Option<gpui::Subscription>,
+    /// Keyboard focus of the pending approval card (P3): one focus target plus the selected
+    /// option. Reset to Reject on every new request, so a stray Enter cannot approve.
+    approval_focus: ApprovalFocus,
     /// Right-click menu of a thread tab (or list row) (O15, None = closed).
     thread_menu: Option<history::ThreadMenu>,
     /// Right-click menu of a transcript link (None = closed).
@@ -317,6 +324,8 @@ pub struct AgentPanel {
     storage: Option<storage::Storage>,
     /// In Fleet, the stable ID that assigns a thread/AgentRun to a TaskSpace. Separate from the display name and rail order.
     storage_scope: Option<String>,
+    /// Post-turn checkpoint cards by checkpoint id (lazily loaded file rows, kept/review flags).
+    checkpoint_cards: HashMap<i64, CheckpointCard>,
     token_ticker: bool,
     /// Whether the mascot is doing its celebratory gesture after the latest success (returns to false after a few seconds). Generation numbers invalidate old timers.
     celebrating: bool,
@@ -346,7 +355,7 @@ pub struct AgentPanel {
     /// Uses the same `(thread.id, entry index)` key so Entries stay lightweight.
     expanded_inputs: std::collections::HashSet<(String, usize)>,
     /// Whether this panel's window is active (updated in render; GPUI redraws on activation changes so this follows).
-    /// Play the completion sound **only when inactive** (no sound for what you are already watching, P2).
+    /// Gates animations and live reveal while the user is actually looking at the window.
     window_active: bool,
     /// Composer input height (px). Changed within [MIN, MAX] by dragging the top-edge handle.
     composer_height: f32,
@@ -419,7 +428,7 @@ impl Render for AgentPanel {
         // On switching to inactive, GPUI redraws via on_active_status_change→refresh, so it switches to still automatically.
         let active = window.is_window_active();
         let was_visible = self.is_visibly_active();
-        self.window_active = active; // read by the "only when inactive" completion-sound check (P2)
+        self.window_active = active; // animations and live reveal follow window activation
         self.last_rendered_at = Some(std::time::Instant::now());
         self.note_thread_on_screen(was_visible, cx);
         // A draw with an undetermined top item (right after jumping to the tail) uses the previous value. This draw's prepaint
@@ -632,7 +641,7 @@ impl AgentPanel {
             )
             // Pending permission request (if any, always shown just above the composer).
             .children(self.render_auth_card(cx))
-            .children(self.render_permission_card(cx))
+            .children(self.render_permission_card(window, cx))
             .children(self.render_elicitation_card(cx))
             // Reason an agent exited immediately after launch (tail of stderr, screen only).
             .children(self.render_exit_card(cx))
@@ -640,6 +649,17 @@ impl AgentPanel {
             .children(self.render_session_banner(cx))
             .child(self.render_composer(composer_focused, cx))
             .into_any_element()
+    }
+
+    /// Focus handle of the approval card, so the window (or a test) can focus it (P3).
+    pub(crate) fn approval_focus_handle(&self) -> &FocusHandle {
+        self.approval_focus.handle()
+    }
+
+    /// Option index the approval card's keyboard selection is on
+    /// (None = no pending request, or the agent offered no Reject option).
+    pub(crate) fn approval_selected(&self) -> Option<usize> {
+        self.approval_focus.selected()
     }
 }
 

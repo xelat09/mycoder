@@ -533,9 +533,7 @@ impl UsageLimits {
 
 /// Codex label (the `AgentKind` display name, spelled the same as a thread `agent`).
 pub fn codex_label() -> &'static str {
-    acp_client::AGENTS
-        .iter()
-        .find(|agent| agent.id == "codex")
+    acp_client::AgentKind::by_id("codex")
         .map(|agent| agent.label)
         .unwrap_or("Codex")
 }

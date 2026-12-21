@@ -139,6 +139,14 @@ impl CommandRegistry {
                 action_name: "workspace::PrevHunk",
             },
             CommandEntry {
+                label_key: "cmd.next_search_match",
+                action_name: "workspace::NextSearchMatch",
+            },
+            CommandEntry {
+                label_key: "cmd.prev_search_match",
+                action_name: "workspace::PrevSearchMatch",
+            },
+            CommandEntry {
                 label_key: "cmd.theme_selector",
                 action_name: "workspace::ThemeSelector",
             },
@@ -512,6 +520,8 @@ pub(crate) const ACTION_LABELS: &[(&str, &str)] = &[
     ("agent::ModelSelector", "key.model_selector"),
     ("agent::VariantSelector", "key.variant_selector"),
     ("agent::ResumeSession", "key.resume_session"),
+    // ── Search tab ──
+    ("search_ui::OpenMatchToSide", "key.open_match_to_side"),
     // ── Terminal ──
     ("terminal::Copy", "key.terminal_copy"),
     ("terminal::Paste", "key.terminal_paste"),

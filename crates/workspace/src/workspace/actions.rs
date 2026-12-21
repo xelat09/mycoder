@@ -132,6 +132,9 @@ actions!(
         OpenReview,
         NextHunk,
         PrevHunk,
+        // F3 / Shift+F3: step through the project-search results and open them.
+        NextSearchMatch,
+        PrevSearchMatch,
         // Symbols (⌘⇧O outline / ⌘T workspace, M11) and diagnostic navigation (F8, M11).
         OutlineSymbols,
         WorkspaceSymbols,

@@ -65,6 +65,8 @@ pub(crate) enum ShellEffect {
         path: PathBuf,
         line: usize,
         column: usize,
+        /// Ctrl+Enter / the row menu: show it in the right split pane instead.
+        to_side: bool,
     },
     /// Esc in the search panel: leave the search tab for the nearest other one.
     LeaveSearchTab,
@@ -184,15 +186,24 @@ impl ShellEffect {
                 });
             }
             ShellEffect::OpenSearchMatch {
-                path, line, column, ..
+                path,
+                line,
+                column,
+                to_side,
             } => {
-                workspace.record_nav_position(cx);
-                workspace.open_file_then(path.clone(), window, cx, move |editor, cx| {
-                    editor.reveal_position(line, column, cx);
-                });
-                // Mark the tab preview (replaced by the next search-result click) when it
-                // already exists; a tab still loading opens normal and is kept.
-                workspace.settle_preview_tab(&path, window, cx);
+                if to_side {
+                    // Open to the Side: the same buffer in the right split pane, revealed
+                    // once it has loaded.
+                    workspace.open_path_in_split(path.clone(), Some((line, column)), window, cx);
+                } else {
+                    workspace.record_nav_position(cx);
+                    workspace.open_file_then(path.clone(), window, cx, move |editor, cx| {
+                        editor.reveal_position(line, column, cx);
+                    });
+                    // Mark the tab preview (replaced by the next search-result click) when it
+                    // already exists; a tab still loading opens normal and is kept.
+                    workspace.settle_preview_tab(&path, window, cx);
+                }
             }
             ShellEffect::LeaveSearchTab => {
                 workspace.return_from_search_tab(window, cx);

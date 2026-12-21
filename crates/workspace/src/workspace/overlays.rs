@@ -1311,6 +1311,10 @@ impl Workspace {
                 }
             }
             "enter" if modifiers.shift => self.step_buffer_match(-1, cx),
+            // F3 / Shift+F3 step within the file while the bar is open (outside it they
+            // step through project-search results).
+            "f3" if modifiers.shift => self.step_buffer_match(-1, cx),
+            "f3" => self.step_buffer_match(1, cx),
             "enter" => {
                 if editing_replace {
                     self.replace_current_buffer_match(cx);

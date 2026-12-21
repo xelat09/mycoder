@@ -109,6 +109,8 @@ impl Render for Workspace {
             .on_action(cx.listener(Self::open_file_finder))
             .on_action(cx.listener(Self::open_project_switcher))
             .on_action(cx.listener(Self::open_project_search))
+            .on_action(cx.listener(Self::next_search_match))
+            .on_action(cx.listener(Self::prev_search_match))
             .on_action(cx.listener(Self::open_buffer_search))
             .on_action(cx.listener(Self::open_buffer_replace))
             .on_action(cx.listener(Self::open_theme_selector))

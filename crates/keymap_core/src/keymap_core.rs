@@ -228,6 +228,7 @@ pub const DEFAULT_KEYMAP_JSON: &str = r#"[
       "escape": "editor::Cancel",
       "f12": "workspace::GoToDefinition",
       "f2": "workspace::Rename",
+      "f3": "workspace::NextSearchMatch",
       "f7": "workspace::NextHunk",
       "f8": "workspace::NextDiagnostic",
       "home": "editor::MoveToLineStart",
@@ -241,6 +242,7 @@ pub const DEFAULT_KEYMAP_JSON: &str = r#"[
       "shift-end": "editor::SelectToLineEnd",
       "shift-enter": "editor::InsertNewline",
       "shift-f12": "workspace::FindReferences",
+      "shift-f3": "workspace::PrevSearchMatch",
       "shift-f7": "workspace::PrevHunk",
       "shift-f8": "workspace::PrevDiagnostic",
       "shift-home": "editor::SelectToLineStart",
@@ -422,6 +424,12 @@ pub const DEFAULT_KEYMAP_JSON: &str = r#"[
       "ctrl-shift-w": "terminal::CloseTab",
       "shift-pagedown": "terminal::ScrollPageDown",
       "shift-pageup": "terminal::ScrollPageUp"
+    }
+  },
+  {
+    "context": "SearchTab",
+    "bindings": {
+      "ctrl-enter": "search_ui::OpenMatchToSide"
     }
   }
 ]"#;
@@ -815,7 +823,7 @@ mod tests {
     #[test]
     fn parses_sections_and_bindings() {
         let sections = parse(DEFAULT_KEYMAP_JSON).expect("default keymap parses");
-        assert_eq!(sections.len(), 9);
+        assert_eq!(sections.len(), 10);
         assert_eq!(sections[0].context, "Editor");
         // Ctrl+S is on the workspace side because of the format-on-save hook (M11).
         assert_eq!(

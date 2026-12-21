@@ -3,7 +3,7 @@
 //! fills the tab body (no backdrop, no floating card); state and the search lifecycle live
 //! in `lib.rs` and `stream.rs`, the row model in `rows.rs`.
 
-use crate::{preview_segments, scope_label, Row, SearchPanel};
+use crate::{preview_segments, scope_label, OpenMatchToSide, Row, SearchPanel};
 use editor_view::{
     Backspace, Cancel, InsertNewline, MoveDown, MoveUp, Newline, Outdent, Paste, TabIndent,
 };
@@ -116,6 +116,10 @@ impl Render for SearchPanel {
             .bg(theme.bg1)
             .text_size(px(12.))
             .track_focus(&focus)
+            .key_context("SearchTab")
+            .on_action(cx.listener(|this, _: &OpenMatchToSide, _, cx| {
+                this.open_selected_with(true, cx);
+            }))
             // Capture navigation and Enter before the input editor handles them.
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
                 cx.stop_propagation();
@@ -453,10 +457,100 @@ impl Render for SearchPanel {
                         "key" => keymap_core::keystroke_label("escape")
                     ))),
             )
+            // Row menu (right click): a backdrop closes it, the anchored box follows the
+            // pointer and stays inside the window (same pattern as the Explorer menu).
+            .when_some(self.context_menu, |root, (index, position)| {
+                root.child(self.render_row_menu(index, position, cx))
+            })
     }
 }
 
 impl SearchPanel {
+    /// The right-click menu of one result row ("Open to the Side"): a full-panel backdrop
+    /// that closes it, and the anchored menu box itself.
+    fn render_row_menu(
+        &mut self,
+        index: usize,
+        position: gpui::Point<gpui::Pixels>,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let theme = self.theme.clone();
+        let close = |this: &mut Self| this.context_menu = None;
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _window, cx| {
+                    close(this);
+                    cx.notify();
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, _, _window, cx| {
+                    close(this);
+                    cx.notify();
+                }),
+            )
+            .child(
+                gpui::anchored()
+                    .position(position)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(
+                        div()
+                            .w(px(230.))
+                            .bg(theme.bg2)
+                            .border_1()
+                            .border_color(theme.border)
+                            .rounded(px(8.))
+                            .p(px(4.))
+                            .shadow(vec![gpui::BoxShadow::new(
+                                px(0.),
+                                px(6.),
+                                gpui::hsla(0., 0., 0., 0.4),
+                            )
+                            .blur_radius(px(16.))])
+                            .occlude()
+                            .child(
+                                div()
+                                    .id("search-menu-open-to-side")
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(16.))
+                                    .px(px(9.))
+                                    .py(px(5.))
+                                    .rounded(px(5.))
+                                    .text_size(px(12.))
+                                    .text_color(theme.fg1)
+                                    .cursor_pointer()
+                                    .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                                    .child(i18n::t!("searchpanel.open_to_side"))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.))
+                                            .text_color(theme.fg2)
+                                            .child(keymap_core::keystroke_label("ctrl-enter")),
+                                    )
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _, _window, cx| {
+                                            cx.stop_propagation();
+                                            this.context_menu = None;
+                                            this.selected = index;
+                                            this.open_selected_with(true, cx);
+                                            cx.notify();
+                                        }),
+                                    ),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
     /// The recent-searches list shown while the query is empty: a header with Clear,
     /// then one row per remembered search (query, case / regex badges, scope, remove).
     fn render_history(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -742,6 +836,15 @@ impl SearchPanel {
                     cx.listener(move |this, _, _window, cx| {
                         this.selected = index;
                         this.open_selected(cx);
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, _window, cx| {
+                        cx.stop_propagation();
+                        this.selected = index;
+                        this.context_menu = Some((index, event.position));
+                        cx.notify();
                     }),
                 )
                 .into_any_element()

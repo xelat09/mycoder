@@ -173,6 +173,42 @@ impl Workspace {
         }
     }
 
+    /// F3: step to the next project-search result and open it, from anywhere (the Search
+    /// tab need not be open: the retained panel keeps the results).
+    pub(crate) fn next_search_match(
+        &mut self,
+        _: &NextSearchMatch,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.step_search_result(1, cx);
+    }
+
+    /// Shift+F3: the same step backwards.
+    pub(crate) fn prev_search_match(
+        &mut self,
+        _: &PrevSearchMatch,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.step_search_result(-1, cx);
+    }
+
+    fn step_search_result(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let Some(panel) = self.active_session().search_panel.clone() else {
+            self.toast_no_search_results(cx);
+            return;
+        };
+        if !panel.update(cx, |panel, cx| panel.step_and_open(delta, cx)) {
+            self.toast_no_search_results(cx);
+        }
+    }
+
+    fn toast_no_search_results(&mut self, cx: &mut Context<Self>) {
+        let color = self.accent();
+        self.push_toast(i18n::t!("searchpanel.no_results_to_step").into(), color, cx);
+    }
+
     pub(crate) fn on_search_panel_event(
         &mut self,
         _panel: Entity<SearchPanel>,
@@ -180,13 +216,19 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         match event {
-            SearchPanelEvent::OpenMatch { path, line, column } => {
+            SearchPanelEvent::OpenMatch {
+                path,
+                line,
+                column,
+                to_side,
+            } => {
                 // The search tab stays open with its results (the preview tab that opens is
                 // replaced by the next result click).
                 self.queue_shell_effect(ShellEffect::OpenSearchMatch {
                     path: path.clone(),
                     line: *line,
                     column: *column,
+                    to_side: *to_side,
                 });
             }
             SearchPanelEvent::Dismissed => {
@@ -207,23 +249,17 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(slot) = self.active_slot() else {
+        // The same tab and panel as live search: static mode just swaps what it shows,
+        // keeping the history, the storage handle and the selection machinery.
+        let Some(panel) = self.retained_search_panel(cx) else {
             return;
         };
-        let host = slot.worktree.host().clone();
-        let root = slot.worktree.root().to_path_buf();
-        let theme = self.theme.clone();
-        let accent = self.accent();
-        let return_focus = self.search_return_focus(cx);
-        let panel = cx.new(|cx| {
-            SearchPanel::with_results(host, root, query, results, theme, accent, return_focus, cx)
-        });
-        PanelRegistry::bind_search(&panel, cx);
-        self.active_session_mut().search_panel = Some(panel.clone());
+        panel.update(cx, |panel, cx| panel.set_results(query, results, cx));
         match self.search_tab_index() {
             Some(index) => self.select_tab(index, window, cx),
             None => self.push_search_tab(panel.clone(), cx),
         }
+        panel.update(cx, |panel, cx| panel.focus_input(window, cx));
         cx.notify();
     }
 

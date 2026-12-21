@@ -10,7 +10,7 @@
 
 use editor_view::EditorView;
 use gpui::{
-    prelude::*, App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString,
+    actions, prelude::*, App, Context, Entity, EventEmitter, FocusHandle, Focusable, SharedString,
     Subscription, Window,
 };
 use host::Host;
@@ -20,6 +20,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use theme_core::Theme;
+
+actions!(search_ui, [OpenMatchToSide]);
 
 mod history;
 mod rows;
@@ -38,6 +40,8 @@ pub enum SearchPanelEvent {
         path: PathBuf,
         line: usize,
         column: usize,
+        /// Open in the right split pane instead of a preview tab.
+        to_side: bool,
     },
     Dismissed,
     /// Search results arrived; the shell view invalidates on this so the list repaints.
@@ -94,6 +98,8 @@ pub struct SearchPanel {
     /// The result opened last (path, line, column): reopening the tab selects it again
     /// while it is still in the list.
     last_opened: Option<(PathBuf, usize, usize)>,
+    /// Right-click menu on a result row: (row index, window position).
+    context_menu: Option<(usize, gpui::Point<gpui::Pixels>)>,
     /// Id of the search that produced `results`; the first batch of a new search replaces
     /// the old rows instead of appending to them.
     results_search_id: u64,
@@ -157,6 +163,7 @@ impl SearchPanel {
             storage: None,
             history: History::default(),
             last_opened: None,
+            context_menu: None,
             results_search_id: 0,
             focus: cx.focus_handle(),
             return_focus,
@@ -314,6 +321,11 @@ impl SearchPanel {
     /// the title in the field; the field is read-only until the user asks for the live
     /// search back ([`Self::exit_static_mode`]).
     pub fn set_results(&mut self, query: String, results: Vec<FileMatch>, cx: &mut Context<Self>) {
+        // A live search in flight must not overwrite the static list with its late
+        // batches (or its error): cancel it first.
+        if let Some(cancel) = self.cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
         // Set the state before the input text: the input observer ignores the change when
         // `query` already equals the text, so no live search of the title starts.
         self.query = query.clone();
@@ -352,6 +364,11 @@ impl SearchPanel {
     }
 
     fn open_selected(&mut self, cx: &mut Context<Self>) -> bool {
+        self.open_selected_with(false, cx)
+    }
+
+    /// Open the selected match, in the right split pane when `to_side` (Ctrl+Enter).
+    fn open_selected_with(&mut self, to_side: bool, cx: &mut Context<Self>) -> bool {
         if self.results_query.as_deref() != Some(self.query.as_str()) {
             return false;
         }
@@ -367,8 +384,26 @@ impl SearchPanel {
         let (path, line, column) = (file.path.clone(), found.line, found.column);
         self.last_opened = Some((path.clone(), line, column));
         self.record_current_search(cx);
-        cx.emit(SearchPanelEvent::OpenMatch { path, line, column });
+        cx.emit(SearchPanelEvent::OpenMatch {
+            path,
+            line,
+            column,
+            to_side,
+        });
         true
+    }
+
+    /// Step over match rows by `delta` and open the result landed on: the F3 path.
+    /// Returns false when there is nothing to step through.
+    pub fn step_and_open(&mut self, delta: isize, cx: &mut Context<Self>) -> bool {
+        if self.rows.is_empty() {
+            return false;
+        }
+        if self.move_selection(delta, true, cx) {
+            self.open_selected(cx)
+        } else {
+            false
+        }
     }
 
     /// Whether the query field is empty (used before seeding it from a selection).

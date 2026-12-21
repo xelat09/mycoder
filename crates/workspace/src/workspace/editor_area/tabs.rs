@@ -745,7 +745,7 @@ impl Workspace {
         let Some(path) = self.active_tab_path() else {
             return;
         };
-        self.open_path_in_split(path, window, cx);
+        self.open_path_in_split(path, None, window, cx);
     }
 
     /// Drag a tab to the right and drop it (O24·C03): Arrange the files of that tab in the split pane on the right
@@ -770,28 +770,43 @@ impl Workspace {
             return;
         };
         self.active_session_mut().editor_area.split_editor = None;
-        self.open_path_in_split(path, window, cx);
+        self.open_path_in_split(path, None, window, cx);
     }
 
     /// Read `path` and open it in the right split pane.
-    fn open_path_in_split(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_path_in_split(
+        &mut self,
+        path: PathBuf,
+        reveal: Option<(usize, usize)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(worktree) = self.active_worktree() else {
             return;
         };
         match Buffer::from_host(worktree.host().clone(), &path) {
-            Ok(buffer) => self.open_split_editor(buffer, window, cx),
+            Ok(buffer) => self.open_split_editor(buffer, reveal, window, cx),
             Err(error) => eprintln!("Unable to open split pane: {error:#}"),
         }
     }
 
     /// Open and focus the right split pane in the buffer that has been read (second half of `toggle_split`).
-    fn open_split_editor(&mut self, buffer: Buffer, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_split_editor(
+        &mut self,
+        buffer: Buffer,
+        reveal: Option<(usize, usize)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let theme = self.theme.clone();
         let accent = self
             .active_slot()
             .map(|slot| slot.color)
             .unwrap_or_else(|| project_color(0));
         let split = cx.new(|cx| EditorView::new(buffer, theme, accent, cx));
+        if let Some((line, column)) = reveal {
+            split.update(cx, |editor, cx| editor.reveal_position(line, column, cx));
+        }
         let handle = split.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
         self.active_session_mut().editor_area.split_editor = Some(split);

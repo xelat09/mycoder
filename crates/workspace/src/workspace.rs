@@ -80,6 +80,7 @@ mod quit_guard;
 mod rail;
 mod rail_view;
 mod resources;
+mod search_tab;
 mod shortcut_sheet;
 mod statusbar_items;
 mod system_notifications;

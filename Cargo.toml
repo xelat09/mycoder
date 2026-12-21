@@ -32,6 +32,13 @@ serde-saphyr = { version = "3", default-features = false, features = ["deseriali
 toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std", "display"] }
 ignore = "0.4"
 regex = "1"
+# ripgrep's own library crates: the streaming project-search engine (search crate) is built on
+# them. As libraries they avoid the `rg` binary (which we cannot ship or download) while keeping
+# binary detection, line numbering and BOM handling battle-tested. All their dependencies
+# (bstr, encoding_rs, memchr, memmap2, log, …) are already in the lock file.
+grep-matcher = "=0.1.10"
+grep-regex = "=0.1.15"
+grep-searcher = "=0.1.18"
 url = "2"
 # Git gutter diff (line differences between HEAD and the buffer). Zed does the same (pure Rust, no libgit2).
 imara-diff = "0.2"

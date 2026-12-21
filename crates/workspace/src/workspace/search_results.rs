@@ -2,7 +2,8 @@
 
 use crate::workspace::*;
 
-/// Converts LSP Location[] into [`search::FileMatch`]es for the search panel (preview lines are made by reading files).
+/// Converts LSP `Location[]` into [`search::FileMatch`]es for the search panel (preview lines
+/// are made by reading files).
 pub(crate) fn locations_to_file_matches(
     host: &dyn Host,
     value: &serde_json::Value,
@@ -66,11 +67,16 @@ pub(crate) fn locations_to_file_matches(
                 };
                 let column = to_byte(start_char);
                 let end = to_byte(end_char).max(column);
+                // Bound the preview: a reference in a minified single-line file must not
+                // hand the whole line to the UI.
+                let (bounded, offset) =
+                    search::bound_line(&line_text, column, end, search::PREVIEW_BYTES);
                 search::Match {
                     line: line as usize,
-                    column,
+                    column: column - offset,
                     byte_range: 0..(end - column), // only the length is used (highlight width)
-                    line_text,
+                    line_text: bounded,
+                    line_text_offset: offset,
                 }
             })
             .collect();
@@ -79,10 +85,77 @@ pub(crate) fn locations_to_file_matches(
     results
 }
 
+/// Converts the raw LSP diagnostics map into [`search::FileMatch`]es for the search panel:
+/// one match per diagnostic, sorted by line, with the first message line as the preview
+/// (✗ for errors, ▲ for other severities). Lives here beside the other search-panel
+/// builders; `editor_area/diagnostics.rs` stays under its size budget.
+pub(crate) fn diagnostics_to_file_matches(
+    raw: &std::collections::HashMap<PathBuf, serde_json::Value>,
+) -> Vec<search::FileMatch> {
+    let mut results = Vec::new();
+    let mut files: Vec<&PathBuf> = raw.keys().collect();
+    files.sort();
+    for path in files {
+        let Some(array) = raw.get(path).and_then(|value| value.as_array()) else {
+            continue;
+        };
+        let mut matches: Vec<search::Match> = array
+            .iter()
+            .filter_map(|diagnostic| {
+                let line = diagnostic.pointer("/range/start/line")?.as_u64()? as usize;
+                let message = diagnostic.get("message")?.as_str()?;
+                let severity = diagnostic
+                    .get("severity")
+                    .and_then(|value| value.as_u64())
+                    .unwrap_or(1);
+                let icon = if severity == 1 { "✗" } else { "▲" };
+                Some(search::Match {
+                    line,
+                    column: 0,
+                    byte_range: 0..0,
+                    line_text: format!("{icon} {}", message.lines().next().unwrap_or("")),
+                    line_text_offset: 0,
+                })
+            })
+            .collect();
+        if matches.is_empty() {
+            continue;
+        }
+        matches.sort_by_key(|found| found.line);
+        results.push(search::FileMatch {
+            path: path.clone(),
+            matches,
+        });
+    }
+    results
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn diagnostics_convert_into_line_sorted_matches() {
+        let path = std::path::PathBuf::from("/p/a.rs");
+        let mut raw = std::collections::HashMap::new();
+        raw.insert(
+            path.clone(),
+            json!([
+                { "range": { "start": { "line": 4 } }, "message": "second", "severity": 1 },
+                { "range": { "start": { "line": 2 } }, "message": "first", "severity": 2 }
+            ]),
+        );
+        let results = diagnostics_to_file_matches(&raw);
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].path, path);
+        let matches = &results[0].matches;
+        assert_eq!(matches.len(), 2);
+        assert_eq!(matches[0].line, 2, "sorted by line");
+        assert_eq!(matches[0].line_text, "▲ first");
+        assert_eq!(matches[1].line, 4);
+        assert_eq!(matches[1].line_text, "✗ second");
+    }
 
     #[test]
     fn locations_group_by_file_with_preview_lines() {

@@ -346,15 +346,6 @@ impl Host for ScopedHost {
         self.inside(root)?;
         LocalHost.list_files(root, limit)
     }
-    fn search_project(
-        &self,
-        root: &Path,
-        spec: &host::TextSearchSpec,
-        file_limit: usize,
-    ) -> Result<Vec<host::TextSearchHit>> {
-        self.inside(root)?;
-        LocalHost.search_project(root, spec, file_limit)
-    }
     fn run_command(&self, spec: &CommandSpec) -> Result<CommandOutput> {
         self.inside(&spec.cwd)?;
         LocalHost.run_command(spec)

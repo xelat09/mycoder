@@ -516,58 +516,17 @@ impl Workspace {
         self.step_diagnostic(-1, cx);
     }
 
-    /// Clicking ✗▲ in the status bar: list diagnostics from all files in the search panel UI (the message is the preview line).
+    /// Clicking ✗▲ in the status bar: list diagnostics from all files in the search panel UI
+    /// (the message is the preview line). The conversion lives in `search_results.rs`,
+    /// beside the other search-panel builders (and this file stays under its size budget).
     pub(crate) fn open_diagnostics_panel(
         &mut self,
         _: &DiagnosticsPanel,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mut results: Vec<search::FileMatch> = Vec::new();
-        let mut files: Vec<&PathBuf> = self
-            .active_session()
-            .editor_area
-            .raw_diagnostics
-            .keys()
-            .collect();
-        files.sort();
-        for path in files {
-            let Some(array) = self
-                .active_session()
-                .editor_area
-                .raw_diagnostics
-                .get(path)
-                .and_then(|value| value.as_array())
-            else {
-                continue;
-            };
-            let mut matches: Vec<search::Match> = array
-                .iter()
-                .filter_map(|diagnostic| {
-                    let line = diagnostic.pointer("/range/start/line")?.as_u64()? as usize;
-                    let message = diagnostic.get("message")?.as_str()?;
-                    let severity = diagnostic
-                        .get("severity")
-                        .and_then(|value| value.as_u64())
-                        .unwrap_or(1);
-                    let icon = if severity == 1 { "✗" } else { "▲" };
-                    Some(search::Match {
-                        line,
-                        column: 0,
-                        byte_range: 0..0,
-                        line_text: format!("{icon} {}", message.lines().next().unwrap_or("")),
-                    })
-                })
-                .collect();
-            if matches.is_empty() {
-                continue;
-            }
-            matches.sort_by_key(|found| found.line);
-            results.push(search::FileMatch {
-                path: path.clone(),
-                matches,
-            });
-        }
+        let raw = &self.active_session().editor_area.raw_diagnostics;
+        let results = super::search_results::diagnostics_to_file_matches(raw);
         if results.is_empty() {
             return;
         }

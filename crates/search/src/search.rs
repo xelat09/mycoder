@@ -5,22 +5,52 @@
 //! (file collection is `project::Worktree::all_files`'s job; this module focuses on searching).
 
 use anyhow::{Context as _, Result};
-use host::{Host, TextSearchSpec};
+use host::Host;
 use regex::{Regex, RegexBuilder};
 use std::ops::Range;
 use std::path::PathBuf;
+
+mod project;
+
+pub use project::{
+    search_project, ProjectSearchSpec, SearchSummary, SearchUpdate, FILE_LIST_LIMIT,
+    MAX_MATCHES_CAP,
+};
+
+/// Bytes of line preview stored around a match. A single minified line must not hand
+/// megabytes to the UI thread; the row builder clips further for display.
+pub const PREVIEW_BYTES: usize = 1024;
 
 /// A single hit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Match {
     /// Zero-based line number.
     pub line: usize,
-    /// Byte range within the line.
+    /// Byte range within [`Self::line_text`].
     pub column: usize,
-    /// Byte range within the whole text.
+    /// Byte range within the whole text. For [`Self::search_text`] that is the buffer; for
+    /// project search it is the searched (decoded) file text.
     pub byte_range: Range<usize>,
-    /// Text of the matched line (without newline, for preview).
+    /// Text of the matched line (without newline, for preview). Project search bounds this
+    /// to [`PREVIEW_BYTES`] around the line's first match; other producers pass the line.
     pub line_text: String,
+    /// Byte offset of [`Self::line_text`] within the real line (0 unless bounded).
+    pub line_text_offset: usize,
+}
+
+/// Bound `line` to roughly `max` bytes around the match `start..end`, cutting at `char`
+/// boundaries. Returns the bounded text and its byte offset within `line`.
+pub fn bound_line(line: &str, start: usize, end: usize, max: usize) -> (String, usize) {
+    let half = max / 2;
+    let mut lo = start.saturating_sub(half);
+    let mut hi = (end + half).min(line.len());
+    while lo > 0 && !line.is_char_boundary(lo) {
+        lo -= 1;
+    }
+    while hi < line.len() && !line.is_char_boundary(hi) {
+        hi += 1;
+    }
+    (line[lo..hi].to_string(), lo)
 }
 
 /// Hits for one file.
@@ -34,9 +64,6 @@ pub struct FileMatch {
 pub struct SearchQuery {
     regex: Regex,
     is_empty: bool,
-    pattern: String,
-    is_regex: bool,
-    case_sensitive: bool,
 }
 
 impl SearchQuery {
@@ -54,9 +81,6 @@ impl SearchQuery {
         Ok(SearchQuery {
             regex,
             is_empty: pattern.is_empty(),
-            pattern: pattern.to_string(),
-            is_regex,
-            case_sensitive,
         })
     }
 
@@ -78,6 +102,7 @@ impl SearchQuery {
                     column: found.start(),
                     byte_range: (line_start + found.start())..(line_start + found.end()),
                     line_text: line_content.to_string(),
+                    line_text_offset: 0,
                 });
             }
             line_start += raw_line.len();
@@ -105,6 +130,8 @@ impl SearchQuery {
     }
 
     /// Search across multiple files on the given host. Files that cannot be read as UTF-8 are skipped.
+    /// Line previews are bounded (see [`bound_line`]) so a single minified line cannot hand
+    /// megabytes to a consumer such as the MCP `search` tool.
     pub fn search_files_on(&self, host: &dyn Host, files: &[PathBuf]) -> Vec<FileMatch> {
         if self.is_empty {
             return Vec::new();
@@ -117,7 +144,18 @@ impl SearchQuery {
             let Ok(text) = String::from_utf8(content.bytes) else {
                 continue;
             };
-            let matches = self.search_text(&text);
+            let mut matches = self.search_text(&text);
+            for found in &mut matches {
+                let (bounded, offset) = bound_line(
+                    &found.line_text,
+                    found.column,
+                    found.column + found.byte_range.len(),
+                    PREVIEW_BYTES,
+                );
+                found.line_text = bounded;
+                found.line_text_offset = offset;
+                found.column -= offset;
+            }
             if !matches.is_empty() {
                 results.push(FileMatch {
                     path: path.clone(),
@@ -126,55 +164,6 @@ impl SearchQuery {
             }
         }
         results
-    }
-
-    /// Search the whole project on the host side in one batch. For remote hosts, file contents are not transferred in full to the local side.
-    pub fn search_project_on(
-        &self,
-        host: &dyn Host,
-        root: &std::path::Path,
-        file_limit: usize,
-        max_matches: usize,
-    ) -> Vec<FileMatch> {
-        self.try_search_project_on(host, root, file_limit, max_matches)
-            .unwrap_or_default()
-    }
-
-    /// A version that preserves failures from [`Self::search_project_on`] so the UI does not confuse a remote disconnect with an empty result.
-    pub fn try_search_project_on(
-        &self,
-        host: &dyn Host,
-        root: &std::path::Path,
-        file_limit: usize,
-        max_matches: usize,
-    ) -> Result<Vec<FileMatch>> {
-        if self.is_empty {
-            return Ok(Vec::new());
-        }
-        let spec = TextSearchSpec {
-            pattern: self.pattern.clone(),
-            is_regex: self.is_regex,
-            case_sensitive: self.case_sensitive,
-            max_matches,
-        };
-        let hits = host.search_project(root, &spec, file_limit)?;
-        let mut results = Vec::<FileMatch>::new();
-        for hit in hits {
-            let item = Match {
-                line: hit.line,
-                column: hit.column,
-                byte_range: hit.byte_start..hit.byte_end,
-                line_text: hit.line_text,
-            };
-            match results.last_mut() {
-                Some(file) if file.path == hit.path => file.matches.push(item),
-                _ => results.push(FileMatch {
-                    path: hit.path,
-                    matches: vec![item],
-                }),
-            }
-        }
-        Ok(results)
     }
 }
 
@@ -252,39 +241,6 @@ mod tests {
         let ranges = query.find_in(SAMPLE, usize::MAX);
         assert_eq!(ranges.len(), 1);
         assert_eq!(&SAMPLE[ranges[0].clone()], "() {\n    //");
-    }
-
-    /// Search within a folder (D18): when a folder is passed as root, only files inside it are returned.
-    #[test]
-    fn project_search_can_be_scoped_to_a_folder() {
-        let root =
-            std::env::temp_dir().join(format!("mycoder_search_scope_{}", std::process::id()));
-        if root.exists() {
-            std::fs::remove_dir_all(&root).expect("remove the previous temp directory");
-        }
-        std::fs::create_dir_all(root.join("sub/deeper")).expect("create the folder");
-        std::fs::write(root.join("top.txt"), "TODO top\n").expect("top.txt");
-        std::fs::write(root.join("sub/a.txt"), "TODO a\n").expect("sub/a.txt");
-        std::fs::write(root.join("sub/deeper/b.txt"), "TODO b\n").expect("sub/deeper/b.txt");
-
-        let query = SearchQuery::new("TODO", false, true).expect("query");
-        let host = host::LocalHost::shared();
-        let whole = query
-            .try_search_project_on(host.as_ref(), &root, 100, 100)
-            .expect("search everything");
-        assert_eq!(whole.len(), 3);
-        let scoped = query
-            .try_search_project_on(host.as_ref(), &root.join("sub"), 100, 100)
-            .expect("search inside the folder");
-        let mut paths: Vec<PathBuf> = scoped.into_iter().map(|file| file.path).collect();
-        paths.sort();
-        assert_eq!(
-            paths,
-            vec![root.join("sub/a.txt"), root.join("sub/deeper/b.txt")],
-            "files outside the folder (top.txt) are not returned"
-        );
-
-        std::fs::remove_dir_all(&root).expect("clean up");
     }
 
     #[test]

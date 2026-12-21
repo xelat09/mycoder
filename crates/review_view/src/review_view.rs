@@ -2551,14 +2551,6 @@ mod tests {
         fn list_files(&self, root: &Path, limit: usize) -> gpui::Result<Vec<PathBuf>> {
             host::LocalHost.list_files(root, limit)
         }
-        fn search_project(
-            &self,
-            root: &Path,
-            spec: &host::TextSearchSpec,
-            file_limit: usize,
-        ) -> gpui::Result<Vec<host::TextSearchHit>> {
-            host::LocalHost.search_project(root, spec, file_limit)
-        }
         fn run_command(&self, spec: &host::CommandSpec) -> gpui::Result<host::CommandOutput> {
             self.commands.fetch_add(1, Ordering::SeqCst);
             host::LocalHost.run_command(spec)

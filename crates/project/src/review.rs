@@ -1903,14 +1903,6 @@ mod tests {
         fn list_files(&self, root: &Path, limit: usize) -> anyhow::Result<Vec<PathBuf>> {
             host::LocalHost.list_files(root, limit)
         }
-        fn search_project(
-            &self,
-            root: &Path,
-            spec: &host::TextSearchSpec,
-            file_limit: usize,
-        ) -> anyhow::Result<Vec<host::TextSearchHit>> {
-            host::LocalHost.search_project(root, spec, file_limit)
-        }
         fn run_command(&self, spec: &host::CommandSpec) -> anyhow::Result<host::CommandOutput> {
             self.count_command();
             host::LocalHost.run_command(spec)

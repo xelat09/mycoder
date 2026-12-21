@@ -9,7 +9,7 @@ use git_core::command::{command_args, GitTrigger};
 use git_core::ops;
 use host::{
     CommandOutput, CommandSpec, FileContent, FileRevision, Host, HostEntry, HostMetadata,
-    HostProcess, TerminalLaunch, TextSearchHit, TextSearchSpec, WriteCondition,
+    HostProcess, TerminalLaunch, WriteCondition,
 };
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -81,15 +81,6 @@ impl Host for Recorder {
 
     fn list_files(&self, _root: &Path, _limit: usize) -> Result<Vec<PathBuf>> {
         unimplemented!("the recorder never lists files")
-    }
-
-    fn search_project(
-        &self,
-        _root: &Path,
-        _spec: &TextSearchSpec,
-        _file_limit: usize,
-    ) -> Result<Vec<TextSearchHit>> {
-        unimplemented!("the recorder never searches")
     }
 
     fn run_command(&self, spec: &CommandSpec) -> Result<CommandOutput> {

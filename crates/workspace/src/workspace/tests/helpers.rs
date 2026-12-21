@@ -99,16 +99,6 @@ impl Host for RenderAuditHost {
         self.inner.list_files(root, limit)
     }
 
-    fn search_project(
-        &self,
-        root: &Path,
-        spec: &host::TextSearchSpec,
-        file_limit: usize,
-    ) -> anyhow::Result<Vec<host::TextSearchHit>> {
-        self.record();
-        self.inner.search_project(root, spec, file_limit)
-    }
-
     fn run_command(&self, spec: &host::CommandSpec) -> anyhow::Result<host::CommandOutput> {
         self.record();
         self.inner.run_command(spec)
@@ -197,16 +187,6 @@ impl Host for BlockingIoAuditHost {
     fn list_files(&self, root: &Path, limit: usize) -> anyhow::Result<Vec<PathBuf>> {
         self.record_io();
         self.inner.list_files(root, limit)
-    }
-
-    fn search_project(
-        &self,
-        root: &Path,
-        spec: &host::TextSearchSpec,
-        file_limit: usize,
-    ) -> anyhow::Result<Vec<host::TextSearchHit>> {
-        self.record_io();
-        self.inner.search_project(root, spec, file_limit)
     }
 
     fn run_command(&self, spec: &host::CommandSpec) -> anyhow::Result<host::CommandOutput> {

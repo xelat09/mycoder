@@ -185,10 +185,6 @@ path = "crates/review_view/src/review_view.rs"
 max_lines = 3138
 
 [[rules]]
-path = "crates/search_ui/src/lib.rs"
-max_lines = 822
-
-[[rules]]
 path = "crates/settings_core/src/settings_core.rs"
 max_lines = 2677
 

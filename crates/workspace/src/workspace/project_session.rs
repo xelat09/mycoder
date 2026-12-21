@@ -733,21 +733,12 @@ impl Workspace {
                 let host = slot.worktree.host().clone();
                 let root = slot.worktree.root().to_path_buf();
                 let color = slot.color;
-                let results = search::SearchQuery::new("fn", false, false)
-                    .map(|query| query.search_project_on(host.as_ref(), &root, 5_000, 300))
-                    .unwrap_or_default();
                 let panel = cx.new(|cx| {
-                    SearchPanel::with_results(
-                        host,
-                        root,
-                        "fn".to_string(),
-                        results,
-                        theme.clone(),
-                        color,
-                        focus_handle.clone(),
-                        cx,
-                    )
+                    SearchPanel::new(host, root, theme.clone(), color, focus_handle.clone(), cx)
                 });
+                // The panel searches asynchronously, so the screenshot delay decides how
+                // many results are visible.
+                panel.update(cx, |panel, cx| panel.set_query("fn", cx));
                 PanelRegistry::bind_search(&panel, cx);
                 if let Some(slot) = projects.get_mut(active) {
                     slot.session.search_panel = Some(panel);

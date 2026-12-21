@@ -5,7 +5,6 @@
 
 use anyhow::{bail, Context as _, Result};
 use ignore::WalkBuilder;
-use regex::RegexBuilder;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::OpenOptions;
@@ -341,28 +340,10 @@ pub enum TerminalLaunch {
 }
 
 /// Program and arguments to be started in the local PTY.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TerminalProgram {
     pub program: String,
     pub args: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TextSearchSpec {
-    pub pattern: String,
-    pub is_regex: bool,
-    pub case_sensitive: bool,
-    pub max_matches: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TextSearchHit {
-    pub path: PathBuf,
-    pub line: usize,
-    pub column: usize,
-    pub byte_start: usize,
-    pub byte_end: usize,
-    pub line_text: String,
 }
 
 impl CommandOutput {
@@ -548,12 +529,6 @@ pub trait Host: Send + Sync {
         condition: WriteCondition,
     ) -> Result<FileRevision>;
     fn list_files(&self, root: &Path, limit: usize) -> Result<Vec<PathBuf>>;
-    fn search_project(
-        &self,
-        root: &Path,
-        spec: &TextSearchSpec,
-        file_limit: usize,
-    ) -> Result<Vec<TextSearchHit>>;
     fn run_command(&self, spec: &CommandSpec) -> Result<CommandOutput>;
     /// If `cancel` is set, return `Ok(None)` as the result is not required command (change review
     /// Like `git diff`, it becomes useless if you close the screen or change the criteria). **Nothing happens if you stop midway
@@ -698,15 +673,6 @@ impl Host for LocalHost {
 
     fn list_files(&self, root: &Path, limit: usize) -> Result<Vec<PathBuf>> {
         list_files_local(root, limit)
-    }
-
-    fn search_project(
-        &self,
-        root: &Path,
-        spec: &TextSearchSpec,
-        file_limit: usize,
-    ) -> Result<Vec<TextSearchHit>> {
-        search_project_local(root, spec, file_limit)
     }
 
     fn run_command(&self, spec: &CommandSpec) -> Result<CommandOutput> {
@@ -1002,56 +968,6 @@ fn list_files_local(root: &Path, limit: usize) -> Result<Vec<PathBuf>> {
     }
     files.sort_by(|left, right| left.to_string_lossy().cmp(&right.to_string_lossy()));
     Ok(files)
-}
-
-fn search_project_local(
-    root: &Path,
-    spec: &TextSearchSpec,
-    file_limit: usize,
-) -> Result<Vec<TextSearchHit>> {
-    if spec.pattern.is_empty() || spec.max_matches == 0 {
-        return Ok(Vec::new());
-    }
-    let pattern = if spec.is_regex {
-        spec.pattern.clone()
-    } else {
-        regex::escape(&spec.pattern)
-    };
-    let regex = RegexBuilder::new(&pattern)
-        .case_insensitive(!spec.case_sensitive)
-        .build()
-        .context("invalid search pattern")?;
-    let mut hits = Vec::new();
-    for path in list_files_local(root, file_limit)? {
-        let Ok(bytes) = std::fs::read(&path) else {
-            continue;
-        };
-        let Ok(text) = String::from_utf8(bytes) else {
-            continue;
-        };
-        let mut line_start = 0usize;
-        for (line, raw_line) in text.split_inclusive('\n').enumerate() {
-            let content = raw_line
-                .strip_suffix('\n')
-                .map(|line| line.strip_suffix('\r').unwrap_or(line))
-                .unwrap_or(raw_line);
-            for found in regex.find_iter(content) {
-                hits.push(TextSearchHit {
-                    path: path.clone(),
-                    line,
-                    column: found.start(),
-                    byte_start: line_start + found.start(),
-                    byte_end: line_start + found.end(),
-                    line_text: content.to_string(),
-                });
-                if hits.len() >= spec.max_matches {
-                    return Ok(hits);
-                }
-            }
-            line_start += raw_line.len();
-        }
-    }
-    Ok(hits)
 }
 
 fn run_command_local(spec: &CommandSpec) -> Result<CommandOutput> {
@@ -1450,18 +1366,6 @@ mod tests {
             !files.iter().any(|path| path.ends_with("ignored.rs")),
             "the project's own .gitignore is still honored"
         );
-
-        let spec = TextSearchSpec {
-            pattern: "fn main".into(),
-            is_regex: false,
-            case_sensitive: false,
-            max_matches: 10,
-        };
-        let hits = LocalHost
-            .search_project(&project, &spec, 100)
-            .expect("search project");
-        assert_eq!(hits.len(), 1, "the visible file is searched");
-        assert_eq!(hits[0].path, project.join("src/main.rs"));
 
         let _ = std::fs::remove_dir_all(&base);
     }

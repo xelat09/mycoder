@@ -13,7 +13,6 @@ child_process.workspace = true
 paths.workspace = true
 anyhow.workspace = true
 ignore.workspace = true
-regex.workspace = true
 serde.workspace = true
 
 # `killpg` stops a command typed by the user (`run_user_command`) along with its whole process group.

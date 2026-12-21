@@ -87,7 +87,7 @@ pub fn app_menus() -> Vec<Menu> {
             MenuItem::action(
                 t!(
                     "menu.agent_full_screen",
-                    "key" => keymap_core::keystroke_label("cmd-shift-enter")
+                    "key" => keymap_core::keystroke_label("ctrl-shift-enter")
                 ),
                 workspace::ToggleAgentFullScreen,
             ),

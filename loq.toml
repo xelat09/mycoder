@@ -146,7 +146,7 @@ max_lines = 1938
 
 [[rules]]
 path = "crates/keymap_core/src/keymap_core.rs"
-max_lines = 1428
+max_lines = 924
 
 [[rules]]
 path = "crates/lang/src/lang.rs"

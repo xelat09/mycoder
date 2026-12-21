@@ -46,7 +46,7 @@ impl Workspace {
             };
             if old_text.trim().is_empty() {
                 self.push_toast(
-                    SharedString::from(i18n::t!("inline.empty_target", "key" => keymap_core::keystroke_label("cmd-i"))),
+                    SharedString::from(i18n::t!("inline.empty_target", "key" => keymap_core::keystroke_label("ctrl-i"))),
                     self.accent(),
                     cx,
                 );
@@ -297,8 +297,8 @@ impl Workspace {
                     .text_size(px(11.))
                     .text_color(accent)
                     .child(SharedString::from(match &state.target {
-                        InlineEditTarget::Editor { .. } => i18n::t!("inline.title", "key" => keymap_core::keystroke_label("cmd-i")),
-                        InlineEditTarget::Terminal => i18n::t!("inline.title_terminal", "key" => keymap_core::keystroke_label("cmd-i")),
+                        InlineEditTarget::Editor { .. } => i18n::t!("inline.title", "key" => keymap_core::keystroke_label("ctrl-i")),
+                        InlineEditTarget::Terminal => i18n::t!("inline.title_terminal", "key" => keymap_core::keystroke_label("ctrl-i")),
                     })),
             )
             .child(

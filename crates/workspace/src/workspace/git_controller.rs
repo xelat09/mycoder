@@ -2114,7 +2114,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        cx.simulate_keystrokes("cmd-c");
+        cx.simulate_keystrokes("ctrl-c");
         cx.run_until_parked();
         let copied = cx
             .read_from_clipboard()
@@ -2148,7 +2148,7 @@ mod tests {
                 cx.notify();
             });
         });
-        cx.simulate_keystrokes("cmd-c");
+        cx.simulate_keystrokes("ctrl-c");
         cx.run_until_parked();
         let partial = cx
             .read_from_clipboard()
@@ -2161,7 +2161,7 @@ mod tests {
             workspace.focus_git_input(window, cx)
         });
         cx.write_to_clipboard(gpui::ClipboardItem::new_string("fix: pasted".to_string()));
-        cx.simulate_keystrokes("cmd-v");
+        cx.simulate_keystrokes("ctrl-v");
         cx.simulate_input(" typed");
         cx.run_until_parked();
         let message = |workspace: &Workspace, cx: &App| {
@@ -2177,7 +2177,7 @@ mod tests {
             assert_eq!(message(workspace, cx), "fix: pasted typed");
         });
         // ⌘Z undoes the typing (at the buffer's undo granularity). It does not undo the paste.
-        cx.simulate_keystrokes("cmd-z");
+        cx.simulate_keystrokes("ctrl-z");
         cx.run_until_parked();
         workspace.update_in(cx, |workspace, _window, cx| {
             let undone = message(workspace, cx);
@@ -2195,7 +2195,7 @@ mod tests {
         });
 
         // ⌘⏎ commits → pre-commit blocks → toast with hook output. The message remains.
-        cx.simulate_keystrokes("cmd-enter");
+        cx.simulate_keystrokes("ctrl-enter");
         cx.run_until_parked();
         workspace.update_in(cx, |workspace, _window, cx| {
             let toasts = workspace.toast_snapshot();

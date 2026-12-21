@@ -643,7 +643,7 @@ impl AgentPanel {
                                         SharedString::from(i18n::t!(
                                             "agent.hint_submit_cmd",
                                             "newline" => keymap_core::keystroke_label("enter"),
-                                            "send" => keymap_core::keystroke_label("cmd-enter"),
+                                            "send" => keymap_core::keystroke_label("ctrl-enter"),
                                         ))
                                     })
                                     .tooltip(Tooltip::text(
@@ -663,7 +663,7 @@ impl AgentPanel {
                                 let run_hint: SharedString = if self.submit_on_enter {
                                     i18n::t!("agent.shell_run_enter", "key" => keymap_core::keystroke_label("enter")).into()
                                 } else {
-                                    i18n::t!("agent.shell_run_cmd", "key" => keymap_core::keystroke_label("cmd-enter")).into()
+                                    i18n::t!("agent.shell_run_cmd", "key" => keymap_core::keystroke_label("ctrl-enter")).into()
                                 };
                                 div()
                                     .id("shell-run-button")
@@ -713,7 +713,7 @@ impl AgentPanel {
                                 let send_hint: SharedString = if self.submit_on_enter {
                                     i18n::t!("agent.send_enter", "key" => keymap_core::keystroke_label("enter")).into()
                                 } else {
-                                    i18n::t!("agent.send_cmd", "key" => keymap_core::keystroke_label("cmd-enter")).into()
+                                    i18n::t!("agent.send_cmd", "key" => keymap_core::keystroke_label("ctrl-enter")).into()
                                 };
                                 div()
                                     .id("send-button")

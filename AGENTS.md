@@ -152,7 +152,7 @@ Dependencies point downward only: a crate may use the rows below it, never above
 - Every visible string is `i18n::t!("area.key")`, with the key in `locales/en.toml`.
 - Colors come from `theme_core` tokens.
 - A palette command is an entry in `CommandRegistry`, `crates/workspace/src/workspace/commands.rs`.
-- Bindings are JSON sections in `keymap_core`. The mac map is the source; the Linux map is derived.
+- Bindings are JSON sections in `keymap_core`; the Linux map is the only source.
 
 **Data and budgets**
 
@@ -166,20 +166,17 @@ Dependencies point downward only: a crate may use the rows below it, never above
 
 Leave these alone:
 
-- Linux-only, yet macOS and Windows branches remain in `paths`, and the mac keymap is the source of
-  the Linux keymap.
+- Linux-only, yet macOS and Windows branches remain in `paths`.
 - The UI is English-only behind a full `t!` layer.
 - `agent-client-protocol` is an unstable API. Its uses are upgraded as a set.
-- A legacy SQLite database is renamed `*.unused-sqlite`, not migrated.
-- Dock badge and keep-awake count state but do nothing. There is no SSH, no WebView and no PDF tab.
+- There is no SSH, no WebView and no PDF tab.
 - There is no changelog file. Release notes are generated from commits.
 - `GPUI_VIEW_RETENTION=0` switches the retained renderer back to upstream-like behavior.
 
 ## Out of scope
 
 `FEATURES.md` lists what will never be built. Do not propose or start: telemetry, a web version,
-real-time co-editing or CRDTs, non-Git SCMs, a commit graph, own models or edit prediction,
-Helix mode, Windows or macOS support.
+real-time co-editing, CRDTs or edit prediction,
 
 ## Done means
 

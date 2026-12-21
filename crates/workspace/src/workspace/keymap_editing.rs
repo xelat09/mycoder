@@ -62,12 +62,9 @@ impl KeymapEditing {
     }
 }
 
-/// The default keymap for this platform (list of sections).
+/// The default keymap (list of sections).
 pub(crate) fn default_sections() -> Vec<KeymapSection> {
-    keymap_core::parse(&keymap_core::default_keymap_json(
-        keymap_core::KeymapPlatform::current(),
-    ))
-    .unwrap_or_default()
+    keymap_core::parse(&keymap_core::default_keymap_json()).unwrap_or_default()
 }
 
 /// Converts a key received while waiting into keymap notation (`cmd-shift-p`). Modifier-only presses yield `None`
@@ -199,11 +196,10 @@ impl Workspace {
             user_keymap::rebind(user, &default_sections(), context, action, keystroke)
         });
         // Even if the key arrives, notify if it is an OS default shortcut (it arrives if removed on the OS side; O27 / H26).
-        let os = keymap_core::os_shortcuts::Os::current();
-        if let Some(name) = keymap_core::os_shortcuts::os_shortcut(os, keystroke) {
+        if let Some(name) = keymap_core::os_shortcuts::os_shortcut(keystroke) {
             let text = i18n::t!(
                 "key.os_bound",
-                "keys" => keymap_core::pretty_keystroke_for(os.keymap_platform(), keystroke),
+                "keys" => keymap_core::keystroke_label(keystroke),
                 "feature" => i18n::t!(&format!("key.os.{name}"))
             );
             let color = self.accent();
@@ -398,11 +394,7 @@ mod tests {
             assert_eq!(row.keys, vec!["ctrl-alt-shift-f9".to_string()], "Unchanged");
 
             // Keys the OS grabs first (O27, H26): still assign them (they arrive if removed on the OS side), but notify.
-            let reserved = match keymap_core::os_shortcuts::Os::current() {
-                keymap_core::os_shortcuts::Os::MacOs => "cmd-ctrl-q",
-                keymap_core::os_shortcuts::Os::Windows => "alt-space",
-                keymap_core::os_shortcuts::Os::Linux => "ctrl-alt-t",
-            };
+            let reserved = "ctrl-alt-t";
             workspace.start_key_capture(
                 "Editor".to_string(),
                 "editor::DuplicateLineDown".to_string(),
@@ -415,11 +407,10 @@ mod tests {
                 .find(|row| row.action == "editor::DuplicateLineDown")
                 .expect("rows");
             assert_eq!(row.keys, vec![reserved.to_string()]);
-            let os = keymap_core::os_shortcuts::Os::current();
-            let name = keymap_core::os_shortcuts::os_shortcut(os, reserved).expect("OS key");
+            let name = keymap_core::os_shortcuts::os_shortcut(reserved).expect("OS key");
             let expected = i18n::t!(
                 "key.os_bound",
-                "keys" => keymap_core::pretty_keystroke_for(os.keymap_platform(), reserved),
+                "keys" => keymap_core::keystroke_label(reserved),
                 "feature" => i18n::t!(&format!("key.os.{name}"))
             );
             assert!(workspace

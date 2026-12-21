@@ -541,7 +541,7 @@ impl Workspace {
             .detach();
     }
 
-    /// Reflect transitions on screen (phase, HEAD if local, news, supervisor bar, Dock badge, integrated wake).
+    /// Reflect transitions on screen (phase, HEAD if local, news, supervisor bar, integrated wake).
     /// Writing to the ledger is the caller's job ([`Self::transition_task_space`] or the transaction registering a Captain proposal
     /// row, R09). Return the snapshot to write to the ledger. `None` for an integration target or out-of-scope.
     pub(crate) fn apply_task_transition(
@@ -575,8 +575,6 @@ impl Workspace {
         );
         // Supervisor bar's ✳ wrap-up is debounced from transitions that affect the queue (P4).
         self.schedule_control_summary(cx);
-        // Dock's needs-attention badge (counts failed Tasks too, O12). Read Workspace, so do this after leaving update.
-        cx.defer(super::dock_badge::refresh_dock_badge);
         if phase == TaskPhase::Integrated {
             self.wake_captain(session_index, cx);
         }

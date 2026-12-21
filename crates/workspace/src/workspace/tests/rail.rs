@@ -65,7 +65,7 @@ fn rail_focus_routes_arrow_keys_to_projects(cx: &mut gpui::TestAppContext) {
         );
 
         // Do not intercept modified keys (⌃⌘↑↓ is handled by the keymap).
-        workspace.on_rail_key_down(&key("ctrl-cmd-down"), window, cx);
+        workspace.on_rail_key_down(&key("ctrl-alt-shift-down"), window, cx);
         assert_eq!(
             workspace.project_sessions.active, 1,
             "Modified keys are not handled here"

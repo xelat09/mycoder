@@ -1,6 +1,6 @@
 # mycoder User Manual
 
-mycoder is a Linux (Wayland/X11) GPUI editor built for working with AI agents. It is built from source; the current version is the `version` field in `Cargo.toml`. Keys below are the effective defaults on this build, derived from `crates/keymap_core/src/keymap_core.rs`: `⌘` is written as `Ctrl`, `⌥` as `Alt`, with the platform substitutions described in §13. The in-app Shortcut Sheet (`Ctrl+K Ctrl+S`) and `crates/keymap_core` are authoritative if anything here disagrees. The Help menu contains Shortcut Sheet, Open Logs Folder and Report a Bug; there is no Help → Manual menu item.
+mycoder is a Linux (Wayland/X11) GPUI editor built for working with AI agents. It is built from source; the current version is the `version` field in `Cargo.toml`. Keys below are the effective defaults on this build, straight from `crates/keymap_core/src/keymap_core.rs` in Linux notation (`Ctrl`, `Alt`, `Shift`, and `Super` for the platform key). The in-app Shortcut Sheet (`Ctrl+K Ctrl+S`) and `crates/keymap_core` are authoritative if anything here disagrees. The Help menu contains Shortcut Sheet, Open Logs Folder and Report a Bug; there is no Help → Manual menu item.
 
 ## Contents
 
@@ -243,7 +243,7 @@ User settings are `~/.config/mycoder/settings.json`; a project's `.mycoder/setti
 | `oneshot_templates`, `commit_message_prompt` | `{}`, empty | Helper-task command templates, AI commit-message instruction |
 | `mcp_servers`, `connectors` | `{}` | MCP servers, claude.ai connector settings |
 | `claude_ai_connectors` | `true` | Load a Claude account's connectors into Claude threads |
-| `confirm_worktree_delete`, `confirm_quit`, `keep_awake` | `true`, `running`, `working` | Worktree-delete dialog, quit confirmation, keep awake while working |
+| `confirm_worktree_delete`, `confirm_quit` | `true`, `running` | Worktree-delete dialog, quit confirmation |
 | `rail` | all `true` | Rail icons: `explorer`, `search`, `git`, `terminal`, `todos`, `threads`, `fleet`, `chat` |
 | `statusbar_hidden` | `[]` | Items hidden by statusbar right-click |
 | `terminal_font_size`, `terminal_font_family`, `terminal_scrollback`, `terminal_cursor`, `terminal_color_scheme` | `12.5`, empty, `10000`, `block`, empty | Terminal font, scrollback, cursor and color scheme |
@@ -315,7 +315,7 @@ These are the effective Linux-build defaults. The in-app Shortcut Sheet (`Ctrl+K
 | `F8` / `F7` | Next diagnostic / next hunk |
 | `PageUp`/`PageDown`, `Ctrl+Up`/`Ctrl+Down`, `Ctrl+Alt+Home`/`Ctrl+Alt+End` | Scrolling |
 
-Explorer (focused): `Ctrl+Z` undo file operation, Escape closes a menu or returns to the editor. Threads tab: `Ctrl+T` new thread, `Ctrl+W` close thread, `Ctrl+F` search transcript. Terminal: `Ctrl+Shift+C/V/A` copy/paste/select all, `Ctrl+Shift+F` find, `Ctrl+Shift+K` clear, `Ctrl+Shift+T/W` new/close tab, `Ctrl+Shift+\` split, `Shift+PageUp/Down` scrollback, `Shift+Enter` newline. Fleet: `Ctrl+N` new Task, `Ctrl+0` Captain, `Ctrl+Shift+1/2/3` cards, `Ctrl+Alt+G` Formation, `Ctrl+Shift+Backspace` or Delete cleanup.
+Explorer (focused): `Ctrl+Z` undo file operation, Escape closes a menu or returns to the editor. Threads tab: `Ctrl+T` new thread, `Ctrl+W` close thread, `Ctrl+F` search transcript. Terminal: `Ctrl+Shift+C/V/A` copy/paste/select all, `Ctrl+Shift+F` find, `Ctrl+Shift+K` clear, `Ctrl+Shift+T/W` new/close tab, `Ctrl+Shift+\` split, `Ctrl+Alt+Shift+\` split down, `Ctrl+=`/`Ctrl+-`/`Ctrl+0` zoom, `Shift+PageUp/Down` scrollback, `Shift+Enter` newline. Fleet: `Ctrl+N` new Task, `Ctrl+0` Captain, `Ctrl+Shift+1/2/3` cards, `Ctrl+Alt+G` Formation, `Ctrl+Shift+Backspace` or Delete cleanup.
 
 ## 14. CLI
 

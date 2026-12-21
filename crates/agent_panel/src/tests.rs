@@ -5996,13 +5996,13 @@ fn cycle_agent_on_a_started_thread_opens_a_new_thread(cx: &mut gpui::TestAppCont
 }
 
 /// ⌃⇧T cycles to the next advertised variant (wrapping), ⌃X M toggles the model menu, and locked
-/// pills are no-ops (opencode CLI conventions, real key dispatch with the non-mac keymap the
-/// Linux/Windows builds actually use). ⌃T stays NewThread (see the keymap_core derivation test).
+/// pills are no-ops (opencode CLI conventions, real key dispatch with the default Linux keymap).
+/// ⌃T stays NewThread (see the keymap_core test).
 #[gpui::test]
 fn model_and_variant_keys_open_the_menus(cx: &mut gpui::TestAppContext) {
     let path = init_test_settings(cx, "agent-selector-keys");
     cx.update(|cx| {
-        let json = keymap_core::default_keymap_json(keymap_core::KeymapPlatform::Windows);
+        let json = keymap_core::default_keymap_json();
         let bindings = keymap_core::load_bindings(&json, cx).expect("the default keymap loads");
         cx.bind_keys(bindings);
     });

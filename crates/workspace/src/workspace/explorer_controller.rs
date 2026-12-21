@@ -2027,7 +2027,7 @@ mod tests {
             workspace.focus_explorer(window, cx);
         });
         draw(cx);
-        cx.simulate_keystrokes("cmd-alt-c");
+        cx.simulate_keystrokes("ctrl-alt-c");
         assert_eq!(clipboard(cx), Some(folder.display().to_string()));
 
         // ② Right after clicking a file (focus has moved to the opened editor), still that file's path.
@@ -2036,13 +2036,13 @@ mod tests {
             workspace.click_explorer_file(file.clone(), 1, window, cx);
         });
         draw(cx);
-        cx.simulate_keystrokes("cmd-alt-c");
+        cx.simulate_keystrokes("ctrl-alt-c");
         assert_eq!(clipboard(cx), Some(file.display().to_string()));
 
         // ③ After typing in the editor, the usual `path:line`.
         cx.simulate_input("x");
         draw(cx);
-        cx.simulate_keystrokes("cmd-alt-c");
+        cx.simulate_keystrokes("ctrl-alt-c");
         assert_eq!(clipboard(cx).as_deref(), Some("a.txt:1"));
 
         let _ = std::fs::remove_dir_all(&root);

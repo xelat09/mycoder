@@ -48,7 +48,7 @@ impl Render for EditorView {
                 SharedString::from(i18n::t!(
                     "editor.table_truncated",
                     "n" => table_preview::MAX_ROWS,
-                    "key" => keymap_core::keystroke_label("cmd-shift-v")
+                    "key" => keymap_core::keystroke_label("ctrl-shift-v")
                 ))
             });
             return div()

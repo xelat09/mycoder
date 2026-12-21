@@ -971,7 +971,7 @@ impl ReviewView {
                                     .text_color(theme.fg2)
                                     .child(SharedString::from(i18n::t!(
                                         "review.draft_hint",
-                                        "save" => keymap_core::keystroke_label("cmd-enter")
+                                        "save" => keymap_core::keystroke_label("ctrl-enter")
                                     ))),
                             )
                             .child(

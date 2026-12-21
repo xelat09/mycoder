@@ -640,11 +640,6 @@ pub struct Settings {
     /// `"never"` = do not ask). Agents and terminals are children of the app, so quitting stops them too.
     /// Interpreted by [`Settings::quit_confirmation`] (unknown values fall back to the default).
     pub confirm_quit: String,
-    /// Whether to keep the computer awake while an agent is working (`"working"` = only while working, default /
-    /// `"off"` = never prevent sleep, O13). This stops only **idle sleep**; the screen can still turn off normally,
-    /// and sleep chosen by the user or from closing a laptop lid is not prevented.
-    /// Interpreted by [`Settings::keep_awake_mode`] (unknown values fall back to preventing sleep).
-    pub keep_awake: String,
     /// UI font family (empty = bundled IBM Plex Sans JP, O27). Unavailable fonts fall back to an OS substitute.
     pub ui_font_family: String,
     /// Code font family (empty = bundled Guguru Sans Code, O27). Default for editor, diffs, paths and terminal.
@@ -753,7 +748,6 @@ impl Default for Settings {
             mcp_servers: BTreeMap::new(),
             confirm_worktree_delete: true,
             confirm_quit: "running".to_string(),
-            keep_awake: "working".to_string(),
             ui_font_family: String::new(),
             code_font_family: String::new(),
             terminal_font_size: 12.5,
@@ -788,16 +782,6 @@ pub enum QuitConfirmation {
     WhenRunning,
     /// Never confirm.
     Never,
-}
-
-/// Whether to prevent sleep while an agent is working (interpretation of `keep_awake`, O13).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeepAwake {
-    /// Prevent idle sleep only while at least one thread is Working.
-    /// Approval/question waits do not count (do not stay awake while waiting for a human reply).
-    WhileWorking,
-    /// Do not prevent sleep (sleep according to OS settings).
-    Off,
 }
 
 /// Auto-save mode (interpretation of `auto_save`, O26).
@@ -867,15 +851,6 @@ impl Settings {
         }
     }
 
-    /// Value of `keep_awake`. **Unknown values fall back to preventing sleep** (a working turn being cut by sleep costs
-    /// more than keeping the machine awake only during work).
-    pub fn keep_awake_mode(&self) -> KeepAwake {
-        match self.keep_awake.as_str() {
-            "off" => KeepAwake::Off,
-            _ => KeepAwake::WhileWorking,
-        }
-    }
-
     /// Value of `confirm_quit`. **Unknown values fall back to confirming** (silently stopping an agent because of a typo
     /// costs more than one extra question).
     pub fn quit_confirmation(&self) -> QuitConfirmation {
@@ -907,7 +882,6 @@ pub const DEFAULT_SETTINGS_JSON: &str = r#"{
   "default_agent": "",
   "confirm_worktree_delete": true,
   "confirm_quit": "running",
-  "keep_awake": "working",
   "ui_font_family": "",
   "code_font_family": "",
   "terminal_font_size": 12.5,
@@ -2204,23 +2178,6 @@ mod tests {
                 SettingsStore::from_json_layers(&[DEFAULT_SETTINGS_JSON, &layer]).expect("merges");
             assert_eq!(store.settings().auto_save_mode(), expected, "{value}");
         }
-    }
-
-    #[test]
-    fn keep_awake_defaults_to_while_working_and_can_be_turned_off() {
-        assert_eq!(
-            SettingsStore::default().settings().keep_awake_mode(),
-            KeepAwake::WhileWorking
-        );
-        let off =
-            SettingsStore::from_json_layers(&[DEFAULT_SETTINGS_JSON, r#"{ "keep_awake": "off" }"#])
-                .expect("merges");
-        assert_eq!(off.settings().keep_awake_mode(), KeepAwake::Off);
-        // A typo must not silently mean "never prevent sleep".
-        let typo =
-            SettingsStore::from_json_layers(&[DEFAULT_SETTINGS_JSON, r#"{ "keep_awake": "of" }"#])
-                .expect("merges");
-        assert_eq!(typo.settings().keep_awake_mode(), KeepAwake::WhileWorking);
     }
 
     #[test]

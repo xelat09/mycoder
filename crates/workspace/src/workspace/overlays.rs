@@ -176,10 +176,7 @@ impl Workspace {
             .map(|(id, entry)| {
                 let mut item = PickerItem::new(id, i18n::t!(entry.label_key));
                 if let Some(key) = display_key_for_action(&rows, entry.action_name) {
-                    item = item.with_detail(keymap_core::pretty_keystroke_for(
-                        keymap_core::KeymapPlatform::current(),
-                        &key,
-                    ));
+                    item = item.with_detail(keymap_core::keystroke_label(&key));
                 }
                 item
             })

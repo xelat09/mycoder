@@ -300,7 +300,7 @@ impl Workspace {
                     .child(i18n::t!("fleet.new_task")),
             )
             .child(div().text_size(px(11.)).text_color(self.theme.fg2).child(
-                i18n::t!("fleet.new_task_hint", "key" => keymap_core::keystroke_label("cmd-0")),
+                i18n::t!("fleet.new_task_hint", "key" => keymap_core::keystroke_label("ctrl-0")),
             ))
             .child(
                 div()
@@ -532,7 +532,7 @@ impl Workspace {
         body = body.child(div().flex().justify_end().gap(px(10.))
             .child(div().id("new-task-cancel").cursor_pointer().text_color(self.theme.fg2).child(i18n::t!("fleet.new_task_cancel"))
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| { cx.stop_propagation(); this.cancel_new_task(window, cx); })))
-            .child(div().id("new-task-submit").cursor_pointer().text_color(self.theme.fg0).child(i18n::t!("fleet.new_task_start", "key" => keymap_core::keystroke_label("cmd-enter")))
+            .child(div().id("new-task-submit").cursor_pointer().text_color(self.theme.fg0).child(i18n::t!("fleet.new_task_start", "key" => keymap_core::keystroke_label("ctrl-enter")))
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| { cx.stop_propagation(); this.submit_new_task(cx) }))));
         // Clicking outside the input (padding, labels) also returns focus to the input (buttons
         // exclude themselves with stop_propagation). The backdrop uses `occlude` to block clicks,

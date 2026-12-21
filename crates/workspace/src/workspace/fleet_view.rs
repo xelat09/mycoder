@@ -1465,7 +1465,7 @@ impl Workspace {
                     .child("⚑")
                     .child(SharedString::from(i18n::t!("fleet.formation")))
                     .tooltip(Tooltip::text(
-                        i18n::t!("fleet.formation_tip", "key" => keymap_core::keystroke_label("cmd-shift-g")),
+                        i18n::t!("fleet.formation_tip", "key" => keymap_core::keystroke_label("ctrl-alt-g")),
                         theme.clone(),
                     ))
                     .on_mouse_down(

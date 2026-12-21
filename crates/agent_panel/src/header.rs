@@ -127,7 +127,7 @@ impl AgentPanel {
                     .hover(|style| style.text_color(theme.fg0).bg(theme.bg1))
                     .child("＋")
                     .tooltip(Tooltip::text(
-                        i18n::t!("agent.new_thread_tip", "key" => keymap_core::keystroke_label("cmd-shift-a")),
+                        i18n::t!("agent.new_thread_tip", "key" => keymap_core::keystroke_label("ctrl-shift-a")),
                         theme.clone(),
                     ))
                     .on_mouse_down(
@@ -402,7 +402,7 @@ impl AgentPanel {
                                             })
                                             .child("×")
                                             .tooltip(Tooltip::text(
-                                                i18n::t!("agent.close_thread_tip", "key" => keymap_core::keystroke_label("cmd-w")),
+                                                i18n::t!("agent.close_thread_tip", "key" => keymap_core::keystroke_label("ctrl-w")),
                                                 theme.clone(),
                                             ))
                                             .on_mouse_down(
@@ -567,7 +567,7 @@ impl AgentPanel {
                         .hover(|style| style.text_color(theme.fg0).bg(theme.bg2))
                         .child("×")
                         .tooltip(Tooltip::text(
-                            i18n::t!("agent.close_thread_tip", "key" => keymap_core::keystroke_label("cmd-w")),
+                            i18n::t!("agent.close_thread_tip", "key" => keymap_core::keystroke_label("ctrl-w")),
                             theme.clone(),
                         ))
                         .on_mouse_down(
@@ -683,7 +683,7 @@ impl AgentPanel {
                     .group_hover("agent-fullscreen", |style| style.text_color(theme.fg0)),
             )
             .tooltip(Tooltip::text(
-                i18n::t!("agent.full_screen_tip", "key" => keymap_core::keystroke_label("cmd-shift-enter")),
+                i18n::t!("agent.full_screen_tip", "key" => keymap_core::keystroke_label("ctrl-shift-enter")),
                 theme.clone(),
             ))
             .on_mouse_down(

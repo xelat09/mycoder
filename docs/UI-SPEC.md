@@ -2,7 +2,7 @@
 
 This is the contract the implementation must satisfy. It is deliberately short: the live sources of truth are in code.
 
-- Defaults, contexts and key precedence: `crates/keymap_core/src/keymap_core.rs` (mac source `DEFAULT_KEYMAP_JSON`; the effective map on this build is `default_keymap_json(KeymapPlatform::current())`) and `crates/keymap_core/src/os_shortcuts.rs`.
+- Defaults, contexts and key precedence: `crates/keymap_core/src/keymap_core.rs` (the Linux map `DEFAULT_KEYMAP_JSON`, loaded as `default_keymap_json()`) and `crates/keymap_core/src/os_shortcuts.rs`.
 - Color tokens and palettes: `crates/theme_core/src/theme_core.rs`.
 - Setting names, defaults and merge rules: `crates/settings_core/src/settings_core.rs`; settings pages and layout: `crates/settings/src/`.
 - Visible strings: `locales/en.toml` (the only bundled locale; every label goes through `t!`).
@@ -135,7 +135,7 @@ Agent status is carried by surfaces and lines, not hue:
 ## 4. Key policy
 
 - Bindings are JSON sections with context predicates in `crates/keymap_core/src/keymap_core.rs`.
-- The mac map is the source from which the effective non-mac map is mechanically derived; a replacement table handles collisions and VSCode conventions.
+- The Linux map (`DEFAULT_KEYMAP_JSON`) is the only source; the terminal passthrough is the only load-time adjustment.
 - Control-character chords are cancelled only inside the Terminal context.
 - gpui resolves a contextless binding at the depth of the deepest context and, at equal depth, the binding added later wins: the Terminal section is last, and scroll keys live in their surface contexts rather than globally.
 - The in-app Shortcut Sheet shows the currently effective bindings (defaults overlaid with `keymap.json`) and is the user-facing source of truth; this document does not duplicate the binding list.

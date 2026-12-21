@@ -479,7 +479,7 @@ mod tests {
             });
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.simulate_keystrokes("alt-cmd-k");
+        cx.simulate_keystrokes("ctrl-alt-k");
         cx.run_until_parked();
         let first = "docs/PLAN.md:2-3\n```markdown\n## Steps\n1. Build\n```\n";
         workspace.update_in(cx, |workspace, window, cx| {

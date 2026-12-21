@@ -712,7 +712,7 @@ impl Workspace {
             .text_size(px(12.))
             .child(inner)
             .tooltip(Tooltip::text(
-                i18n::t!("git.switcher_tip", "key" => keymap_core::keystroke_label("cmd-o")),
+                i18n::t!("git.switcher_tip", "key" => keymap_core::keystroke_label("ctrl-o")),
                 theme.clone(),
             ))
             .on_mouse_down(
@@ -958,7 +958,7 @@ impl Workspace {
                                         .hover(|style| style.text_color(theme.fg0).bg(theme.bg2))
                                         .child("×")
                                         .tooltip(Tooltip::text(
-                                            i18n::t!("tabs.close_tip", "key" => keymap_core::keystroke_label("cmd-w")),
+                                            i18n::t!("tabs.close_tip", "key" => keymap_core::keystroke_label("ctrl-w")),
                                             theme.clone(),
                                         ))
                                         // Don't let an × click propagate to tab switching.
@@ -988,7 +988,7 @@ impl Workspace {
                                                 .text_color(theme.fg2),
                                         )
                                         .tooltip(Tooltip::text(
-                                            i18n::t!("tabs.unpin_tip", "key" => keymap_core::keystroke_label("cmd-k shift-enter")),
+                                            i18n::t!("tabs.unpin_tip", "key" => keymap_core::keystroke_label("ctrl-k shift-enter")),
                                             theme.clone(),
                                         ))
                                         .on_mouse_down(
@@ -1419,7 +1419,7 @@ impl Workspace {
                                     .hover(|style| style.text_color(theme.fg0).bg(theme.bg2))
                                     .child("×")
                                     .tooltip(Tooltip::text(
-                                        i18n::t!("tabs.close_split_tip", "key" => keymap_core::keystroke_label("cmd-\\")),
+                                        i18n::t!("tabs.close_split_tip", "key" => keymap_core::keystroke_label("ctrl-\\")),
                                         theme.clone(),
                                     ))
                                     .on_mouse_down(
@@ -1478,7 +1478,7 @@ impl Workspace {
                 )
                 .child(div().text_size(px(10.5)).child(label))
                 .tooltip(Tooltip::text(
-                    i18n::t!("breadcrumb.md_preview_tip", "key" => keymap_core::keystroke_label("cmd-shift-v")),
+                    i18n::t!("breadcrumb.md_preview_tip", "key" => keymap_core::keystroke_label("ctrl-shift-v")),
                     theme.clone(),
                 ))
                 .on_mouse_down(
@@ -1520,7 +1520,7 @@ impl Workspace {
                     .tooltip(Tooltip::text(
                         i18n::t!(
                             "breadcrumb.md_side_preview_tip",
-                            "key" => keymap_core::keystroke_label_in("Editor", "cmd-k v")
+                            "key" => keymap_core::keystroke_label("ctrl-k v")
                         ),
                         theme.clone(),
                     ))
@@ -1684,7 +1684,7 @@ impl Workspace {
                     .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
                     .child(if show_replace { "▾" } else { "▸" })
                     .tooltip(Tooltip::text(
-                        i18n::t!("search.toggle_replace", "key" => keymap_core::keystroke_label("cmd-alt-f")),
+                        i18n::t!("search.toggle_replace", "key" => keymap_core::keystroke_label("ctrl-h")),
                         theme.clone(),
                     ))
                     .on_mouse_down(
@@ -1826,7 +1826,7 @@ impl Workspace {
                     action_button(
                         "bsearch-replace-all",
                         i18n::t!("search.replace_all"),
-                        SharedString::from(i18n::t!("search.replace_all_tip", "key" => keymap_core::keystroke_label("cmd-enter"))),
+                        SharedString::from(i18n::t!("search.replace_all_tip", "key" => keymap_core::keystroke_label("ctrl-enter"))),
                     )
                     .on_mouse_down(
                         MouseButton::Left,
@@ -2147,19 +2147,19 @@ impl Workspace {
                         // 2026-08-22). The notation branch is centralized in keymap_core, so just
                         // pass through here (§D4).
                         .child(hint(
-                            keymap_core::keystroke_label("cmd-o"),
+                            keymap_core::keystroke_label("ctrl-o"),
                             i18n::t!("welcome.open_project"),
                         ))
                         .child(hint(
-                            keymap_core::keystroke_label("cmd-p"),
+                            keymap_core::keystroke_label("ctrl-p"),
                             i18n::t!("welcome.open_file"),
                         ))
                         .child(hint(
-                            keymap_core::keystroke_label("cmd-shift-a"),
+                            keymap_core::keystroke_label("ctrl-shift-a"),
                             i18n::t!("welcome.new_thread"),
                         ))
                         .child(hint(
-                            keymap_core::keystroke_label("cmd-shift-p"),
+                            keymap_core::keystroke_label("ctrl-shift-p"),
                             i18n::t!("welcome.palette"),
                         )),
                 )
@@ -2468,7 +2468,7 @@ impl Workspace {
                                 .flex_none()
                                 .text_color(if terminal_open { theme.fg0 } else { theme.fg2 }),
                         )
-                        .tooltip(Tooltip::text(i18n::t!("rail.terminal", "key" => keymap_core::keystroke_label("cmd-j")), theme.clone()))
+                        .tooltip(Tooltip::text(i18n::t!("rail.terminal", "key" => keymap_core::keystroke_label("ctrl-j")), theme.clone()))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|this, _, window, cx| {
@@ -2551,7 +2551,7 @@ impl Workspace {
                         .tooltip(Tooltip::text(
                             i18n::t!(
                                 "tools.tip_launcher",
-                                "key" => keymap_core::keystroke_label("cmd-'")
+                                "key" => keymap_core::keystroke_label("ctrl-'")
                             ),
                             theme.clone(),
                         ))

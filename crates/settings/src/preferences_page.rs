@@ -216,25 +216,6 @@ impl SettingsView {
                 &settings.confirm_quit,
                 cx,
             ))
-            // Prevent sleep while an agent is working (O13). Value is `keep_awake` in settings.json.
-            // Only show on OSes with a way to do this (mac's caffeinate / Windows'
-            // SetThreadExecutionState).
-            .when(
-                cfg!(any(target_os = "macos", target_os = "windows")),
-                |group| {
-                    group.child(self.segmented_row_with(
-                        "keep_awake",
-                        i18n::t!("settings.pref_keep_awake"),
-                        None,
-                        &[
-                            ("working", i18n::t!("settings.keep_awake_working")),
-                            ("off", i18n::t!("settings.keep_awake_off")),
-                        ],
-                        &settings.keep_awake,
-                        cx,
-                    ))
-                },
-            )
             .child(self.segmented_row(
                 "work_tabs_position",
                 i18n::t!("settings.pref_tabs_position"),

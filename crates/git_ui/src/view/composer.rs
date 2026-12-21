@@ -158,7 +158,7 @@ pub(super) fn commit_box(panel: &mut GitPanel, cx: &mut Context<GitPanel>) -> An
     let message_history = panel.message_history.clone();
     let placeholder = i18n::t!(
         "git.message_placeholder",
-        "key" => keymap_core::keystroke_label("cmd-enter")
+        "key" => keymap_core::keystroke_label("ctrl-enter")
     );
 
     let editor_box = div()

@@ -2,9 +2,9 @@ use super::helpers::*;
 use crate::workspace::*;
 
 /// F0.5 entry: the titlebar's `Editor | Fleet` segment uses the same single path as ⌘⇧M (`ToggleFleet`)
-/// to switch surfaces and **counts action-needed items even while in Editor** (the badge's raw input).
+/// to switch surfaces and **counts action-needed items even while in Editor** (the attention count's raw input).
 #[gpui::test]
-fn mode_switch_and_attention_badge_share_one_seam(cx: &mut gpui::TestAppContext) {
+fn mode_switch_and_attention_count_share_one_seam(cx: &mut gpui::TestAppContext) {
     let root = std::env::temp_dir().join(format!(
         "mycoder_mode_switch_{}_{}",
         std::process::id(),
@@ -26,13 +26,13 @@ fn mode_switch_and_attention_badge_share_one_seam(cx: &mut gpui::TestAppContext)
         }
         // In quiet mode (zero action-needed), show no badge = count is 0.
         assert!(!workspace.chrome.fleet_mode);
-        assert_eq!(workspace.attention_badge_count(cx), 0);
+        assert_eq!(workspace.attention_totals(cx).waiting, 0);
 
         // Failed Tasks are counted even while in Editor (so "things needing judgment are visible").
         // IntegrationSpace is out of scope, so treat it as a Task before setting the phase.
         workspace.project_sessions.projects[0].task_space.kind = SpaceKind::Task;
         workspace.project_sessions.projects[0].task_space.phase = TaskPhase::Failed;
-        assert_eq!(workspace.attention_badge_count(cx), 1);
+        assert_eq!(workspace.attention_totals(cx).waiting, 1);
 
         // Both a segment click and the key (⌘⇧M) go through this single path.
         workspace.toggle_fleet_mode(&ToggleFleet, window, cx);

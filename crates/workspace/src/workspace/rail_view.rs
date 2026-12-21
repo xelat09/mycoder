@@ -264,7 +264,7 @@ impl Workspace {
                             .border_color(theme.fg2)
                             .bg(theme.bg2)
                     })
-                    .tooltip(Tooltip::text(i18n::t!("rail.add_tip", "key" => keymap_core::keystroke_label("cmd-o")), theme.clone()))
+                    .tooltip(Tooltip::text(i18n::t!("rail.add_tip", "key" => keymap_core::keystroke_label("ctrl-o")), theme.clone()))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, window, cx| this.open_launcher(window, cx)),
@@ -361,7 +361,7 @@ impl Workspace {
                     self.rail_icon(
                         "rail-search",
                         "icons/search.svg",
-                        i18n::t!("rail.search", "key" => keymap_core::keystroke_label("cmd-shift-f")),
+                        i18n::t!("rail.search", "key" => keymap_core::keystroke_label("ctrl-shift-f")),
                         if self.active_session().search_panel.is_some() {
                             accent
                         } else {
@@ -478,7 +478,7 @@ impl Workspace {
                     self.rail_icon(
                         "rail-terminal",
                         "icons/square-terminal.svg",
-                        i18n::t!("rail.terminal", "key" => keymap_core::keystroke_label("cmd-j")),
+                        i18n::t!("rail.terminal", "key" => keymap_core::keystroke_label("ctrl-j")),
                         // In fleet mode, light up when the lower tab is Terminal (in solo mode, toggles the bottom dock).
                         if if self.chrome.fleet_mode {
                             self.chrome.fleet_bottom_view == FleetBottomView::Terminal

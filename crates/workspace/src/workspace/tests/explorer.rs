@@ -72,7 +72,7 @@ fn explorer_cmd_z_undoes_file_operations_only_with_explorer_focus(cx: &mut gpui:
     );
     draw(cx);
     assert!(project.join("b.txt").exists() && !project.join("a.txt").exists());
-    cx.simulate_keystrokes("cmd-z");
+    cx.simulate_keystrokes("ctrl-z");
     assert!(
         project.join("a.txt").exists() && !project.join("b.txt").exists(),
         "⌘Z with explorer focus undoes the rename"
@@ -89,7 +89,7 @@ fn explorer_cmd_z_undoes_file_operations_only_with_explorer_focus(cx: &mut gpui:
     );
     draw(cx);
     assert!(project.join("c.txt").exists());
-    cx.simulate_keystrokes("cmd-z");
+    cx.simulate_keystrokes("ctrl-z");
     assert!(
         project.join("c.txt").exists(),
         "⌘Z with editor focus is the editor's undo (does not delete the file)"
@@ -98,7 +98,7 @@ fn explorer_cmd_z_undoes_file_operations_only_with_explorer_focus(cx: &mut gpui:
         workspace.focus_explorer(window, cx);
     });
     draw(cx);
-    cx.simulate_keystrokes("cmd-z");
+    cx.simulate_keystrokes("ctrl-z");
     assert!(
         !project.join("c.txt").exists(),
         "Back in the explorer, ⌘Z undoes the creation"

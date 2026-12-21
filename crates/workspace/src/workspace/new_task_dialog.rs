@@ -581,7 +581,7 @@ mod tests {
         .expect("can write");
         let settings_path = root.join("settings.json");
         let every = serde_json::json!({
-            "onboarded": true,
+
             "agent_prewarm": false,
             "enabled_agents": acp_client::AGENTS.iter().map(|agent| agent.id).collect::<Vec<_>>(),
         });

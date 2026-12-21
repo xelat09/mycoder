@@ -125,6 +125,7 @@ impl AgentPanel {
         });
         if matches!(thread.entries.last(), Some(Entry::User(_))) {
             thread.entries.pop();
+            thread.persisted_entries = thread.persisted_entries.min(thread.entries.len());
         }
         if let Some(prompt) = last_prompt {
             self.send_prompt_entry(thread_index, prompt, None, cx);
@@ -645,7 +646,7 @@ impl AgentPanel {
                 // so align via config before the first prompt instead of `set_mode`. Chat threads are
                 // excluded: their preferences carry no mode and a remembered build/plan is not
                 // forwarded (`chat_session_preferences`).
-                if thread.agent.as_ref() == "OpenCode" && thread.chat.is_none() {
+                if acp_client::chat_profile(&thread.agent).mode_is_config && thread.chat.is_none() {
                     let chosen_mode = thread.permission_mode.to_string();
                     if !chosen_mode.is_empty() {
                         let value = chosen_mode;
@@ -671,7 +672,7 @@ impl AgentPanel {
                     preset: acp_client::preset::SessionPreset::default(),
                     // Receive replayed history only right after opening a past conversation on the agent side (O15).
                     replay_history: thread.replay_pending,
-                    // The connection's key is loaded from the keychain, then attached in the background below.
+                    // The endpoint configuration is attached below (keys come from the CLI's own environment/login).
                     connection: None,
                 }
             })
@@ -693,35 +694,21 @@ impl AgentPanel {
         // Chat threads build sessions differently (preset, chat permission mode, connector switches).
         let preferences = self.chat_session_preferences(thread_index, preferences, cx);
         // Seat threads override permission mode and MCP according to seat rules (FLEET §5.8).
-        let preferences = self.seat_session_preferences(thread_index, preferences, cx);
+        let mut preferences = self.seat_session_preferences(thread_index, preferences, cx);
         let (command_tx, prompt_rx) = mpsc::unbounded::<SessionCommand>();
         let (event_tx, mut event_rx) = mpsc::unbounded::<AgentEvent>();
         let error_tx = event_tx.clone();
-        // The connection's key is in the keychain. Check its presence here **without reading its contents** (so no permission dialog)
-        // — if absent, do not launch: prewarm stays silent, a send reports the reason. Read the contents in the background below
-        // (so the permission dialog does not block the UI).
-        let secrets = connection.is_some().then(|| settings::secret_store(cx));
-        let missing_key = connection.as_ref().map(|(connection, _)| {
-            i18n::t!(
-                "agent.connection_refused",
-                "connection" => &connection.name,
-                "reason" => settings::refusal_text(acp_client::connections::Refusal::MissingKey)
-            )
-        });
-        if let (Some((connection, _)), Some(secrets)) = (&connection, &secrets) {
-            if connection.needs_key() {
-                match secrets.contains(&connection.id) {
-                    Ok(true) => {}
-                    Ok(false) => return Err(missing_key.clone().unwrap_or_default()),
-                    Err(error) => {
-                        return Err(i18n::t!(
-                            "agent.connection_key_unreadable",
-                            "connection" => &connection.name,
-                            "reason" => format!("{error:#}")
-                        ))
-                    }
-                }
-            }
+        // Attach the connection's endpoint configuration. Keys are not mycoder's to handle: the
+        // agent CLI reads them from its own environment/login.
+        if let Some((connection, harness)) = &connection {
+            let launch = harness.launch(connection).map_err(|refusal| {
+                i18n::t!(
+                    "agent.connection_refused",
+                    "connection" => &connection.name,
+                    "reason" => settings::refusal_text(refusal)
+                )
+            })?;
+            preferences.connection = Some(launch);
         }
         self.login_fingerprints.insert(usage_key.clone(), login);
         cx.default_global::<AgentStock>()
@@ -733,30 +720,6 @@ impl AgentPanel {
 
         cx.background_executor()
             .spawn(async move {
-                let mut preferences = preferences;
-                if let (Some((connection, harness)), Some(secrets)) = (connection, secrets) {
-                    let key = match secrets.get(&connection.id) {
-                        Ok(key) => key,
-                        Err(error) => {
-                            let message = i18n::t!(
-                                "agent.connection_key_unreadable",
-                                "connection" => &connection.name,
-                                "reason" => format!("{error:#}")
-                            );
-                            error_tx.unbounded_send(AgentEvent::Failed(message)).ok();
-                            return;
-                        }
-                    };
-                    match harness.launch(&connection, key.as_deref()) {
-                        Ok(launch) => preferences.connection = Some(launch),
-                        Err(_) => {
-                            error_tx
-                                .unbounded_send(AgentEvent::Failed(missing_key.unwrap_or_default()))
-                                .ok();
-                            return;
-                        }
-                    }
-                }
                 let command = match (command, deploying) {
                     (Some(command), _) => command,
                     (None, Some(deploying)) => {

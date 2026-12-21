@@ -117,7 +117,7 @@ mod tests {
     fn row_density_follows_the_setting(cx: &mut gpui::TestAppContext) {
         let path =
             std::env::temp_dir().join(format!("mycoder_density_{}.json", std::process::id()));
-        std::fs::write(&path, r#"{"onboarded":true,"density":"cozy"}"#).unwrap();
+        std::fs::write(&path, r#"{"density":"cozy"}"#).unwrap();
         cx.update(|cx| {
             settings::init(Some(path.clone()), None, cx);
             install_font_settings(cx);
@@ -164,11 +164,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let settings_path = root.join("settings.json");
-        std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .unwrap();
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
         let (workspace, cx) = cx.add_window_view(|_window, cx| {
             Workspace::new(vec![root.clone()], Theme::dark(), None, cx)

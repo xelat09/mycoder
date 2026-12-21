@@ -294,8 +294,9 @@ impl AgentPanel {
 }
 
 impl AgentPanel {
-    /// Roll back to a checkpoint (write the blob's pre-change content back to disk, M12-2).
-    /// Writes run in the background (Host is not allowed on the UI thread). The watcher auto-reloads open buffers.
+    /// Roll back to a checkpoint (write the blob's pre-change content back to disk, M12-2), using
+    /// the same per-file restore as the checkpoint card. Writes run in the background (Host is not
+    /// allowed on the UI thread). The watcher auto-reloads open buffers.
     pub(crate) fn restore_checkpoint(&mut self, checkpoint_id: i64, cx: &mut Context<Self>) {
         let Some(storage) = self.storage.clone() else {
             return;
@@ -311,21 +312,12 @@ impl AgentPanel {
                     let files = storage.load_checkpoint(checkpoint_id, &blobs)?;
                     let mut restored = 0usize;
                     for (path, content) in files {
-                        match content {
-                            Some(content) => {
-                                host.write_file(
-                                    &path,
-                                    content.as_bytes(),
-                                    host::WriteCondition::Any,
-                                )?;
-                                restored += 1;
-                            }
-                            None => {
-                                // Did not exist at checkpoint time = delete on rollback (local only).
-                                let _ = std::fs::remove_file(&path);
-                                restored += 1;
-                            }
-                        }
+                        crate::checkpoint_card::restore_checkpoint_file(
+                            host.as_ref(),
+                            &path,
+                            content.as_deref(),
+                        )?;
+                        restored += 1;
                     }
                     Ok::<usize, anyhow::Error>(restored)
                 })

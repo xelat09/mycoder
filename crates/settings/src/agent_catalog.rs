@@ -125,7 +125,7 @@ pub fn resolve_default_agent(
     let is_preset = |agent: &acp_client::Agent| {
         agent
             .builtin()
-            .is_some_and(|kind| kind.id == PRESET_AGENT_ID)
+            .is_some_and(|kind| kind.capabilities().preset)
     };
     if let Some(chosen) = catalog.by_label(&settings.default_agent) {
         if enabled(&chosen) {

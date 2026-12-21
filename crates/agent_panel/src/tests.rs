@@ -8,7 +8,7 @@ fn oneshot_template_override_wins_for_the_default_agent(cx: &mut gpui::TestAppCo
     ));
     std::fs::write(
             &path,
-            r#"{"onboarded":true,"agent_prewarm":false,"default_agent":"OpenCode","enabled_agents":["opencode"],"oneshot_templates":{"opencode":"opencode run --model fast \"{prompt}\" < {excerpt}"}}"#,
+            r#"{"agent_prewarm":false,"default_agent":"OpenCode","enabled_agents":["opencode"],"oneshot_templates":{"opencode":"opencode run --model fast \"{prompt}\" < {excerpt}"}}"#,
         )
         .expect("seed settings");
     cx.update(|cx| settings::init(Some(path.clone()), None, cx));
@@ -835,7 +835,7 @@ fn transcript_focus_dispatches_copy_to_panel(cx: &mut gpui::TestAppContext) {
         std::process::id(),
         now_unix_ms()
     ));
-    std::fs::write(&settings_path, r#"{"onboarded":true}"#).unwrap();
+    std::fs::write(&settings_path, r#"{}"#).unwrap();
     cx.update(|cx| settings::init(Some(settings_path.clone()), None, cx));
 
     // The normal startup transcript is empty (demo seeds removed, 2026-08-17), so the test pushes the body to copy itself
@@ -1193,11 +1193,7 @@ fn send_user_prompt_to_reaches_a_background_thread_without_switching(
         std::process::id(),
         now_unix_ms()
     ));
-    std::fs::write(
-        &settings_path,
-        r#"{"onboarded":true,"agent_prewarm":false}"#,
-    )
-    .unwrap();
+    std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
     cx.update(|cx| settings::init(Some(settings_path.clone()), None, cx));
     let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new(Theme::dark(), cx));
     panel.update(cx, |panel, cx| {
@@ -1267,10 +1263,10 @@ fn running_thread_with_queue<'a>(
         now_unix_ms()
     ));
     std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false,"agent_auto_name":false,"tier2_summaries":false}"#,
-        )
-        .expect("can write test settings");
+        &settings_path,
+        r#"{"agent_prewarm":false,"agent_auto_name":false,"tier2_summaries":false}"#,
+    )
+    .expect("can write test settings");
     cx.update(|cx| settings::init(Some(settings_path.clone()), None, cx));
     let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new(Theme::dark(), cx));
     let (command_tx, command_rx) = mpsc::unbounded::<SessionCommand>();
@@ -2311,107 +2307,6 @@ fn switching_to_bypass_flushes_pending_permission(cx: &mut gpui::TestAppContext)
     let _ = std::fs::remove_file(settings_path);
 }
 
-/// Play the completion sound only "when this panel is not visible". `window_active` is updated only in render,
-/// so **undrawn panels keep a stale value** and looking only at it would keep the panel silent forever
-/// (the cause of the 2026-09-18 "no completion sound with Codex" bug. Fleet's extra agents, Task cells, and
-/// hidden chat surfaces are not drawn even when the window is active).
-#[gpui::test]
-fn the_done_sound_rings_for_a_panel_that_is_not_on_screen(cx: &mut gpui::TestAppContext) {
-    let settings_path = init_test_settings(cx, "done-sound");
-    let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new(Theme::dark(), cx));
-    panel.update(cx, |panel, _cx| {
-        let active = panel.active;
-        // Finished right in front of the user = no sound (window active and recently drawn).
-        panel.window_active = true;
-        panel.last_rendered_at = Some(std::time::Instant::now());
-        assert!(
-            !panel.wants_done_sound(active),
-            "no sound for completion on the visible screen"
-        );
-
-        // Moved to another app = play (the original purpose).
-        panel.window_active = false;
-        assert!(
-            panel.wants_done_sound(active),
-            "sounds for completion while in another app"
-        );
-
-        // Window is active but **this panel is not drawn** = unseen, so play.
-        // When drawing stops, `window_active` is not updated and stays `true`.
-        panel.window_active = true;
-        panel.last_rendered_at = None;
-        assert!(
-            panel.wants_done_sound(active),
-            "sounds for completion in an off-screen panel (not fooled by stale window_active)"
-        );
-
-        panel.threads[active].muted = true;
-        assert!(
-            !panel.wants_done_sound(active),
-            "no sound for muted threads"
-        );
-    });
-    let _ = std::fs::remove_file(settings_path);
-}
-
-/// Play the waiting-input sound only "when it could go unnoticed". Playing it for the viewed thread would mean
-/// being showered with sound while the approval card is right in front of you (P2: "no sound for what you are watching").
-#[gpui::test]
-fn the_waiting_sound_only_rings_for_a_thread_you_cannot_see(cx: &mut gpui::TestAppContext) {
-    let settings_path = init_test_settings(cx, "waiting-sound");
-    let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new(Theme::dark(), cx));
-    panel.update(cx, |panel, cx| {
-        let (respond, _rx) = mpsc::unbounded();
-        let active = panel.active;
-        panel.threads[active].pending_permission = Some(PendingPermission {
-            remote_id: "waiting-sound".into(),
-            title: "Bash".into(),
-            diffs: vec![],
-            raw_input: None,
-            options: vec![],
-            respond,
-            since: std::time::Instant::now(),
-            chat_grantable: Vec::new(),
-        });
-        // "Visible" = window active + recently drawn + that thread is selected.
-        panel.window_active = true;
-        panel.last_rendered_at = Some(std::time::Instant::now());
-        assert!(
-            !panel.wants_waiting_sound(active),
-            "no sound for a thread blocked right in front of the user"
-        );
-
-        panel.window_active = false;
-        assert!(
-            panel.wants_waiting_sound(active),
-            "sound when blocked while in another app"
-        );
-
-        // Viewing another thread in the same window also goes unnoticed (this is why the condition is broader than the completion sound).
-        panel.window_active = true;
-        panel.new_thread(cx);
-        assert_ne!(panel.active, active, "moved to a new tab");
-        assert!(
-            panel.wants_waiting_sound(active),
-            "sound when blocked in a background tab"
-        );
-
-        panel.threads[active].muted = true;
-        assert!(
-            !panel.wants_waiting_sound(active),
-            "no sound for muted threads"
-        );
-        panel.threads[active].muted = false;
-
-        panel.threads[active].pending_permission = None;
-        assert!(
-            !panel.wants_waiting_sound(active),
-            "no sound if not blocked (passed through by auto-allow)"
-        );
-    });
-    let _ = std::fs::remove_file(settings_path);
-}
-
 fn elicitation_choice(value: &str) -> acp_client::ElicitationChoice {
     acp_client::ElicitationChoice {
         value: value.to_string(),
@@ -2541,7 +2436,7 @@ fn a_new_thread_can_start_on_a_chosen_agent(cx: &mut gpui::TestAppContext) {
         std::process::id(),
         now_unix_ms()
     ));
-    std::fs::write(&path, r#"{"onboarded":true,"agent_prewarm":false}"#).unwrap();
+    std::fs::write(&path, r#"{"agent_prewarm":false}"#).unwrap();
     cx.update(|cx| settings::init(Some(path.clone()), None, cx));
     let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new(Theme::dark(), cx));
     panel.update(cx, |panel, cx| {
@@ -2842,7 +2737,7 @@ fn init_test_settings(cx: &mut gpui::TestAppContext, label: &str) -> PathBuf {
         std::process::id(),
         now_unix_ms()
     ));
-    std::fs::write(&path, r#"{"onboarded":true}"#).unwrap();
+    std::fs::write(&path, r#"{}"#).unwrap();
     cx.update(|cx| settings::init(Some(path.clone()), None, cx));
     path
 }
@@ -2962,7 +2857,7 @@ fn the_model_stock_is_split_by_connection(cx: &mut gpui::TestAppContext) {
     ));
     std::fs::write(
         &path,
-        r#"{"onboarded":true,"default_agent":"Claude Code","enabled_agents":["claude"],
+        r#"{"default_agent":"Claude Code","enabled_agents":["claude"],
                 "connections":{"glm":{"name":"GLM","preset":"zai-coding-plan",
                 "protocol":"anthropic","base_url":"https://api.z.ai/api/anthropic"}}}"#,
     )
@@ -3062,7 +2957,7 @@ fn the_model_menu_follows_the_connection(cx: &mut gpui::TestAppContext) {
     ));
     std::fs::write(
         &path,
-        r#"{"onboarded":true,"agent_prewarm":false,"default_agent":"Claude Code","enabled_agents":["claude"],
+        r#"{"agent_prewarm":false,"default_agent":"Claude Code","enabled_agents":["claude"],
                 "connections":{"glm":{"name":"GLM",
                 "preset":"zai-coding-plan","protocol":"anthropic",
                 "base_url":"https://api.z.ai/api/anthropic"}}}"#,
@@ -3229,7 +3124,7 @@ fn a_turn_that_ends_off_screen_stays_unread_even_on_the_open_tab(cx: &mut gpui::
     let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new(Theme::dark(), cx));
     panel.update(cx, |panel, cx| {
         let active = panel.active;
-        panel.threads[active].muted = true; // do not play the completion sound
+        panel.threads[active].muted = true;
         let end_turn = |panel: &mut AgentPanel, cx: &mut Context<AgentPanel>| {
             panel.threads[active].running = true;
             panel.on_event(
@@ -3628,7 +3523,7 @@ fn turning_an_agent_on_prewarms_the_visible_thread(cx: &mut gpui::TestAppContext
     ));
     std::fs::write(
         &path,
-        r#"{"onboarded":true,"default_agent":"DeepSeek Harness","enabled_agents":[],
+        r#"{"default_agent":"DeepSeek Harness","enabled_agents":[],
                 "agent_servers":{"dsh":{"name":"DeepSeek Harness",
                                         "command":"definitely-not-dsh-acp","args":["--stdio"]}}}"#,
     )
@@ -3986,7 +3881,7 @@ fn remembered_options_ride_on_the_next_thread(cx: &mut gpui::TestAppContext) {
     ));
     std::fs::write(
         &path,
-        r#"{"onboarded":true,"agent_prewarm":false,
+        r#"{"agent_prewarm":false,
                 "agent_config_defaults":{"opencode":{"model":"opus","fast":"true"}}}"#,
     )
     .expect("can write settings");
@@ -4041,7 +3936,7 @@ fn a_custom_agent_is_chosen_like_a_builtin(cx: &mut gpui::TestAppContext) {
     ));
     std::fs::write(
             &path,
-            r#"{"onboarded":true,"agent_prewarm":false,"default_agent":"DeepSeek Harness",
+            r#"{"agent_prewarm":false,"default_agent":"DeepSeek Harness",
                 "enabled_agents":["dsh"],
                 "agent_config_defaults":{"dsh":{"model":"deepseek-v4"}},
                 "agent_servers":{"dsh":{"name":"DeepSeek Harness","command":"definitely-not-dsh-acp",
@@ -4156,7 +4051,7 @@ fn an_agent_that_exits_at_startup_shows_why(cx: &mut gpui::TestAppContext) {
     let settings_path = root.join("settings.json");
     std::fs::write(
             &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false,"agent_auto_name":false,"sound_done":"off",
+            r#"{"agent_prewarm":false,"agent_auto_name":false,
                 "default_agent":"Broken Agent","enabled_agents":["broken"],
                 "agent_servers":{"broken":{"name":"Broken Agent","command":"/bin/sh",
                   "args":["-c","echo 'booting the fake agent' >&2; echo \"error: BROKEN_API_KEY=$BROKEN_API_KEY is invalid\" >&2; exit 1"],
@@ -4580,7 +4475,7 @@ fn the_turn_toast_says_how_the_turn_ended(cx: &mut gpui::TestAppContext) {
     // Do not run AI naming/summary after finish (no real agent is launched in tests).
     std::fs::write(
         &settings_path,
-        r#"{"onboarded":true,"agent_auto_name":false,"tier2_summaries":false}"#,
+        r#"{"agent_auto_name":false,"tier2_summaries":false}"#,
     )
     .expect("can write test settings");
     cx.update(|cx| settings::init(Some(settings_path.clone()), None, cx));
@@ -5713,7 +5608,7 @@ fn turn_usage_is_recorded_and_rate_limits_are_shared(cx: &mut gpui::TestAppConte
     ));
     std::fs::write(
         &settings_path,
-        r#"{"onboarded":true,"agent_auto_name":false,"tier2_summaries":false,"sound_done":"off"}"#,
+        r#"{"agent_auto_name":false,"tier2_summaries":false}"#,
     )
     .expect("can write settings");
     cx.update(|cx| settings::init(Some(settings_path.clone()), None, cx));
@@ -5881,7 +5776,7 @@ fn rate_limits_of_two_auth_environments_do_not_mix(cx: &mut gpui::TestAppContext
     ));
     std::fs::write(
             &settings_path,
-            r#"{"onboarded":true,"agent_auto_name":false,"tier2_summaries":false,"sound_done":"off","agent_prewarm":false,
+            r#"{"agent_auto_name":false,"tier2_summaries":false,"agent_prewarm":false,
                 "agent_servers":{"claude":{"type":"registry","env":{"CLAUDE_CODE_OAUTH_TOKEN":"token-work"}}}}"#,
         )
         .expect("can write settings");

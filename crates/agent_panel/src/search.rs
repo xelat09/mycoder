@@ -425,7 +425,7 @@ mod tests {
             std::process::id(),
             now_unix_ms()
         ));
-        std::fs::write(&path, r#"{"onboarded":true,"agent_prewarm":false}"#).unwrap();
+        std::fs::write(&path, r#"{"agent_prewarm":false}"#).unwrap();
         cx.update(|cx| settings::init(Some(path.clone()), None, cx));
         let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new(Theme::dark(), cx));
         panel.update_in(cx, |panel, window, cx| {

@@ -1,5 +1,5 @@
 //! cli_shim — create, install, and detect the terminal `mycodercli` command
-//! (`/usr/local/bin/mycodercli`).
+//! (`~/.local/bin/mycodercli`).
 //!
 //! Equivalent to VSCode's "Shell Command: Install 'code' command in PATH" (FEATURES §13,
 //! "v1: CLI (open with `mycodercli <path>`)"). The shim itself is a short shell script delegating to
@@ -8,10 +8,9 @@
 //! `crates/mycoder/src/cli.rs`).
 //!
 //! GPUI-independent, since it is used from both the GUI (settings screen) and the CLI
-//! (`mycoder install-cli`). Install location is `/usr/local/bin` (on the stock shell's PATH by
-//! default; `~/.local/bin` would require editing a profile and is skipped). If writing fails,
-//! fall back to `sudo` guidance (the macOS osascript elevation was removed when the project became
-//! Linux-only). The settings screen only shows whether `mycodercli` is on PATH.
+//! (`mycoder install-cli`). The shim is installed per-user in `~/.local/bin`, which needs no sudo;
+//! when that directory is not on PATH, [`path_hint`] explains how to add it. The settings screen
+//! only shows whether `mycodercli` is installed.
 
 use anyhow::{bail, Context as _, Result};
 use std::path::{Path, PathBuf};
@@ -31,14 +30,48 @@ pub fn supported() -> bool {
     true
 }
 
-/// Install directory. It must be on PATH by default.
-pub fn shim_dir() -> PathBuf {
-    PathBuf::from("/usr/local/bin")
+/// The user's home directory (`HOME`), or `None` when it is unset.
+fn home_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
 }
 
-/// Full install path (`/usr/local/bin/mycodercli`).
+/// Install directory: `~/.local/bin` (per-user, so no sudo is needed).
+///
+/// Most distributions already put it on PATH; [`path_hint`] covers the ones that do not.
+/// Falls back to a literal `~` for display when `HOME` is unset ([`install`] refuses in that case).
+pub fn shim_dir() -> PathBuf {
+    home_dir()
+        .unwrap_or_else(|| PathBuf::from("~"))
+        .join(".local/bin")
+}
+
+/// Full install path (`~/.local/bin/mycodercli`).
 pub fn shim_path() -> PathBuf {
     shim_dir().join(COMMAND_NAME)
+}
+
+/// Whether `dir` is one of the entries of a PATH-style list.
+fn dir_on_path(dir: &Path, path: Option<&std::ffi::OsStr>) -> bool {
+    path.is_some_and(|path| std::env::split_paths(path).any(|entry| entry == dir))
+}
+
+/// A message for the user when `~/.local/bin` is not on PATH, or `None` when it already is.
+///
+/// Printed by [`install`]; also usable by callers (CLI / settings screen) that want to show it
+/// themselves.
+pub fn path_hint() -> Option<String> {
+    let dir = shim_dir();
+    if dir_on_path(&dir, std::env::var_os("PATH").as_deref()) {
+        return None;
+    }
+    Some(format!(
+        "note: {dir} is not on your PATH, so `{COMMAND_NAME}` will not be found in new terminals.\n\
+         Add this line to your shell profile (~/.profile, ~/.bashrc or ~/.zshrc):\n  \
+         export PATH=\"$HOME/.local/bin:$PATH\"",
+        dir = dir.display()
+    ))
 }
 
 /// Shim contents. `binary` = the mycoder executable to delegate to (inside the .app or a dev
@@ -88,9 +121,9 @@ pub fn current_binary() -> Result<PathBuf> {
     Ok(std::fs::canonicalize(&exe).unwrap_or(exe))
 }
 
-/// Install by writing directly (0755). Never overwrite a same-named command from someone else
-/// (refuse clearly). Without permission, return a `PermissionDenied` io error so the caller can
-/// fall back to elevation (admin dialog / sudo guidance).
+/// Install by writing directly (0755), creating the directory if missing. Never overwrite a
+/// same-named command from someone else (refuse clearly). Without permission, return a
+/// `PermissionDenied` io error so the caller can explain what failed.
 pub fn install_at(path: &Path, binary: &Path) -> Result<()> {
     if path.exists() && installed_target_at(path).is_none() {
         bail!(
@@ -113,9 +146,17 @@ pub fn install_at(path: &Path, binary: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Install to the default location.
+/// Install to the default location (`~/.local/bin`, creating it if missing) and print
+/// [`path_hint`] when that directory is not on PATH.
 pub fn install(binary: &Path) -> Result<()> {
-    install_at(&shim_path(), binary)
+    if home_dir().is_none() {
+        bail!("cannot determine your home directory (HOME is not set), so `{COMMAND_NAME}` cannot be installed");
+    }
+    install_at(&shim_path(), binary)?;
+    if let Some(hint) = path_hint() {
+        eprintln!("{hint}");
+    }
+    Ok(())
 }
 
 /// Remove an installed shim. Never delete a file not made by mycoder (no-op if absent).
@@ -138,24 +179,14 @@ pub fn uninstall() -> Result<()> {
     uninstall_at(&shim_path())
 }
 
-/// Whether an error is a permissions problem (likely fixable with sudo). Looks for an io error in
-/// the anyhow chain.
+/// Whether an error is a permissions problem. Looks for an io error in the anyhow chain.
+/// (`~/.local/bin` is normally user-writable, so this is rare; kept for callers that still
+/// offer guidance on it.)
 pub fn is_permission_error(error: &anyhow::Error) -> bool {
     error
         .chain()
         .filter_map(|cause| cause.downcast_ref::<std::io::Error>())
         .any(|io| io.kind() == std::io::ErrorKind::PermissionDenied)
-}
-
-/// Install (from the GUI. There is no elevation dialog, so this is just `install`; `prompt` is
-/// kept for call compatibility).
-pub fn install_with_admin_prompt(binary: &Path, _prompt: &str) -> Result<()> {
-    install(binary)
-}
-
-/// Uninstall (from the GUI. `prompt` is kept for call compatibility).
-pub fn uninstall_with_admin_prompt(_prompt: &str) -> Result<()> {
-    uninstall()
 }
 
 #[cfg(test)]
@@ -170,10 +201,37 @@ mod tests {
     }
 
     #[test]
+    fn shim_dir_is_local_bin_under_home() {
+        let dir = shim_dir();
+        assert!(dir.ends_with(".local/bin"), "{}", dir.display());
+        if let Some(home) = home_dir() {
+            assert_eq!(dir, home.join(".local/bin"));
+        }
+    }
+
+    #[test]
+    fn path_entries_are_recognized() {
+        let os = |text: &str| std::ffi::OsString::from(text);
+        let dir = Path::new("/home/test/.local/bin");
+        let path = os("/usr/bin:/home/test/.local/bin:/bin");
+        assert!(dir_on_path(dir, Some(&path)));
+        assert!(
+            dir_on_path(dir, Some(&os("/usr/bin:/home/test/.local/bin/:/bin"))),
+            "a trailing slash is the same directory"
+        );
+        assert!(!dir_on_path(dir, Some(&os("/usr/bin:/bin"))));
+        assert!(!dir_on_path(dir, None));
+    }
+
+    #[test]
     fn install_then_read_back_roundtrip() {
         let path = temp_shim("roundtrip");
         let binary = PathBuf::from("/Applications/mycoder.app/Contents/MacOS/mycoder");
         install_at(&path, &binary).expect("should install");
+        assert!(
+            path.parent().expect("parent").is_dir(),
+            "installing creates the directory"
+        );
         assert_eq!(installed_target_at(&path), Some(binary.clone()));
         {
             use std::os::unix::fs::PermissionsExt as _;

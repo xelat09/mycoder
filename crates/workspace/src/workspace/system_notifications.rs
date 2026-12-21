@@ -267,11 +267,7 @@ mod tests {
         let project = root.join("project");
         std::fs::create_dir_all(&project).expect("can create the temp folder");
         let settings_path = root.join("settings.json");
-        std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .expect("can write");
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).expect("can write");
         cx.update(|cx| {
             settings::init(Some(settings_path), None, cx);
             // The test OS also posts no notification without an identity (equivalent to a mac bundle ID), just like the production `.app`.

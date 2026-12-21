@@ -832,11 +832,7 @@ mod tests {
             std::fs::create_dir_all(folder).expect("can create");
         }
         let settings_path = base.join("settings.json");
-        std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .expect("can write settings");
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).expect("can write settings");
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
         let (workspace, cx) =
             cx.add_window_view(|_, cx| Workspace::new(folders.clone(), Theme::dark(), None, cx));

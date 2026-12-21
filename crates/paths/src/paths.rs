@@ -121,7 +121,7 @@ pub fn runtime_socket() -> Option<PathBuf> {
 /// Is it running as `MYCODER_DEV_BUNDLE`)? The Dev version divides the status into `MYCODER_HOME` and the commonly used
 /// I'm running it side by side with mycoder, so I won't touch anything shared with regular users: my own updates (running
 /// If you replace .app with the release version, the entire LSEnvironment will disappear and common data will be shared from the next startup),
-/// Location for `mycodercli`'s sim (/usr/local/bin)/agent skills.
+/// Location for `mycodercli`'s shim (~/.local/bin)/agent skills.
 pub fn is_dev_bundle() -> bool {
     real_var("MYCODER_DEV_BUNDLE").is_some()
 }

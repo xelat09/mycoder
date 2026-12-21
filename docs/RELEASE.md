@@ -20,4 +20,4 @@ mycoder is Linux-only (Wayland / X11). A tag push creates a GitHub Release with 
 ## Notes
 
 - Release notes live on the GitHub Release only; no changelog file is maintained.
-- The update check has no Linux install path: `crates/workspace/src/updater.rs` keeps the mechanism, but no update chip is shown while there is no distribution.
+- There is no update check or download: `crates/workspace/src/updater.rs` only records the last version and shows a one-time "What's new" notice, and no update chip is shown while there is no distribution.

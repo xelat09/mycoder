@@ -26,7 +26,7 @@
 
 use editor_view::EditorView;
 use gpui::{
-    div, prelude::*, px, App, Context, Entity, EventEmitter, Hsla, IntoElement, Render,
+    div, prelude::*, px, App, Context, Entity, EventEmitter, Hsla, IntoElement, Render, Role,
     SharedString, Window,
 };
 use skills_section::SkillsSnapshot;
@@ -41,7 +41,7 @@ mod agents_page;
 mod cli_shim_section;
 mod connections;
 mod connectors_page;
-mod onboarding;
+mod focus;
 mod pages;
 mod preferences_page;
 mod preferences_terminal;
@@ -61,16 +61,14 @@ pub use agent_catalog::{
 };
 pub use agent_launch::set_agent_server;
 pub use connections::{connection_harnesses, connection_name, refusal_text};
-pub use onboarding::OnboardingStep;
 pub use settings_global::{
     agent_connection, agent_connection_in, apply_theme_overrides, bypass_permissions_by_default,
-    connection_of, forget_agent_config_default, forget_theme_overrides, get, init,
-    install_os_keychain, install_secret_store, mcp_servers, refresh_agent_availability,
-    save_failure_message, secret_store, set_agent_config_default, set_agent_connection,
-    set_agent_server_env, set_connection, set_connector_tool_level, set_mcp_enabled,
-    set_nested_user_value, set_oneshot_template, set_permission_default, set_project_dir,
-    set_theme_override, set_user_value, set_user_values, user_keymap_path, user_themes_dir,
-    SecretStoreGlobal, SettingsGlobal,
+    connection_of, forget_agent_config_default, forget_theme_overrides, get, init, mcp_servers,
+    refresh_agent_availability, save_failure_message, set_agent_config_default,
+    set_agent_connection, set_agent_server_env, set_connection, set_connector_tool_level,
+    set_mcp_enabled, set_nested_user_value, set_oneshot_template, set_permission_default,
+    set_project_dir, set_theme_override, set_user_value, set_user_values, user_keymap_path,
+    user_themes_dir, SettingsGlobal,
 };
 
 pub use settings_core::{
@@ -83,34 +81,18 @@ pub use settings_core::{
 /// Operations the SettingsView asks the workspace shell to perform.
 pub enum SettingsViewEvent {
     /// Run a command in a new terminal (`title` is the tab name, e.g. "Install Codex").
-    RunCommand {
-        command: String,
-        title: String,
-    },
-    OnboardingCompleted,
-    /// Onboarding step ③: show the OS folder picker, add the chosen folder to the rail, and switch
-    /// to it (handled by the shell).
-    PickProjectFolder,
+    RunCommand { command: String, title: String },
     /// Theme selection (Appearance section). Applying a theme must propagate to all views, so the
     /// shell handles it (apply_theme).
     SelectTheme(theme_core::ThemeSource),
     /// Open the user's settings.json in an editor tab (needs a Window, so pass to the shell).
     OpenSettingsJson,
-    /// Preview a notification sound (play it at the chosen moment). Playback lives in
-    /// agent_panel::sound, so the shell handles it. `key` is `"sound_done"` / `"sound_waiting"`
-    /// (the cue) and `value` is the chosen setting value.
-    PreviewSound {
-        key: &'static str,
-        value: String,
-    },
     /// Settings could not be saved (e.g. settings.json unreadable) or changed. The text is either
     /// [`save_failure_message`] or the reason for refusal. The shell shows the toast.
     SaveFailed(SharedString),
     /// Choose a font (O27). `key` is `ui_font_family` / `code_font_family` / `terminal_font_family`.
     /// The shell's picker handles listing installed fonts and filtering (it needs a window).
-    PickFont {
-        key: &'static str,
-    },
+    PickFont { key: &'static str },
     /// Choose the local terminal shell (O25). The shell's picker lists installed shells.
     PickShell,
     /// Notice about something that was done (e.g. imported Ghostty settings). The shell shows the
@@ -119,6 +101,8 @@ pub enum SettingsViewEvent {
     /// Open a URL in the default browser (for "browser didn't open" during agent login; the shell's
     /// open_url).
     OpenUrl(String),
+    /// Esc on the Settings surface: the shell hides Settings.
+    Close,
 }
 
 /// A settings-home page (one row in the left nav; declaration order is display order, UI-SPEC §12).
@@ -230,8 +214,13 @@ pub struct SettingsView {
     /// Auto-hiding scrollbar for the right pane (follows keyboard and wheel movement).
     page_scrollbar: ui::ScrollbarState,
     /// Settings-home focus (set by the workspace when opened). Only while focus is here do
-    /// PageUp / PageDown, ⌃↑ / ⌃↓, and Home / End scroll the right pane (`Settings` context).
+    /// PageUp / PageDown, ⌃↑ / ⌃↓ scroll the right pane and the arrow keys move the keyboard
+    /// selection (`Settings` context).
     focus_handle: gpui::FocusHandle,
+    /// Keyboard selection over the nav or the current page's controls (`focus`).
+    focus: focus::FocusState,
+    /// What had focus before Settings opened; closing gives it back (`focus::restore_return_focus`).
+    return_focus: Option<gpui::FocusHandle>,
     /// MCP server list (settings + discovery from other tools). Cached so renders don't read three
     /// files each time; refreshed via [`Self::refresh_availability`] whenever settings are reopened
     /// or a toggle is flipped.
@@ -251,29 +240,20 @@ pub struct SettingsView {
     connectors: connectors_page::ConnectorsState,
     /// Dialog for adding / editing a connection (issue #38 H3, `connections`).
     connection_editor: Option<connections::ConnectionEditor>,
-    /// Presence of a key per connection (queried from the keychain without reading its contents).
-    /// Read in the background on reopen/write so render never touches the keychain
-    /// ([`Self::refresh_connection_keys`]).
-    connection_keys: std::collections::BTreeMap<String, connections::KeyState>,
-    connection_keys_generation: u64,
     /// Local copy of the ACP registry (used for added-agent state and the add screen). Read via
     /// [`Self::refresh_lists`] on reopen so renders don't read the file each time.
     registry: Option<std::sync::Arc<acp_client::registry::Registry>>,
     /// Location of binaries dropped by added agents (`external_agents/binary`, also where removal
     /// deletes them). Tests swap in a temp folder (never touching the real data location).
     agent_binary_root: Option<PathBuf>,
-    /// Whether a Ghostty config file exists (whether to show "Import from Ghostty" in onboarding,
-    /// O45 H14). Checked and cached via [`Self::refresh_lists`] so render doesn't touch the fs.
+    /// Whether a Ghostty config file exists (whether to show "Import from Ghostty" in
+    /// Preferences › Terminal, O45 H14). Checked and cached via [`Self::refresh_lists`] so render
+    /// doesn't touch the fs.
     ghostty_config_present: bool,
     /// Install state of the terminal `mycodercli` shim (cli_shim crate). `Some(actual path)` =
     /// installed. mycoder does not install it on Windows (the installer puts `mycodercli.cmd` on
     /// PATH), so this is the location of `mycodercli` on PATH.
     cli_shim_target: Option<PathBuf>,
-    /// Current onboarding step.
-    pub(crate) onboarding_step: OnboardingStep,
-    /// Current folder shown in onboarding step ③ (passed by the shell on each render; the local
-    /// project root).
-    onboarding_folder: Option<PathBuf>,
     /// Whether the `mycodercli` shim is being installed/removed (prevents double clicks, shows
     /// "Working...").
     cli_shim_busy: bool,
@@ -319,42 +299,39 @@ impl Render for SettingsView {
         }
         let theme = self.theme.clone();
         let settings = get(cx);
-        let onboarding = !settings.onboarded;
-        // On first launch, don't show the frame (nav): we want top-to-bottom reading, so keep it to
-        // a single scroll (UI-SPEC §12).
-        if onboarding {
-            let body = self.onboarding_body(&settings, cx);
-            return div()
-                .id("settings-scroll")
-                .size_full()
-                .overflow_y_scroll()
-                .bg(theme.bg1)
-                .child(
-                    div()
-                        .flex()
-                        .justify_center()
-                        .px(px(28.))
-                        .py(px(24.))
-                        .child(body),
-                );
-        }
-
+        // Collect this frame's keyboard stops (rows register as they are built below) and decide
+        // whether the selection ring is visible (only while the pane itself has focus).
+        let searching = self.searching();
+        self.focus
+            .begin_frame(self.focus_handle.is_focused(window), searching);
         // Two panes: left = non-scrolling nav column, right = scrolling surface for the single
         // selected page. Even as settings grow, you only add one nav row and it never grows
         // vertically without bound (UI-SPEC §12).
         let pane = div()
             .id("settings-pane")
+            .role(Role::Region)
+            .aria_label(i18n::t!("settings.title"))
             .relative()
             .size_full()
             .flex()
             .bg(theme.bg1)
-            // The workspace focuses this when opened. Only while focus is here can keys scroll the
-            // right page (the keymap's `Settings` context).
+            // The workspace focuses this when opened. Only while focus is here can keys move the
+            // selection or scroll the right page (the keymap's `Settings` context).
             .key_context("Settings")
-            .track_focus(&self.focus_handle);
-        let pane = ui::on_scroll_actions(pane, cx, |this: &Self| {
-            ui::ScrollTarget::Div(this.page_scroll.clone())
-        });
+            .track_focus(&self.focus_handle)
+            .on_key_down(cx.listener(Self::on_settings_key_down));
+        // PageUp / PageDown and ⌃↑ / ⌃↓ scroll; Home / End move the selection to an edge.
+        let pane = ui::on_scroll_actions_with_edges(
+            pane,
+            cx,
+            |this| ui::ScrollTarget::Div(this.page_scroll.clone()),
+            |this, _cx| {
+                this.focus.select_edge(false);
+            },
+            |this, _cx| {
+                this.focus.select_edge(true);
+            },
+        );
         pane.child(self.nav_column(cx))
             .child(
                 // Wrap in `relative` and overlay an auto-hiding scrollbar on the right edge.

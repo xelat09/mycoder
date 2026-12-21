@@ -1,7 +1,8 @@
 //! Shared settings-row widgets (switch, stepper, segmented choice, …) used by every page.
 
 use super::*;
-use gpui::{svg, Div, FontWeight, MouseButton, Stateful};
+use crate::focus::FocusAction;
+use gpui::{svg, Div, FontWeight, MouseButton, Role, Stateful, Toggled};
 
 /// Value written when pressing ± on a numeric setting (−, +). Snap to the step grid (from 12.5,
 /// − gives 12 and + gives 13; a value already on the grid moves by one step). Never goes outside the
@@ -49,11 +50,20 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// On/off switch (knob slides left/right; on = accent).
-    pub(crate) fn switch(&self, id: (&'static str, usize), on: bool) -> Stateful<Div> {
+    /// On/off switch (knob slides left/right; on = accent). `label` names it for assistive
+    /// technology with its on/off state.
+    pub(crate) fn switch(
+        &self,
+        id: (&'static str, usize),
+        on: bool,
+        label: impl Into<SharedString>,
+    ) -> Stateful<Div> {
         let track = if on { self.accent } else { self.theme.bg3 };
         div()
             .id(id)
+            .role(Role::Switch)
+            .aria_label(label)
+            .aria_toggled(if on { Toggled::True } else { Toggled::False })
             .w(px(34.))
             .h(px(18.))
             .rounded(px(9.))
@@ -182,6 +192,41 @@ impl SettingsView {
             .child(div().w_full().min_w_0().child(control))
     }
 
+    /// Flip a bool preference (the mouse switch and the keyboard dispatch share this).
+    pub(crate) fn toggle_pref(&mut self, key: &'static str, value: bool, cx: &mut Context<Self>) {
+        self.set_pref_bool(key, !value, cx);
+    }
+
+    /// Pick a segmented value.
+    pub(crate) fn choose_segment(
+        &mut self,
+        key: &'static str,
+        value: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_pref_string(key, value, cx);
+    }
+
+    /// Pick a numeric choice.
+    pub(crate) fn choose_number(&mut self, key: &'static str, value: i64, cx: &mut Context<Self>) {
+        self.set_pref_int(key, value, cx);
+    }
+
+    /// Step a numeric preference (the mouse buttons and the keyboard dispatch share this).
+    pub(crate) fn step_pref(
+        &mut self,
+        key: &'static str,
+        target: f64,
+        is_int: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if is_int {
+            self.set_pref_int(key, target as i64, cx)
+        } else {
+            self.set_pref_float(key, target, cx)
+        }
+    }
+
     pub(crate) fn toggle_row(
         &self,
         key: &'static str,
@@ -191,11 +236,12 @@ impl SettingsView {
         value: bool,
         cx: &mut Context<Self>,
     ) -> Div {
+        let selected = self.focus_stop(FocusAction::Toggle { key, value });
         let control = self
-            .switch((key, idx), value)
+            .focus_ring(selected, self.switch((key, idx), value, label.clone()))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |view, _, _window, cx| view.set_pref_bool(key, !value, cx)),
+                cx.listener(move |view, _, _window, cx| view.toggle_pref(key, value, cx)),
             )
             .into_any_element();
         self.pref_row_with_keywords(&[key], label, sub, control)
@@ -208,33 +254,40 @@ impl SettingsView {
         glyph: &'static str,
         target: f64,
         is_int: bool,
+        label: &str,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = self.theme.clone();
-        div()
-            .id(id)
-            .size(px(22.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(5.))
-            .border_1()
-            .border_color(theme.border)
-            .text_size(px(13.))
-            .text_color(theme.fg1)
-            .cursor_pointer()
-            .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-            .child(glyph)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |view, _, _window, cx| {
-                    if is_int {
-                        view.set_pref_int(key, target as i64, cx)
-                    } else {
-                        view.set_pref_float(key, target, cx)
-                    }
-                }),
-            )
+        let selected = self.focus_stop(FocusAction::Step {
+            key,
+            target,
+            is_int,
+        });
+        self.focus_ring(
+            selected,
+            div()
+                .id(id)
+                .role(Role::Button)
+                .aria_label(format!("{label} {glyph}"))
+                .size(px(22.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(5.))
+                .border_1()
+                .border_color(theme.border)
+                .text_size(px(13.))
+                .text_color(theme.fg1)
+                .cursor_pointer()
+                .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                .child(glyph)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |view, _, _window, cx| {
+                        view.step_pref(key, target, is_int, cx)
+                    }),
+                ),
+        )
     }
 
     /// Numeric stepper ([−] value [+], clamped to min/max). Works for ints and floats.
@@ -259,7 +312,7 @@ impl SettingsView {
             .flex()
             .items_center()
             .gap(px(6.))
-            .child(self.stepper_button(key, (key, 0), "−", dec, is_int, cx))
+            .child(self.stepper_button(key, (key, 0), "−", dec, is_int, &label, cx))
             .child(
                 div()
                     .min_w(px(28.))
@@ -267,7 +320,7 @@ impl SettingsView {
                     .text_color(self.theme.fg0)
                     .child(SharedString::from(display)),
             )
-            .child(self.stepper_button(key, (key, 1), "+", inc, is_int, cx))
+            .child(self.stepper_button(key, (key, 1), "+", inc, is_int, &label, cx))
             .into_any_element();
         self.pref_row_with_keywords(&[key], label, None, control)
     }
@@ -281,13 +334,10 @@ impl SettingsView {
         current: &str,
         cx: &mut Context<Self>,
     ) -> Div {
-        self.segmented_row_with(key, label, None, options, current, false, cx)
+        self.segmented_row_with(key, label, None, options, current, cx)
     }
 
-    /// Body of a segmented row. With `preview` set, pressing also raises
-    /// [`SettingsViewEvent::PreviewSound`] in addition to saving (you can't choose a notification
-    /// sound without hearing it).
-    #[allow(clippy::too_many_arguments)]
+    /// Body of a segmented row.
     pub(crate) fn segmented_row_with(
         &self,
         key: &'static str,
@@ -295,13 +345,12 @@ impl SettingsView {
         sub: Option<String>,
         options: &[(&'static str, String)],
         current: &str,
-        preview: bool,
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = self.theme.clone();
         let accent = self.accent;
-        // Some rows, like notification sounds, have many choices, so wrap them (prevents overflow
-        // that makes choices unclickable).
+        // Some rows have many choices, so wrap them (prevents overflow that makes choices
+        // unclickable).
         let mut segments = div()
             .flex()
             .flex_wrap()
@@ -309,40 +358,41 @@ impl SettingsView {
             .items_center()
             .gap(px(4.));
         for (idx, (value, display)) in options.iter().enumerate() {
-            let selected = *value == current;
+            let chosen = *value == current;
             let value = *value;
+            let focused = self.focus_stop(FocusAction::Segment { key, value });
             segments = segments.child(
-                div()
-                    .id((key, idx))
-                    .px(px(9.))
-                    .py(px(3.))
-                    .rounded(px(5.))
-                    .text_size(px(11.5))
-                    .when(selected, |element| {
-                        element.bg(accent.alpha(0.16)).text_color(accent)
-                    })
-                    .when(!selected, |element| {
-                        element
-                            .text_color(theme.fg2)
-                            .cursor_pointer()
-                            .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-                    })
-                    .child(SharedString::from(display.clone()))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |view, _, _window, cx| {
-                            view.set_pref_string(key, value, cx);
-                            if preview {
-                                cx.emit(SettingsViewEvent::PreviewSound {
-                                    key,
-                                    value: value.to_string(),
-                                });
-                            }
-                        }),
-                    ),
+                self.focus_ring(
+                    focused,
+                    div()
+                        .id((key, idx))
+                        .role(Role::Button)
+                        .aria_label(display.clone())
+                        .aria_selected(chosen)
+                        .px(px(9.))
+                        .py(px(3.))
+                        .rounded(px(5.))
+                        .text_size(px(11.5))
+                        .when(chosen, |element| {
+                            element.bg(accent.alpha(0.16)).text_color(accent)
+                        })
+                        .when(!chosen, |element| {
+                            element
+                                .text_color(theme.fg2)
+                                .cursor_pointer()
+                                .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                        })
+                        .child(SharedString::from(display.clone()))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |view, _, _window, cx| {
+                                view.choose_segment(key, value, cx)
+                            }),
+                        ),
+                ),
             );
         }
-        // Also match choice names (e.g. "Glass" should land on the notification sound row).
+        // Also match choice names, so typing a displayed label lands on its row.
         let keywords: Vec<&str> = std::iter::once(key)
             .chain(options.iter().map(|(_, display)| display.as_str()))
             .collect();
@@ -370,29 +420,38 @@ impl SettingsView {
             .items_center()
             .gap(px(4.));
         for (idx, (value, display)) in options.iter().enumerate() {
-            let selected = *value == current;
+            let chosen = *value == current;
             let value = *value;
+            let focused = self.focus_stop(FocusAction::Number { key, value });
             segments = segments.child(
-                div()
-                    .id((key, idx))
-                    .px(px(9.))
-                    .py(px(3.))
-                    .rounded(px(5.))
-                    .text_size(px(11.5))
-                    .when(selected, |element| {
-                        element.bg(accent.alpha(0.16)).text_color(accent)
-                    })
-                    .when(!selected, |element| {
-                        element
-                            .text_color(theme.fg2)
-                            .cursor_pointer()
-                            .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-                    })
-                    .child(SharedString::from(display.clone()))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |view, _, _window, cx| view.set_pref_int(key, value, cx)),
-                    ),
+                self.focus_ring(
+                    focused,
+                    div()
+                        .id((key, idx))
+                        .role(Role::Button)
+                        .aria_label(display.clone())
+                        .aria_selected(chosen)
+                        .px(px(9.))
+                        .py(px(3.))
+                        .rounded(px(5.))
+                        .text_size(px(11.5))
+                        .when(chosen, |element| {
+                            element.bg(accent.alpha(0.16)).text_color(accent)
+                        })
+                        .when(!chosen, |element| {
+                            element
+                                .text_color(theme.fg2)
+                                .cursor_pointer()
+                                .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                        })
+                        .child(SharedString::from(display.clone()))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |view, _, _window, cx| {
+                                view.choose_number(key, value, cx)
+                            }),
+                        ),
+                ),
             );
         }
         let keywords: Vec<&str> = std::iter::once(key)
@@ -418,7 +477,15 @@ impl SettingsView {
             .flex()
             .items_center()
             .gap(px(6.))
-            .child(self.stepper_button(key, (key, 0), "−", (value - step).max(min), true, cx))
+            .child(self.stepper_button(
+                key,
+                (key, 0),
+                "−",
+                (value - step).max(min),
+                true,
+                &label,
+                cx,
+            ))
             .child(
                 div()
                     .min_w(px(28.))
@@ -426,7 +493,15 @@ impl SettingsView {
                     .text_color(self.theme.fg0)
                     .child(SharedString::from(format!("{}", value as i64))),
             )
-            .child(self.stepper_button(key, (key, 1), "+", (value + step).min(max), true, cx))
+            .child(self.stepper_button(
+                key,
+                (key, 1),
+                "+",
+                (value + step).min(max),
+                true,
+                &label,
+                cx,
+            ))
             .into_any_element();
         self.pref_row_with_keywords(&[key], label, Some(sub), control)
     }

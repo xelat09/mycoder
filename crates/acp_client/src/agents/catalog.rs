@@ -258,21 +258,7 @@ impl AgentKind {
     /// **claude/codex/opencode are verified on real machines**. Unsupported agents return `None` = the
     /// utility is skipped (the default title is kept; we never silently fall back to Claude).
     pub fn oneshot(&self) -> Option<&'static str> {
-        match self.id {
-            // Prefer the official install location over PATH: an old npm `claude` earlier in PATH used to
-            // call a retired model and emit "API Error: 404" with exit code 0, which then became the
-            // summary or thread title (2026-11-09, version 1.0.120 under nvm).
-            "claude" => Some(
-                r#"cli=claude; for candidate in "$HOME/.local/bin/claude" "$HOME/.claude/local/claude"; do if [ -x "$candidate" ]; then cli="$candidate"; break; fi; done; "$cli" -p "{prompt}" < {excerpt}"#,
-            ),
-            "codex" => Some(
-                r#"codex exec --sandbox read-only --color never --output-last-message {out} "{prompt}" < {excerpt} >/dev/null 2>&1 && cat {out}"#,
-            ),
-            // `opencode run` is the non-interactive mode; with a message argument, piped stdin is appended
-            // as context. Verified with v2.2.5: text goes to stdout and UI noise to stderr.
-            "opencode" => Some(r#"opencode run "{prompt}" < {excerpt}"#),
-            _ => None,
-        }
+        self.capabilities().oneshot
     }
 
     /// **Re-login command** (one line typed in terminal) to prompt the user when authentication expires.
@@ -280,11 +266,6 @@ impl AgentKind {
     /// mycoder only shows "what to hit". **Only those that have been confirmed with `--help` on the actual machine** are posted,
     /// Unconfirmed Agents are guided with the general statement `None` = "Re-login with agent CLI."
     pub fn login_command(&self) -> Option<&'static str> {
-        match self.id {
-            "claude" => Some("claude auth login"),
-            "codex" => Some("codex login"),
-            "opencode" => Some("opencode auth login"),
-            _ => None,
-        }
+        self.capabilities().relogin_command
     }
 }

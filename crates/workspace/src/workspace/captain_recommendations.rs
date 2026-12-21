@@ -588,7 +588,7 @@ mod tests {
         let settings_path = root.join("settings.json");
         std::fs::write(
             &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false,"captain_agent":"Claude Code",
+            r#"{"agent_prewarm":false,"captain_agent":"Claude Code",
                 "tier2_summaries":false,"agent_auto_name":false,
                 "agent_servers":{"claude":{"type":"custom","command":"/nonexistent/mycoder-test-agent"}}}"#,
         )

@@ -8,5 +8,7 @@ use crate::wrap::{
 };
 
 mod editing;
+mod folds;
 mod preview;
 mod scrolling;
+mod snippets;

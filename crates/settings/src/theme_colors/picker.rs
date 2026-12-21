@@ -14,73 +14,94 @@ impl SettingsView {
             .color_editor
             .as_ref()
             .is_some_and(|editor| editor.token == token);
-        div()
-            .id(("theme-token", token as usize))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .px(px(6.))
-            .py(px(3.))
-            .rounded(px(5.))
-            .cursor_pointer()
-            .when(editing, |element| element.bg(theme.bg3))
-            .hover(|style| style.bg(theme.bg3))
-            .child(
-                div()
-                    .size(px(16.))
-                    .flex_none()
-                    .rounded(px(4.))
-                    .border_1()
-                    .border_color(theme.border)
-                    .bg(swatch_color),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(12.))
-                    .text_color(theme.fg0)
-                    .child(SharedString::from(token_label(token))),
-            )
-            .child(
-                div()
-                    .w(px(70.))
-                    .flex_none()
-                    .text_size(px(11.))
-                    .font_family(ui::code_font(cx))
-                    .text_color(theme.fg2)
-                    .child(SharedString::from(theme_core::hex_string(swatch_color))),
-            )
-            // Keep the Reset column empty on non-overridden rows too (so hex doesn't shift when it appears/disappears).
-            .child(
-                div()
-                    .id(("theme-token-reset", token as usize))
-                    .w(px(52.))
-                    .flex_none()
-                    .flex()
-                    .justify_center()
-                    .py(px(1.))
-                    .rounded(px(4.))
-                    .text_size(px(10.5))
-                    .when(is_overridden, |element| {
-                        element
-                            .text_color(theme.fg1)
-                            .hover(|style| style.bg(theme.bg2).text_color(theme.fg0))
-                            .child(SharedString::from(i18n::t!("settings.theme_reset_one")))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |view, _, _window, cx| {
-                                    cx.stop_propagation();
-                                    view.reset_color(token, cx);
-                                }),
-                            )
+        let label = format!(
+            "{} {}",
+            token_label(token),
+            theme_core::hex_string(swatch_color)
+        );
+        let row_focused =
+            self.focus_run(move |view, window, cx| view.toggle_color_editor(token, window, cx));
+        let reset_focused =
+            is_overridden && self.focus_run(move |view, _, cx| view.reset_color(token, cx));
+        self.focus_ring(
+            row_focused,
+            div()
+                .id(("theme-token", token as usize))
+                .role(Role::Button)
+                .aria_label(label)
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(6.))
+                .py(px(3.))
+                .rounded(px(5.))
+                .cursor_pointer()
+                .when(editing, |element| element.bg(theme.bg3))
+                .hover(|style| style.bg(theme.bg3))
+                .child(
+                    div()
+                        .size(px(16.))
+                        .flex_none()
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(swatch_color),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(12.))
+                        .text_color(theme.fg0)
+                        .child(SharedString::from(token_label(token))),
+                )
+                .child(
+                    div()
+                        .w(px(70.))
+                        .flex_none()
+                        .text_size(px(11.))
+                        .font_family(ui::code_font(cx))
+                        .text_color(theme.fg2)
+                        .child(SharedString::from(theme_core::hex_string(swatch_color))),
+                )
+                // Keep the Reset column empty on non-overridden rows too (so hex doesn't shift when it appears/disappears).
+                .child(
+                    self.focus_ring(
+                        reset_focused,
+                        div()
+                            .id(("theme-token-reset", token as usize))
+                            .role(Role::Button)
+                            .aria_label(i18n::t!("settings.theme_reset_one"))
+                            .w(px(52.))
+                            .flex_none()
+                            .flex()
+                            .justify_center()
+                            .py(px(1.))
+                            .rounded(px(4.))
+                            .text_size(px(10.5))
+                            .when(is_overridden, |element| {
+                                element
+                                    .text_color(theme.fg1)
+                                    .hover(|style| style.bg(theme.bg2).text_color(theme.fg0))
+                                    .child(SharedString::from(i18n::t!("settings.theme_reset_one")))
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |view, _, _window, cx| {
+                                            cx.stop_propagation();
+                                            view.reset_color(token, cx);
+                                        }),
+                                    )
+                            }),
+                    ),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |view, _, window, cx| {
+                        view.toggle_color_editor(token, window, cx)
                     }),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |view, _, window, cx| view.toggle_color_editor(token, window, cx)),
-            )
-            .into_any_element()
+                ),
+        )
+        .into_any_element()
     }
 
     /// Open a token's picker (click the same row again to close). Focus the hex input.
@@ -112,6 +133,13 @@ impl SettingsView {
             focus,
         ));
         cx.notify();
+    }
+
+    /// Close the color editor (its ×, Esc in the hex field, and the keyboard stop share this).
+    pub(crate) fn close_color_editor(&mut self, cx: &mut Context<Self>) {
+        if self.color_editor.take().is_some() {
+            cx.notify();
+        }
     }
 
     /// Picker body (bordered card): saturation/value square + hue bar + preview (left = theme default,
@@ -157,6 +185,12 @@ impl SettingsView {
         .size_0();
         let square = div()
             .id("theme-color-square")
+            .role(Role::ColorWell)
+            .aria_label(format!(
+                "{} {}",
+                token_label(editor.token),
+                theme_core::hex_string(editor.color())
+            ))
             .relative()
             .w(px(SQUARE_WIDTH))
             .h(px(SQUARE_HEIGHT))
@@ -203,6 +237,12 @@ impl SettingsView {
         // The hue bar joins six two-color gradient segments (gpui linear gradients support only two colors).
         let mut hue_bar = div()
             .id("theme-color-hue")
+            .role(Role::ColorWell)
+            .aria_label(format!(
+                "{} {}",
+                token_label(editor.token),
+                theme_core::hex_string(editor.color())
+            ))
             .relative()
             .flex()
             .w(px(SQUARE_WIDTH))
@@ -253,8 +293,13 @@ impl SettingsView {
         } else {
             (editor.typed.clone(), theme.fg0)
         };
+        let hex_focus = editor.focus.clone();
+        let hex_focused = self.focus_run(move |_view, window, cx| window.focus(&hex_focus, cx));
         let hex_field = div()
             .id("theme-color-hex")
+            .role(Role::TextInput)
+            .aria_label(i18n::t!("color.hex_placeholder"))
+            .aria_placeholder(i18n::t!("color.hex_placeholder"))
             .track_focus(&editor.focus)
             .on_key_down(cx.listener(Self::on_color_editor_key_down))
             .flex()
@@ -284,8 +329,10 @@ impl SettingsView {
                         .child(SharedString::from(hex_text)),
                 )
             });
+        let hex_field = self.focus_ring(hex_focused, hex_field);
         // Split the preview in two: left = theme default (click to reset), right = current color.
         let token = editor.token;
+        let default_focused = self.focus_run(move |view, _, cx| view.reset_color(token, cx));
         let preview = div()
             .flex()
             .w(px(SIDE_WIDTH))
@@ -295,54 +342,62 @@ impl SettingsView {
             .border_1()
             .border_color(theme.border)
             .child(
-                div()
-                    .id("theme-color-default")
-                    .flex_1()
-                    .h_full()
-                    .bg(editor.default)
-                    .cursor_pointer()
-                    .tooltip(ui::Tooltip::text(
-                        i18n::t!("settings.theme_color_default"),
-                        theme.clone(),
-                    ))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |view, _, _window, cx| view.reset_color(token, cx)),
-                    ),
+                self.focus_ring(
+                    default_focused,
+                    div()
+                        .id("theme-color-default")
+                        .role(Role::Button)
+                        .aria_label(i18n::t!("settings.theme_color_default"))
+                        .flex_1()
+                        .h_full()
+                        .bg(editor.default)
+                        .cursor_pointer()
+                        .tooltip(ui::Tooltip::text(
+                            i18n::t!("settings.theme_color_default"),
+                            theme.clone(),
+                        ))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |view, _, _window, cx| view.reset_color(token, cx)),
+                        ),
+                ),
             )
             .child(div().flex_1().h_full().bg(editor.color()));
-        let close = div()
-            .id("theme-color-close")
-            .absolute()
-            .top(px(6.))
-            .right(px(6.))
-            .size(px(20.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(4.))
-            .group("theme-color-close")
-            .cursor_pointer()
-            .hover(|style| style.bg(theme.bg3))
-            .tooltip(ui::Tooltip::text(
-                i18n::t!("settings.theme_color_close"),
-                theme.clone(),
-            ))
-            // SVG doesn't inherit the parent's text color (it won't draw without its own text_color).
-            .child(
-                svg()
-                    .path("icons/x.svg")
-                    .size(px(12.))
-                    .text_color(theme.fg2)
-                    .group_hover("theme-color-close", |style| style.text_color(theme.fg0)),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|view, _, _window, cx| {
-                    view.color_editor = None;
-                    cx.notify();
-                }),
-            );
+        let close_focused = self.focus_run(|view, _, cx| view.close_color_editor(cx));
+        let close = self.focus_ring(
+            close_focused,
+            div()
+                .id("theme-color-close")
+                .role(Role::Button)
+                .aria_label(i18n::t!("settings.theme_color_close"))
+                .absolute()
+                .top(px(6.))
+                .right(px(6.))
+                .size(px(20.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.))
+                .group("theme-color-close")
+                .cursor_pointer()
+                .hover(|style| style.bg(theme.bg3))
+                .tooltip(ui::Tooltip::text(
+                    i18n::t!("settings.theme_color_close"),
+                    theme.clone(),
+                ))
+                // SVG doesn't inherit the parent's text color (it won't draw without its own text_color).
+                .child(
+                    svg()
+                        .path("icons/x.svg")
+                        .size(px(12.))
+                        .text_color(theme.fg2)
+                        .group_hover("theme-color-close", |style| style.text_color(theme.fg0)),
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|view, _, _window, cx| view.close_color_editor(cx)),
+                ),
+        );
         div()
             .relative()
             .flex()
@@ -430,7 +485,7 @@ impl SettingsView {
     fn on_color_editor_key_down(
         &mut self,
         event: &KeyDownEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(editor) = self.color_editor.as_mut() else {
@@ -438,7 +493,11 @@ impl SettingsView {
         };
         let modifiers = event.keystroke.modifiers;
         match event.keystroke.key.as_str() {
-            "escape" => self.color_editor = None,
+            "escape" => {
+                self.close_color_editor(cx);
+                // The field is about to disappear: keep keyboard navigation on the pane.
+                window.focus(&self.focus_handle, cx);
+            }
             "enter" => {
                 // Save only when 6 or 8 digits are complete (don't accept 3-digit shorthand or partial input).
                 if let Some(color) = editor.typed_color() {

@@ -28,7 +28,7 @@ fn ghostty_settings_are_imported_in_one_write(cx: &mut gpui::TestAppContext) {
     ));
     std::fs::write(
         &path,
-        r#"{ "onboarded": true, "terminal_cursor": "bar", "terminal_scrollback": 20000 }"#,
+        r#"{ "terminal_cursor": "bar", "terminal_scrollback": 20000 }"#,
     )
     .expect("seed");
     cx.update(|cx| init(Some(path.clone()), None, cx));

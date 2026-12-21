@@ -315,7 +315,7 @@ fn bundle_root(exe: &Path) -> Option<PathBuf> {
     .then(|| bundle.to_path_buf())
 }
 
-/// `mycoder install-cli` — install the `mycodercli` shim in /usr/local/bin (guide the user through sudo if needed).
+/// `mycoder install-cli` — install the `mycodercli` shim in `~/.local/bin` (hint how to add it to PATH if needed).
 fn run_install() -> Result<()> {
     anyhow::ensure!(
         cli_shim::supported(),
@@ -333,9 +333,8 @@ fn run_install() -> Result<()> {
         }
         Err(error) if cli_shim::is_permission_error(&error) => {
             anyhow::bail!(
-                "cannot write to {}. Do one of these:\n  sudo \"{}\" install-cli\n  or install from mycoder's Settings > Command Line (approve the sudo prompt)",
-                cli_shim::shim_dir().display(),
-                binary.display()
+                "cannot write to {}. Check that directory's permissions, or install from mycoder's Settings > Command Line",
+                cli_shim::shim_dir().display()
             )
         }
         Err(error) => Err(error),
@@ -359,11 +358,9 @@ fn run_uninstall() -> Result<()> {
             Ok(())
         }
         Err(error) if cli_shim::is_permission_error(&error) => {
-            let binary = cli_shim::current_binary()?;
             anyhow::bail!(
-                "cannot remove {}. Do one of these:\n  sudo \"{}\" uninstall-cli\n  or uninstall from mycoder's Settings > Command Line",
-                shim.display(),
-                binary.display()
+                "cannot remove {}. Check that directory's permissions, or uninstall from mycoder's Settings > Command Line",
+                shim.display()
             )
         }
         Err(error) => Err(error),

@@ -8,62 +8,6 @@ impl AgentPanel {
                 .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(1500))
     }
 
-    /// Sound a notification that a turn finished successfully. Play **only when this panel is not visible**
-    /// (no sound for what you are watching; it is for noticing completion in a background window or another app, P2).
-    ///
-    /// Using [`Self::is_visibly_active`] for the "visible" check is the key point. `window_active` is
-    /// updated only in render, so a **panel not on screen** (Fleet's extra agents,
-    /// Task cells, hidden chat surfaces, inactive project spaces) keeps a stale value and is mistakenly treated as "visible",
-    /// staying silent forever (hit on 2026-09-18 as "no completion sound with Codex"). Checking render freshness
-    /// makes an undrawn panel count as unseen, so the sound plays correctly.
-    /// Do not play for muted threads.
-    pub(crate) fn ring_done(&self, thread_index: usize, cx: &App) {
-        if self.wants_done_sound(thread_index) {
-            let settings = settings::get(cx);
-            sound::play(
-                sound::Cue::Done,
-                &settings.sound_done,
-                settings.sound_volume,
-            );
-        }
-    }
-
-    /// Whether to play the completion sound. Like [`Self::wants_waiting_sound`], only the decision is separated
-    /// (so tests can check the condition without producing sound).
-    pub(crate) fn wants_done_sound(&self, thread_index: usize) -> bool {
-        let muted = self
-            .threads
-            .get(thread_index)
-            .is_some_and(|thread| thread.muted);
-        !self.is_visibly_active() && !muted
-    }
-
-    /// Sound a notification that we stopped waiting for input (approval or question). Play **only when not visible**, i.e.
-    /// when in another window or viewing a different thread in the same window. No signal is needed for what you are watching.
-    /// Broader than the completion sound (which only checks panel visibility) because Blocked is **our turn to act**,
-    /// so the worst case is being stuck in a background tab without noticing (the original pain point in `docs/BACKGROUND.md`).
-    /// Do not play for muted threads. Requests passed through by auto-allow do not block, so they are excluded.
-    pub(crate) fn ring_waiting(&self, thread_index: usize, cx: &App) {
-        if self.wants_waiting_sound(thread_index) {
-            let settings = settings::get(cx);
-            sound::play(
-                sound::Cue::Waiting,
-                &settings.sound_waiting,
-                settings.sound_volume,
-            );
-        }
-    }
-
-    /// Whether to play the waiting-input sound. Only the decision is separated (so tests can check it without sound).
-    pub(crate) fn wants_waiting_sound(&self, thread_index: usize) -> bool {
-        let seen = self.is_visibly_active() && self.active == thread_index;
-        let blocked = self.threads.get(thread_index).is_some_and(|thread| {
-            !thread.muted
-                && (thread.pending_permission.is_some() || thread.pending_elicitation.is_some())
-        });
-        !seen && blocked
-    }
-
     pub fn new(theme: Theme, cx: &mut Context<Self>) -> Self {
         let panel_id = cx.entity_id();
         cx.on_release(move |panel, cx| {
@@ -468,6 +412,7 @@ PYEOF"#;
             threads,
             storage: None,
             storage_scope: None,
+            checkpoint_cards: HashMap::new(),
             closed_threads: Vec::new(),
             active: 0,
             theme,
@@ -521,6 +466,7 @@ PYEOF"#;
             open_menu: None,
             selector_filter: None,
             _selector_keys: None,
+            approval_focus: ApprovalFocus::new(cx),
             thread_menu: None,
             link_menu: None,
             context_files: Vec::new(),
@@ -1209,7 +1155,7 @@ PYEOF"#;
     }
 
     /// Toggle per-agent mute (P2, 🔕 on the herd row). While muted, this thread's
-    /// toasts, completion sound, and OS notifications are suppressed (still in the news feed: visible but silent).
+    /// toasts and OS notifications are suppressed (still in the news feed: visible but silent).
     /// Also stored in the DB (O12; previously it was silently cleared on restart).
     pub fn toggle_thread_mute(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(thread) = self.threads.get_mut(index) else {
@@ -1224,7 +1170,6 @@ PYEOF"#;
         cx.notify();
     }
 }
-
 impl AgentPanel {
     /// Clear the Done latch with an **explicit acknowledgement** (confirmed Done→Idle transition, P3; herdr's done/idle distinction).
     /// Can be cleared with "Confirm" from Control's queue without opening the thread.

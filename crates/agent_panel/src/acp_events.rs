@@ -1,5 +1,4 @@
 use super::*;
-
 impl AgentPanel {
     /// Apply [`AgentEvent`]s from `run_session` to the transcript incrementally (the heart of streaming).
     /// Append incremental text to the previous entry of the same kind (a new turn starts with a User entry, so it splits naturally).
@@ -53,13 +52,6 @@ impl AgentPanel {
             AgentEvent::TurnEnded { .. } | AgentEvent::Failed(_) | AgentEvent::AuthRequired { .. }
         );
         let turn_started = matches!(event, AgentEvent::TurnStarted);
-        // Completion sound and celebration are **only for normal completion** (no celebration for interruption/rejection/failure).
-        let turn_succeeded = matches!(
-            event,
-            AgentEvent::TurnEnded {
-                reason: TurnEnd::Completed
-            }
-        );
         // How the turn ended (OS notification wording, O12). Meaningful only when `turn_finished`.
         let turn_outcome = match &event {
             AgentEvent::TurnEnded {
@@ -581,7 +573,7 @@ impl AgentPanel {
                     }
                 }
                 if auto_allow && (thread.chat.is_some() || connector_decided) {
-                    permission_waiting = false; // we did not ask, so do not play the "awaiting approval" sound
+                    permission_waiting = false; // we did not ask, so do not mark the thread as awaiting approval
                 }
                 let storage = self.storage.clone();
                 let host = self.dest_host.clone();
@@ -808,15 +800,12 @@ impl AgentPanel {
             });
         }
         if turn_finished {
-            // Completion sound (when enabled and only on success).
-            if turn_succeeded {
-                self.ring_done(thread_index, cx);
-            }
             self.sync_running_registry(cx); // reflect running → completed in the dashboard (M12-12)
             self.persist_thread(thread_index); // persist the finalized turn to the DB (M12-1)
             self.record_turn_usage(thread_index, cx); // record tokens and cost in the ledger (O11)
             self.maybe_auto_name(thread_index, cx); // after the first turn, ask AI for a title if still default (#6)
             self.maybe_tier2_summary(thread_index, cx); // ✳ one-line summary (P4, only on Done/Failed transitions)
+            self.stamp_turn_checkpoint(thread_index, cx); // post-turn hashes for the checkpoint card (background)
             if let Some(thread) = self.threads.get(thread_index) {
                 let elapsed = thread
                     .turn_started_at
@@ -864,7 +853,6 @@ impl AgentPanel {
         }
         if permission_waiting {
             self.sync_running_registry(cx); // immediately reflect Blocked in the rail/footer/⌘O rollup
-            self.ring_waiting(thread_index, cx);
             if let Some(thread) = self.threads.get(thread_index) {
                 cx.emit(PanelEvent::PermissionWaiting {
                     thread: thread.name.clone(),
@@ -882,8 +870,7 @@ impl AgentPanel {
         }
         if elicitation_waiting {
             self.sync_running_registry(cx); // immediately reflect Blocked (awaiting answer) in the rail/footer/⌘O
-            self.ring_waiting(thread_index, cx);
-            // Put it on the same net as pending approvals (toast, statusbar waiting indicator, Action Required, badge, OS notification, O12).
+                                            // Same net as pending approvals (toast, statusbar waiting indicator, Action Required, badge, OS notification, O12).
             if let Some(thread) = self.threads.get(thread_index) {
                 cx.emit(PanelEvent::QuestionWaiting {
                     thread: thread.name.clone(),

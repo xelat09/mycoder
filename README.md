@@ -6,10 +6,8 @@ Based on [necoder](https://necoder.com), rebuilt for no reason gut driven.
 
 ## Status
 
-Funny. Linux only (Wayland or X11) and built from source: there is no packaged
-build and no update path. The OS keychain is unavailable on Linux, so
-provider API keys are passed through the launch environment, and notification
-sounds are silent. `docs/MANUAL.md` §1 has the details.
+Linux only (Wayland or X11) and built from source: there is no packaged build
+and no update path. `docs/MANUAL.md` §1 has the details.
 
 ## Build from source
 

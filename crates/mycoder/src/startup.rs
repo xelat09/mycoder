@@ -285,8 +285,6 @@ fn install_settings(cx: &mut App, sources: &[ProjectSource], screenshot_mode: bo
     if !screenshot_mode {
         settings::refresh_agent_availability(cx);
     }
-    // Connection API keys live in the OS keychain (issue #38 H3). Tests keep them in memory.
-    settings::install_os_keychain(cx);
 }
 
 /// App identity and the services that hang off it (notifications, keep-awake, terminal/font settings).

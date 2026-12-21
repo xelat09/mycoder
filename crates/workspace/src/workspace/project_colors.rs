@@ -226,7 +226,7 @@ mod tests {
             std::fs::create_dir_all(dir).unwrap();
         }
         let settings_path = root.join("settings.json");
-        std::fs::write(&settings_path, r#"{"onboarded":true}"#).unwrap();
+        std::fs::write(&settings_path, r#"{}"#).unwrap();
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
         let db_path = root.join("mycoder.db");
         let storage = storage::Storage::open(&db_path).unwrap();

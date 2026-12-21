@@ -46,11 +46,9 @@ pub(crate) struct SeatToolCall {
 /// Claude Code's `default` asks before editing, shell, or MCP tools. Codex's `read-only` asks
 /// before writing (codex-acp README: `read-only` / `agent` / `agent-full-access`).
 pub fn seat_permission_mode(agent_label: &str) -> Option<&'static str> {
-    match acp_client::AgentKind::by_label(agent_label)?.id {
-        "claude" => Some("default"),
-        "codex" => Some("read-only"),
-        _ => None,
-    }
+    acp_client::AgentKind::by_label(agent_label)?
+        .capabilities()
+        .seat_permission_mode
 }
 
 /// Whether the title contains a seat tool name (both `mcp__mycoder__fleet_list_tasks` and `mcp.mycoder.fleet_list_tasks` spellings).

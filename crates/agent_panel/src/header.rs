@@ -59,6 +59,8 @@ impl AgentPanel {
             .border_b_1()
             .border_color(theme.border)
             .child(self.render_thread_tabs_strip(cx))
+            // Pending work (running + queued + waiting) across threads, right after the tabs.
+            .children(self.render_pending_work_chip(cx))
             // History (🕘) and New (＋) stay pinned to the right end as in the old tab row.
             .child(
                 div()

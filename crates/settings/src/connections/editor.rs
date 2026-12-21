@@ -1,5 +1,5 @@
 use super::*;
-use gpui::{FontWeight, MouseButton};
+use gpui::{FontWeight, MouseButton, Role, Toggled};
 
 impl SettingsView {
     /// "+ Add connection" (`None`) / "Change…" (`Some(id)`): open the dialog.
@@ -56,15 +56,12 @@ impl SettingsView {
             protocol,
             name,
             base_url,
-            pasted_key: None,
-            saving: false,
             error: None,
         });
         cx.notify();
     }
 
-    /// Development (offscreen verification): open "Add connection" on the Connections page, pick a template, and paste a fake key
-    /// (to capture how keys are masked; nothing is written to the keychain).
+    /// Development (offscreen verification): open "Add connection" on the Connections page and pick a template.
     #[cfg(debug_assertions)]
     pub fn debug_open_connection_editor(
         &mut self,
@@ -77,7 +74,6 @@ impl SettingsView {
         if !preset.is_empty() {
             self.choose_connection_preset(preset, cx);
         }
-        self.accept_connection_key(Some("sk-offscreen-0123456789abcd".to_string()), cx);
     }
 
     pub(crate) fn close_connection_editor(&mut self, cx: &mut Context<Self>) {
@@ -157,56 +153,23 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// "Paste from clipboard": receive a key (never shown in the UI). Only single-line values without whitespace are accepted.
-    pub(crate) fn paste_connection_key(&mut self, cx: &mut Context<Self>) {
-        let text = cx.read_from_clipboard().and_then(|item| item.text());
-        self.accept_connection_key(text, cx);
-    }
-
-    /// Validate the pasted string and store it in the dialog (tested separately from clipboard reading).
-    pub(crate) fn accept_connection_key(&mut self, text: Option<String>, cx: &mut Context<Self>) {
-        let Some(editor) = self.connection_editor.as_mut() else {
-            return;
-        };
-        let key = text.map(|text| text.trim().to_string()).unwrap_or_default();
-        if key.is_empty() || key.chars().any(char::is_whitespace) {
-            editor.error = Some(SharedString::from(i18n::t!(
-                "settings.connection_key_paste_invalid"
-            )));
-        } else {
-            editor.pasted_key = Some(key);
-            editor.error = None;
-        }
-        cx.notify();
-    }
-
-    /// "Save": validate, write the pasted key to the keychain (in the background), then to settings.json. If the key cannot be written,
-    /// do not write settings.json either (no connection without a key is left behind). If settings.json cannot be written for a new connection,
-    /// remove the key that was written.
+    /// "Save": validate the endpoint and write the connection to settings.json.
     pub(crate) fn save_connection_editor(&mut self, cx: &mut Context<Self>) {
         let settings = get(cx);
-        let Some(editor) = self.connection_editor.as_mut() else {
+        let Some(editor) = self.connection_editor.as_ref() else {
             return;
         };
-        if editor.saving {
-            return;
-        }
-        let preset = conn::preset(&editor.preset);
         let name = editor.name.read(cx).plain_text().trim().to_string();
         let base_url = editor.base_url.read(cx).plain_text().trim().to_string();
-        let needs_key = preset.is_none_or(|preset| preset.needs_key);
-        let error = if !conn::is_valid_base_url(&base_url) {
-            Some(i18n::t!("settings.connection_url_invalid"))
-        } else if editor.editing.is_none() && needs_key && editor.pasted_key.is_none() {
-            Some(i18n::t!("settings.connection_key_required"))
-        } else {
-            None
-        };
-        if let Some(error) = error {
-            editor.error = Some(SharedString::from(error));
+        if !conn::is_valid_base_url(&base_url) {
+            let error = i18n::t!("settings.connection_url_invalid");
+            if let Some(editor) = self.connection_editor.as_mut() {
+                editor.error = Some(SharedString::from(error));
+            }
             cx.notify();
             return;
         }
+        let preset = conn::preset(&editor.preset);
         let id = editor
             .editing
             .clone()
@@ -221,54 +184,15 @@ impl SettingsView {
             },
             base_url,
         };
-        let creating = editor.editing.is_none();
-        let key = editor.pasted_key.clone();
-        editor.saving = true;
-        editor.error = None;
-        cx.notify();
-        let store = secret_store(cx);
-        cx.spawn(async move |view, cx| {
-            let stored = match key {
-                Some(key) => {
-                    let (store, id) = (store.clone(), id.clone());
-                    cx.background_executor()
-                        .spawn(async move { store.set(&id, &key) })
-                        .await
+        match set_connection(cx, &id, Some(&setting)) {
+            Ok(()) => self.connection_editor = None,
+            Err(error) => {
+                if let Some(editor) = self.connection_editor.as_mut() {
+                    editor.error = Some(save_failure_message(&error));
                 }
-                None => Ok(()),
-            };
-            let updated = view.update(cx, |view, cx| {
-                let result = stored.and_then(|()| set_connection(cx, &id, Some(&setting)));
-                match result {
-                    Ok(()) => {
-                        view.connection_editor = None;
-                        view.refresh_connection_keys(cx);
-                    }
-                    Err(error) => {
-                        if creating {
-                            // Remove it so no orphaned key remains (a key for a connection absent from settings.json).
-                            let (store, id) = (store.clone(), id.clone());
-                            cx.background_executor()
-                                .spawn(async move {
-                                    if let Err(error) = store.delete(&id) {
-                                        eprintln!("cannot remove the key of a partially written connection: {error:#}");
-                                    }
-                                })
-                                .detach();
-                        }
-                        if let Some(editor) = view.connection_editor.as_mut() {
-                            editor.saving = false;
-                            editor.error = Some(save_failure_message(&error));
-                        }
-                    }
-                }
-                cx.notify();
-            });
-            if let Err(error) = updated {
-                eprintln!("cannot return the connection save result to the UI: {error:#}");
             }
-        })
-        .detach();
+        }
+        cx.notify();
     }
 
     /// The connection dialog (over the Settings surface, centered, width 560).
@@ -283,6 +207,13 @@ impl SettingsView {
         let chip = |id: (&'static str, usize), label: String, chosen: bool| {
             div()
                 .id(id)
+                .role(Role::Button)
+                .aria_label(label.clone())
+                .aria_toggled(if chosen {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
                 .flex_none()
                 .px(px(9.))
                 .h(px(24.))
@@ -321,6 +252,8 @@ impl SettingsView {
         let button = |id: &'static str, text: String, primary: bool| {
             div()
                 .id(id)
+                .role(Role::Button)
+                .aria_label(text.clone())
                 .px(px(13.))
                 .py(px(5.))
                 .rounded(px(6.))
@@ -341,11 +274,16 @@ impl SettingsView {
         if editor.editing.is_none() {
             for (index, candidate) in conn::PRESETS.iter().enumerate() {
                 let preset_id = candidate.id;
+                let focused =
+                    self.focus_run(move |view, _, cx| view.choose_connection_preset(preset_id, cx));
                 presets = presets.child(
-                    chip(
-                        ("connection-preset", index),
-                        preset_label(candidate),
-                        candidate.id == editor.preset,
+                    self.focus_ring(
+                        focused,
+                        chip(
+                            ("connection-preset", index),
+                            preset_label(candidate),
+                            candidate.id == editor.preset,
+                        ),
                     )
                     .on_mouse_down(
                         MouseButton::Left,
@@ -361,11 +299,16 @@ impl SettingsView {
             .unwrap_or_else(|| vec![editor.protocol]);
         let mut protocol_chips = div().flex().gap(px(4.));
         for (index, protocol) in protocols.into_iter().enumerate() {
+            let focused =
+                self.focus_run(move |view, _, cx| view.choose_connection_protocol(protocol, cx));
             protocol_chips = protocol_chips.child(
-                chip(
-                    ("connection-protocol", index),
-                    protocol_label(protocol),
-                    protocol == editor.protocol,
+                self.focus_ring(
+                    focused,
+                    chip(
+                        ("connection-protocol", index),
+                        protocol_label(protocol),
+                        protocol == editor.protocol,
+                    ),
                 )
                 .on_mouse_down(
                     MouseButton::Left,
@@ -375,13 +318,6 @@ impl SettingsView {
                 ),
             );
         }
-        let needs_key = preset.is_none_or(|preset| preset.needs_key);
-        let key_status = match (&editor.pasted_key, editor.editing.is_some(), needs_key) {
-            (Some(key), _, _) => masked_key(key),
-            (None, true, _) => i18n::t!("settings.connection_key_keep"),
-            (None, false, true) => i18n::t!("settings.connection_key_not_pasted"),
-            (None, false, false) => i18n::t!("settings.connection_key_optional"),
-        };
         let docs = preset
             .map(|preset| preset.docs)
             .filter(|docs| !docs.is_empty());
@@ -391,6 +327,9 @@ impl SettingsView {
             i18n::t!("settings.connection_add_title")
         };
         let card = div()
+            .id("connection-editor-dialog")
+            .role(Role::Dialog)
+            .aria_label(title.clone())
             .w(px(560.))
             .flex()
             .flex_col()
@@ -440,35 +379,6 @@ impl SettingsView {
             .child(protocol_chips)
             .child(label(i18n::t!("settings.connection_base_url")))
             .child(field(editor.base_url.clone()))
-            .child(label(i18n::t!("settings.connection_key")))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(
-                        button("connection-paste-key", i18n::t!("settings.connection_paste_key"), false)
-                            .flex_none()
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|view, _, _window, cx| view.paste_connection_key(cx)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(11.))
-                            .text_color(theme.fg1)
-                            .child(SharedString::from(key_status)),
-                    ),
-            )
-            .child(
-                div()
-                    .text_size(px(10.5))
-                    .text_color(theme.fg2)
-                    .child(SharedString::from(i18n::t!("settings.connection_key_note"))),
-            )
             .when_some(docs, |card, docs| {
                 card.child(
                     div()
@@ -489,28 +399,30 @@ impl SettingsView {
                     .items_center()
                     .justify_end()
                     .gap(px(8.))
-                    .child(
-                        button("connection-cancel", i18n::t!("settings.launch_cancel"), false)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|view, _, _window, cx| view.close_connection_editor(cx)),
-                            ),
-                    )
-                    .child(
-                        button(
-                            "connection-save",
-                            if editor.saving {
-                                i18n::t!("settings.connection_saving")
-                            } else {
-                                i18n::t!("settings.launch_save")
-                            },
-                            true,
+                    .child({
+                        let focused =
+                            self.focus_run(|view, _, cx| view.close_connection_editor(cx));
+                        self.focus_ring(
+                            focused,
+                            button("connection-cancel", i18n::t!("settings.launch_cancel"), false),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|view, _, _window, cx| view.close_connection_editor(cx)),
+                        )
+                    })
+                    .child({
+                        let focused =
+                            self.focus_run(|view, _, cx| view.save_connection_editor(cx));
+                        self.focus_ring(
+                            focused,
+                            button("connection-save", i18n::t!("settings.launch_save"), true),
                         )
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(|view, _, _window, cx| view.save_connection_editor(cx)),
-                        ),
-                    ),
+                        )
+                    }),
             );
         Some(
             div()

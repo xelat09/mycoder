@@ -3,16 +3,8 @@
 use super::*;
 
 /// Login trace (don't read the contents of the credentials, just see if they exist). [`AgentKind::configured_auth_state`]
-/// (this machine) and when the AI ​​agent page in the settings looks SSH ahead ([`readiness`]) use the same table.
-pub(crate) struct LoginTraces {
-    /// If there is a value, it can be used as is (API key).
-    pub(crate) ready_env: &'static [&'static str],
-    /// Login trace if value exists (not confirmed).
-    pub(crate) env: &'static [&'static str],
-    /// If you can see it from the home page, there will be a sign of login (I haven't confirmed it).
-    pub(crate) files: &'static [&'static str],
-}
-
+/// (this machine) and when the AI agent page in the settings looks SSH ahead ([`readiness`]) use the same
+/// [`AuthModes`] table.
 /// OpenCode credentials (as seen from home). On this machine I also see `XDG_DATA_HOME` ([`opencode_auth_exists`]).
 pub(crate) const OPENCODE_AUTH: &str = ".local/share/opencode/auth.json";
 
@@ -124,12 +116,10 @@ pub async fn refresh_agent_auth_states(
                 }
                 // Since the status command can take up to 2 seconds, place it only in the background processing of this explicit refresh.
                 // Never call cached_agent_auth_states()/composer from render (to eliminate startup delay).
-                let status_available = match agent.id {
-                    "claude" => command_succeeds("claude", &["auth", "status"]),
-                    "codex" => command_succeeds("codex", &["login", "status"]),
-                    "copilot" => command_succeeds("gh", &["auth", "status"]),
-                    _ => false,
-                };
+                let status_available = agent
+                    .spec()
+                    .and_then(|spec| spec.auth.status)
+                    .is_some_and(|status| command_succeeds(status.binary, status.args));
                 if status_available || state == AgentAuthState::Available {
                     return AgentAuthState::Available;
                 }
@@ -178,60 +168,9 @@ impl AgentKind {
         )
     }
 
-    /// Login trace table ([`LoginTraces`]). View the same table on this machine and on SSH.
-    pub(crate) fn login_traces(&self) -> LoginTraces {
-        match self.id {
-            "claude" => LoginTraces {
-                ready_env: &["ANTHROPIC_API_KEY"],
-                env: &[],
-                files: &[".claude/.credentials.json"],
-            },
-            "codex" => LoginTraces {
-                ready_env: &["OPENAI_API_KEY", "CODEX_ACCESS_TOKEN"],
-                env: &[],
-                files: &[".codex/auth.json"],
-            },
-            "copilot" => LoginTraces {
-                ready_env: &[],
-                env: &[
-                    "COPILOT_GITHUB_TOKEN",
-                    "GH_TOKEN",
-                    "GITHUB_TOKEN",
-                    "COPILOT_PROVIDER_API_KEY",
-                ],
-                files: &[".copilot/config.json", ".config/gh/hosts.yml"],
-            },
-            "qwen" => LoginTraces {
-                ready_env: &[],
-                env: &[
-                    "DASHSCOPE_API_KEY",
-                    "OPENAI_API_KEY",
-                    "ANTHROPIC_API_KEY",
-                    "GEMINI_API_KEY",
-                ],
-                files: &[".qwen/settings.json", ".qwen/.env"],
-            },
-            "opencode" => LoginTraces {
-                ready_env: &[],
-                env: &["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY"],
-                files: &[OPENCODE_AUTH],
-            },
-            "kimi" => LoginTraces {
-                ready_env: &[],
-                env: &["KIMI_API_KEY"],
-                files: &[".kimi-code/config.toml", ".kimi-code/credentials.json"],
-            },
-            "grok" => LoginTraces {
-                ready_env: &[],
-                env: &["XAI_API_KEY"],
-                files: &[".grok/config.toml", ".grok/credentials.json"],
-            },
-            _ => LoginTraces {
-                ready_env: &[],
-                env: &[],
-                files: &[],
-            },
-        }
+    /// Login trace table ([`AuthModes`]). View the same table on this machine and on SSH.
+    pub(crate) fn login_traces(&self) -> AuthModes {
+        self.spec().map(|spec| spec.auth).unwrap_or_default()
     }
 
     /// Determine the login status from the trace (do not check the presence or absence of CLI). Environment variables and file views are passed by the caller.

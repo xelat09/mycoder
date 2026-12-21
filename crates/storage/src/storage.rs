@@ -32,6 +32,7 @@ mod util;
 mod windows;
 mod worker;
 
+pub use checkpoints::sha256_hex;
 pub use schema::*;
 pub use worker::{default_blobs_dir, default_db_path, set_ui_thread, Storage};
 

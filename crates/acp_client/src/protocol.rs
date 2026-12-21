@@ -436,7 +436,7 @@ pub enum AgentEvent {
     /// It's not a failure, but it's news that I don't want to proceed with silently (such as not being able to hand over the MCP server). 1 line in transcript
     /// Just issue it, do not touch the turn state (running / auth_required).
     Notice(String),
-    /// Names of variables not read from `.mycoder/task.env` in the repository since this is a session passing the key for the connection
+    /// Names of variables not read from `.mycoder/task.env` in the repository since this session passes a connection
     /// (Name order, issue #38 H3, [`connections::guarded_from_task_env`]). The UI puts this into words (one line in the transcript).
     TaskEnvSkipped(Vec<String>),
     /// History played by `session/load` (O15). Only when [`SessionPreferences::replay_history`], load is
@@ -481,7 +481,7 @@ pub enum AgentEvent {
 ///
 /// **`Display` does not contain stderr** — Error sentences can appear in the logs and saved transcripts, so the secret is
 /// Stderr that can be mixed is output only to the screen (UI that reads [`Self::stderr`]). The stderr line passed to the agent
-/// The value of the secret name in env and the well-known key shape are hidden ([`mask_secrets`]).
+/// The value of the secret name in env and the well-known key shape are hidden ([`crate::secrets::mask_secrets`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentExited {
     /// Exit code (`None` if not terminated by a signal, etc.).
@@ -514,7 +514,7 @@ impl std::error::Error for AgentExited {}
 pub enum TurnEnd {
     /// Normal completion or upper limit reached (`EndTurn` / `MaxTokens` / `MaxTurnRequests`).
     Completed,
-    /// Interruption (`Refusal` / `Cancelled`) = ending that requires the user's attention. The completion sound does not sound.
+    /// Interruption (`Refusal` / `Cancelled`) = ending that requires the user's attention (shown as interrupted, not completed).
     Interrupted,
 }
 

@@ -10,7 +10,7 @@ use editor_view::{ComposerEvent, EditorView};
 use gpui::{
     canvas, div, linear_color_stop, linear_gradient, prelude::*, px, svg, Bounds, Context,
     DispatchPhase, Div, Entity, FocusHandle, Focusable, Hsla, KeyDownEvent, MouseButton,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Window,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Role, SharedString, Window,
 };
 use settings_core::Settings;
 use std::cell::Cell;

@@ -475,6 +475,28 @@ pub struct OpenProposalRow {
     /// Current phase of the task registered by the row (`None` if unregistered or absent from the ledger).
     pub task_phase: Option<TaskPhase>,
 }
+/// One file of a checkpoint card ([`Storage::load_checkpoint_card`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckpointFileRecord {
+    pub path: PathBuf,
+    /// Content just before the turn (`None` = the file did not exist then).
+    pub before: Option<String>,
+    /// SHA-256 hex of the content just after the turn (`None` = absent then).
+    /// Meaningful only when [`CheckpointRecord::stamped`] is true.
+    pub after: Option<String>,
+}
+
+/// Everything the checkpoint card shows: the pre-change snapshot plus the stamped post-turn hashes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckpointRecord {
+    pub id: i64,
+    pub label: String,
+    pub created_at: i64,
+    /// Whether the post-turn hashes were stamped (the turn ended and the hook recorded them).
+    /// False = still mid-turn (or the checkpoint predates stamping), so "changed since" cannot be judged.
+    pub stamped: bool,
+    pub files: Vec<CheckpointFileRecord>,
+}
 // ── redb tables (one per former SQL table) ──────────────────────────────────────────
 
 pub(crate) const WINDOW_SESSIONS: TableDefinition<&str, &str> =
@@ -580,6 +602,18 @@ pub(crate) struct CheckpointRow {
     pub(crate) thread_id: String,
     pub(crate) label: String,
     pub(crate) created_at: i64,
+    /// Post-turn content hashes, stamped when the turn ended ([`Storage::stamp_checkpoint`]).
+    /// Old rows have no field (serde default) and read as "not stamped".
+    #[serde(default)]
+    pub(crate) post_turn: Option<Vec<CheckpointPostFile>>,
+}
+
+/// One file's post-turn state in a checkpoint row (hash only; the content itself is not kept).
+#[derive(Serialize, Deserialize)]
+pub(crate) struct CheckpointPostFile {
+    pub(crate) path: String,
+    /// SHA-256 hex of the content after the turn; `None` = the file did not exist after the turn.
+    pub(crate) hash: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]

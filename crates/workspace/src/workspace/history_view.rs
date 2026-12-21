@@ -1195,11 +1195,7 @@ mod tests {
         ));
         std::fs::create_dir_all(&root).expect("can create the working directory");
         let settings_path = root.join("settings.json");
-        std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .expect("can write settings");
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).expect("can write settings");
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
         let panel = cx.new(|cx| AgentPanel::new(Theme::dark(), cx));
         let input = cx.new(|cx| EditorView::plain(Theme::dark(), project_color(0), true, cx));
@@ -1286,7 +1282,7 @@ mod tests {
             &settings_path,
             // The unlaunchable agent is Claude (see the seeded `agent_servers.claude`); make it the
             // default — a fresh thread presets OpenCode now, which is launchable here.
-            r#"{"onboarded":true,"agent_prewarm":false,"default_agent":"Claude Code","enabled_agents":["claude"],
+            r#"{"agent_prewarm":false,"default_agent":"Claude Code","enabled_agents":["claude"],
                 "agent_servers":{"claude":{"type":"custom","command":"/nonexistent/mycoder-test-agent"}}}"#,
         )
         .expect("can write settings");

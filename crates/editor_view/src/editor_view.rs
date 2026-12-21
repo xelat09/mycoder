@@ -27,12 +27,14 @@ mod cursor;
 mod document;
 mod edit;
 mod element;
+mod fold;
 mod input;
 mod mouse;
 mod preview;
 mod render;
 mod scroll;
 mod shaping;
+mod snippets;
 mod wrap;
 
 #[cfg(test)]
@@ -50,6 +52,8 @@ const GUTTER_PADDING: f32 = 10.0; // left and right margins of line number
 /// Right margin subtracted from composer's wrapping width (2px caret at the end of the line cannot be cut off).
 const COMPOSER_WRAP_MARGIN: f32 = 2.0;
 const GUTTER_MIN_WIDTH: f32 = 46.0; // UI-SPEC §1.4 Line number gutter 46
+/// Width (px) reserved at the right edge of the gutter for the fold marker.
+const FOLD_MARKER_WIDTH: f32 = 14.0;
 /// Extra margin for maximum horizontal scrolling (px): 2px caret at end of line + Bold/Italic run
 /// Advance Absorption of the difference (line width is measured in one run of a single color, so it may be a few pixels different from the drawing).
 const H_SCROLL_SLACK: f32 = 16.0;
@@ -103,6 +107,11 @@ actions!(
         Cancel,
         // ── soft wrap (M10-12, ⌥Z) ──
         ToggleSoftWrap,
+        // ── code folding (P6 E1) ──
+        Fold,
+        Unfold,
+        ToggleFold,
+        UnfoldAll,
         // ── rendered preview (⌘⇧V, Markdown/HTML) ──
         ToggleRenderedMarkdown,
         // ── Horizontal preview (⌘K V, Markdown, O29) ──
@@ -303,6 +312,15 @@ pub struct EditorView {
     last_dwell_anchor: Option<Point<Pixels>>,
     /// In-progress dwell timer (replace old task with drop = cancel).
     _hover_task: Option<gpui::Task<()>>,
+    /// Code folding state of **this view**. Per view and not persisted: it is dropped with the tab
+    /// (the file itself is unchanged by folding). Ranges are recomputed when the buffer changes;
+    /// collapsed folds stay until the user unfolds them or the tab closes.
+    folds: editor_core::fold::FoldState,
+    /// Buffer version [`Self::folds`]' ranges were computed for.
+    fold_ranges_version: u64,
+    /// Live snippet expansion (Tab-expanded template with navigable placeholders).
+    /// Per view; dropped on Escape, undo/redo or a buffer replacement.
+    snippets: Option<editor_core::snippet::SnippetSession>,
 }
 
 /// Position to save for ⌘F Esc return (select + scroll). The contents can be invalidated by editing.
@@ -358,6 +376,9 @@ impl EditorView {
             hover_generation: 0,
             last_dwell_anchor: None,
             _hover_task: None,
+            folds: editor_core::fold::FoldState::new(),
+            fold_ranges_version: u64::MAX,
+            snippets: None,
             scroll_top: px(0.),
             scroll_left: px(0.),
             line_widths: Vec::new(),

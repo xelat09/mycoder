@@ -1,7 +1,13 @@
 use super::*;
-use gpui::{svg, Div, FontWeight, MouseButton};
+use gpui::{svg, Div, FontWeight, MouseButton, Role, Toggled};
 
 impl SettingsView {
+    /// Expand / collapse one tool category in a connector's details (mouse and keyboard share this).
+    pub(crate) fn toggle_connector_group(&mut self, access: ToolAccess, cx: &mut Context<Self>) {
+        self.connectors.expanded = (self.connectors.expanded != Some(access)).then_some(access);
+        cx.notify();
+    }
+
     /// Three-level switch. `None` for `selected` means the tools have mixed permissions.
     fn level_segments(
         &self,
@@ -24,37 +30,51 @@ impl SettingsView {
             let chosen = selected == Some(level);
             let name = name.to_string();
             let tools = tools.clone();
+            let key_name = name.clone();
+            let key_tools = tools.clone();
             segments = segments.child(
-                div()
-                    .id((id, id_base * LEVELS.len() + index))
-                    .h(px(22.))
-                    .px(px(8.))
-                    .flex()
-                    .items_center()
-                    .when(index > 0, |segment| {
-                        segment.border_l_1().border_color(theme.border)
-                    })
-                    .text_size(px(10.5))
-                    .cursor_pointer()
-                    .when(chosen, |segment| {
-                        segment
-                            .bg(theme.bg3)
-                            .text_color(theme.fg0)
-                            .font_weight(FontWeight::SEMIBOLD)
-                    })
-                    .when(!chosen, |segment| {
-                        segment
-                            .text_color(theme.fg2)
-                            .hover(|style| style.text_color(theme.fg0))
-                    })
-                    .child(SharedString::from(level_label(level)))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |view, _, _window, cx| {
-                            cx.stop_propagation();
-                            view.set_connector_tools(&name, tools.clone(), level, cx);
-                        }),
-                    ),
+                self.focusable(
+                    move |view, _, cx| {
+                        view.set_connector_tools(&key_name, key_tools.clone(), level, cx)
+                    },
+                    div()
+                        .id((id, id_base * LEVELS.len() + index))
+                        .role(Role::Button)
+                        .aria_label(level_label(level))
+                        .aria_toggled(if chosen {
+                            Toggled::True
+                        } else {
+                            Toggled::False
+                        })
+                        .h(px(22.))
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .when(index > 0, |segment| {
+                            segment.border_l_1().border_color(theme.border)
+                        })
+                        .text_size(px(10.5))
+                        .cursor_pointer()
+                        .when(chosen, |segment| {
+                            segment
+                                .bg(theme.bg3)
+                                .text_color(theme.fg0)
+                                .font_weight(FontWeight::SEMIBOLD)
+                        })
+                        .when(!chosen, |segment| {
+                            segment
+                                .text_color(theme.fg2)
+                                .hover(|style| style.text_color(theme.fg0))
+                        })
+                        .child(SharedString::from(level_label(level)))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |view, _, _window, cx| {
+                                cx.stop_propagation();
+                                view.set_connector_tools(&name, tools.clone(), level, cx);
+                            }),
+                        ),
+                ),
             );
         }
         segments
@@ -140,21 +160,28 @@ impl SettingsView {
                             ))),
                     ),
             )
-            .child(
-                div()
-                    .id("connector-close")
-                    .flex_none()
-                    .px(px(4.))
-                    .text_size(px(15.))
-                    .text_color(theme.fg2)
-                    .cursor_pointer()
-                    .hover(|style| style.text_color(theme.fg0))
-                    .child("✕")
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|view, _, _window, cx| view.close_connector(cx)),
-                    ),
-            );
+            .child({
+                let label = i18n::t!("close");
+                let focused = self.focus_run(|view, _, cx| view.close_connector(cx));
+                self.focus_ring(
+                    focused,
+                    div()
+                        .id("connector-close")
+                        .role(Role::Button)
+                        .aria_label(label)
+                        .flex_none()
+                        .px(px(4.))
+                        .text_size(px(15.))
+                        .text_color(theme.fg2)
+                        .cursor_pointer()
+                        .hover(|style| style.text_color(theme.fg0))
+                        .child("✕")
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|view, _, _window, cx| view.close_connector(cx)),
+                        ),
+                )
+            });
 
         let claude_row = box_style().child(
             div()
@@ -195,30 +222,32 @@ impl SettingsView {
                             })),
                         )),
                 )
-                .child(
-                    self.connector_action(
-                        ("connector-manage", 0),
-                        i18n::t!(if connector.codex_app_id.is_some() {
-                            "settings.connectors_codex_manage"
-                        } else {
-                            "settings.connectors_manage"
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener({
-                            let url = if connector.codex_app_id.is_some() {
-                                "https://chatgpt.com/apps"
+                .child({
+                    let url = if connector.codex_app_id.is_some() {
+                        "https://chatgpt.com/apps"
+                    } else {
+                        CLAUDE_CONNECTORS_URL
+                    }
+                    .to_string();
+                    let key_url = url.clone();
+                    self.focusable(
+                        move |_view, _, cx| cx.emit(SettingsViewEvent::OpenUrl(key_url.clone())),
+                        self.connector_action(
+                            ("connector-manage", 0),
+                            i18n::t!(if connector.codex_app_id.is_some() {
+                                "settings.connectors_codex_manage"
                             } else {
-                                CLAUDE_CONNECTORS_URL
-                            }
-                            .to_string();
-                            move |_view, _, _window, cx| {
+                                "settings.connectors_manage"
+                            }),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |_view, _, _window, cx| {
                                 cx.emit(SettingsViewEvent::OpenUrl(url.clone()));
-                            }
-                        }),
-                    ),
-                ),
+                            }),
+                        ),
+                    )
+                }),
         );
 
         let mut permissions = box_style();
@@ -243,63 +272,69 @@ impl SettingsView {
                 names,
                 cx,
             );
+            let group_focused =
+                self.focus_run(move |view, _, cx| view.toggle_connector_group(access, cx));
             permissions = permissions.child(
-                div()
-                    .id(("connector-group", group_index))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .px(px(10.))
-                    .py(px(8.))
-                    .cursor_pointer()
-                    .when(row_index > 0, |row| {
-                        row.border_t_1().border_color(theme.border)
-                    })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |view, _, _window, cx| {
-                            view.connectors.expanded =
-                                (view.connectors.expanded != Some(access)).then_some(access);
-                            cx.notify();
-                        }),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(12.))
-                            .text_color(theme.fg2)
-                            .child(if open { "⌄" } else { "›" }),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_baseline()
-                                    .gap(px(6.))
-                                    .text_size(px(12.))
-                                    .text_color(theme.fg0)
-                                    .child(SharedString::from(label))
-                                    .child(
-                                        div()
-                                            .text_size(px(10.5))
-                                            .text_color(theme.fg2)
-                                            .child(SharedString::from(tools.len().to_string())),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(10.5))
-                                    .text_color(theme.fg2)
-                                    .child(SharedString::from(sub)),
-                            ),
-                    )
-                    .child(segments),
+                self.focus_ring(
+                    group_focused,
+                    div()
+                        .id(("connector-group", group_index))
+                        .role(Role::Button)
+                        .aria_label(label.clone())
+                        .aria_expanded(open)
+                        .flex()
+                        .items_center()
+                        .gap(px(10.))
+                        .px(px(10.))
+                        .py(px(8.))
+                        .cursor_pointer()
+                        .when(row_index > 0, |row| {
+                            row.border_t_1().border_color(theme.border)
+                        })
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |view, _, _window, cx| {
+                                view.toggle_connector_group(access, cx);
+                            }),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .w(px(12.))
+                                .text_color(theme.fg2)
+                                .child(if open { "⌄" } else { "›" }),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_baseline()
+                                        .gap(px(6.))
+                                        .text_size(px(12.))
+                                        .text_color(theme.fg0)
+                                        .child(SharedString::from(label))
+                                        .child(
+                                            div()
+                                                .text_size(px(10.5))
+                                                .text_color(theme.fg2)
+                                                .child(SharedString::from(tools.len().to_string())),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(10.5))
+                                        .text_color(theme.fg2)
+                                        .child(SharedString::from(sub)),
+                                ),
+                        )
+                        .child(segments),
+                ),
             );
             row_index += 1;
             if open {

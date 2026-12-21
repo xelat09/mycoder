@@ -27,7 +27,7 @@ pub(crate) async fn startup_exit(
     Some(AgentExited {
         code: status.code(),
         signal: status.signal(),
-        stderr: mask_secrets(tail.lines(), env),
+        stderr: crate::secrets::mask_secrets(tail.lines(), env),
     })
 }
 
@@ -77,17 +77,8 @@ pub(crate) async fn run_session_attempt(
     // OpenCode Chat: merge the layers' `OPENCODE_CONFIG_CONTENT`, then force the Chat agent and
     // the isolation switches (only when the adapter is OpenCode and a Chat prompt is present).
     apply_opencode_chat(command, preferences, &opencode_config_layers, &mut spec)?;
-    // Value to hide from stderr when it crashes immediately after startup (in addition to env, `providers/set` header = key).
-    let mut secret_env = spec.env.clone();
-    if let Some(provider) = preferences
-        .connection
-        .as_ref()
-        .and_then(|connection| connection.provider.as_ref())
-    {
-        for (name, value) in &provider.headers {
-            secret_env.insert(format!("CONNECTION_HEADER_{name}"), value.clone());
-        }
-    }
+    // Environment values to hide from stderr when the agent crashes immediately after startup.
+    let secret_env = spec.env.clone();
     // Don't use `CLAUDE_CODE_EXECUTABLE`, which points to a file that doesn't exist (use Claude Code included with the adapter).
     if let Some(missing) = ignore_missing_claude_executable(host.as_ref(), command, &mut spec) {
         let message = format!(

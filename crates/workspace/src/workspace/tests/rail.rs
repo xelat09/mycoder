@@ -21,7 +21,7 @@ fn rail_focus_routes_arrow_keys_to_projects(cx: &mut gpui::TestAppContext) {
     std::fs::create_dir_all(&project_a).unwrap();
     std::fs::create_dir_all(&project_b).unwrap();
     let settings_path = root.join("settings.json");
-    std::fs::write(&settings_path, r#"{"onboarded":true}"#).unwrap();
+    std::fs::write(&settings_path, r#"{}"#).unwrap();
     cx.update(|cx| settings::init(Some(settings_path), None, cx));
 
     let (workspace, cx) = cx.add_window_view(|_window, cx| {
@@ -121,11 +121,7 @@ fn rail_keys_skip_task_worktrees(cx: &mut gpui::TestAppContext) {
         std::fs::create_dir_all(path).unwrap();
     }
     let settings_path = root.join("settings.json");
-    std::fs::write(
-        &settings_path,
-        r#"{"onboarded":true,"agent_prewarm":false}"#,
-    )
-    .unwrap();
+    std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
     cx.update(|cx| settings::init(Some(settings_path), None, cx));
 
     let (workspace, cx) =
@@ -220,7 +216,7 @@ fn restoring_a_projects_tabs_does_not_steal_the_rails_keys(cx: &mut gpui::TestAp
     let page = project_b.join("index.html");
     std::fs::write(&page, "<h1>hi</h1>\n").unwrap();
     let settings_path = root.join("settings.json");
-    std::fs::write(&settings_path, r#"{"onboarded":true}"#).unwrap();
+    std::fs::write(&settings_path, r#"{}"#).unwrap();
     cx.update(|cx| settings::init(Some(settings_path), None, cx));
 
     let (workspace, cx) = cx.add_window_view(|_window, cx| {
@@ -287,11 +283,7 @@ fn the_rail_threads_icon_switches_the_left_column(cx: &mut gpui::TestAppContext)
     ));
     std::fs::create_dir_all(&root).unwrap();
     let settings_path = root.join("settings.json");
-    std::fs::write(
-        &settings_path,
-        r#"{"onboarded":true,"agent_prewarm":false}"#,
-    )
-    .unwrap();
+    std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
     cx.update(|cx| settings::init(Some(settings_path), None, cx));
     let (workspace, cx) =
         cx.add_window_view(|_, cx| Workspace::new(vec![root.clone()], Theme::dark(), None, cx));

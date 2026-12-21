@@ -1,7 +1,7 @@
 //! Preferences rows for the terminal (color scheme, shell, Ghostty import) and folder pickers.
 
 use super::*;
-use gpui::{Div, MouseButton};
+use gpui::{Div, MouseButton, Role};
 
 impl SettingsView {
     /// Terminal color-scheme file (O25): "Choose..." / "Reset to Default". The subtitle shows the
@@ -15,6 +15,8 @@ impl SettingsView {
         let small_button = |id: &'static str, label: String| {
             div()
                 .id(id)
+                .role(Role::Button)
+                .aria_label(label.clone())
                 .px(px(8.))
                 .py(px(3.))
                 .rounded(px(5.))
@@ -27,14 +29,21 @@ impl SettingsView {
                 .child(SharedString::from(label))
         };
         let current = settings.terminal_color_scheme.trim().to_string();
+        let pick_focused = self.focus_run(|view, _, cx| view.pick_terminal_color_scheme(cx));
+        let reset_focused = !current.is_empty()
+            && self
+                .focus_run(|view, _, cx| view.reset_terminal_setting("terminal_color_scheme", cx));
         let control = div()
             .flex()
             .items_center()
             .gap(px(6.))
             .child(
-                small_button(
-                    "terminal-color-scheme-pick",
-                    i18n::t!("settings.terminal_color_scheme_pick"),
+                self.focus_ring(
+                    pick_focused,
+                    small_button(
+                        "terminal-color-scheme-pick",
+                        i18n::t!("settings.terminal_color_scheme_pick"),
+                    ),
                 )
                 .on_mouse_down(
                     MouseButton::Left,
@@ -43,20 +52,17 @@ impl SettingsView {
             )
             .when(!current.is_empty(), |row| {
                 row.child(
-                    small_button(
-                        "terminal-color-scheme-reset",
-                        i18n::t!("settings.terminal_color_scheme_reset"),
+                    self.focus_ring(
+                        reset_focused,
+                        small_button(
+                            "terminal-color-scheme-reset",
+                            i18n::t!("settings.terminal_color_scheme_reset"),
+                        ),
                     )
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|view, _, _window, cx| {
-                            let result = set_user_value(
-                                cx,
-                                "terminal_color_scheme",
-                                serde_json::Value::String(String::new()),
-                            );
-                            view.report_save(result, cx);
-                            cx.notify();
+                            view.reset_terminal_setting("terminal_color_scheme", cx);
                         }),
                     ),
                 )
@@ -87,21 +93,29 @@ impl SettingsView {
     /// terminal settings.
     pub(crate) fn ghostty_import_row(&self, cx: &mut Context<Self>) -> Div {
         let theme = self.theme.clone();
-        let control = div()
-            .id("terminal-ghostty-import")
-            .px(px(8.))
-            .py(px(3.))
-            .rounded(px(5.))
-            .border_1()
-            .border_color(theme.border)
-            .text_size(px(11.))
-            .text_color(theme.fg1)
-            .cursor_pointer()
-            .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-            .child(SharedString::from(i18n::t!("settings.ghostty_import")))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|view, _, _window, cx| view.import_ghostty(cx)),
+        let label = i18n::t!("settings.ghostty_import");
+        let focused = self.focus_run(|view, _, cx| view.import_ghostty(cx));
+        let control = self
+            .focus_ring(
+                focused,
+                div()
+                    .id("terminal-ghostty-import")
+                    .role(Role::Button)
+                    .aria_label(label.clone())
+                    .px(px(8.))
+                    .py(px(3.))
+                    .rounded(px(5.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .text_size(px(11.))
+                    .text_color(theme.fg1)
+                    .cursor_pointer()
+                    .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                    .child(SharedString::from(label))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|view, _, _window, cx| view.import_ghostty(cx)),
+                    ),
             )
             .into_any_element();
         self.pref_row_with_keywords(
@@ -182,6 +196,8 @@ impl SettingsView {
         let small_button = |id: &'static str, label: String| {
             div()
                 .id(id)
+                .role(Role::Button)
+                .aria_label(label.clone())
                 .px(px(8.))
                 .py(px(3.))
                 .rounded(px(5.))
@@ -194,14 +210,20 @@ impl SettingsView {
                 .child(SharedString::from(label))
         };
         let current = settings.terminal_shell.trim().to_string();
+        let pick_focused = self.focus_run(|_view, _, cx| cx.emit(SettingsViewEvent::PickShell));
+        let reset_focused = !current.is_empty()
+            && self.focus_run(|view, _, cx| view.reset_terminal_setting("terminal_shell", cx));
         let control = div()
             .flex()
             .items_center()
             .gap(px(6.))
             .child(
-                small_button(
-                    "terminal-shell-pick",
-                    i18n::t!("settings.terminal_shell_pick"),
+                self.focus_ring(
+                    pick_focused,
+                    small_button(
+                        "terminal-shell-pick",
+                        i18n::t!("settings.terminal_shell_pick"),
+                    ),
                 )
                 .on_mouse_down(
                     MouseButton::Left,
@@ -210,20 +232,17 @@ impl SettingsView {
             )
             .when(!current.is_empty(), |row| {
                 row.child(
-                    small_button(
-                        "terminal-shell-reset",
-                        i18n::t!("settings.terminal_shell_reset"),
+                    self.focus_ring(
+                        reset_focused,
+                        small_button(
+                            "terminal-shell-reset",
+                            i18n::t!("settings.terminal_shell_reset"),
+                        ),
                     )
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|view, _, _window, cx| {
-                            let result = set_user_value(
-                                cx,
-                                "terminal_shell",
-                                serde_json::Value::String(String::new()),
-                            );
-                            view.report_save(result, cx);
-                            cx.notify();
+                            view.reset_terminal_setting("terminal_shell", cx);
                         }),
                     ),
                 )
@@ -273,6 +292,13 @@ impl SettingsView {
             }
         })
         .detach();
+    }
+
+    /// Clear a terminal setting back to its default (mouse and keyboard share this).
+    fn reset_terminal_setting(&mut self, key: &str, cx: &mut Context<Self>) {
+        let result = set_user_value(cx, key, serde_json::Value::String(String::new()));
+        self.report_save(result, cx);
+        cx.notify();
     }
 
     /// Choose the chat storage folder with a folder picker. Don't move existing chats (only newly

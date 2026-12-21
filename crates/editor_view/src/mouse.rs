@@ -18,20 +18,31 @@ impl EditorView {
         self.blink_visible = true; // Materializes immediately after placing the caret by clicking
         self.cancel_hover(cx);
         let offset = self.offset_for_position(event.position, window);
-        // Click on gutter's diff bar area (left edge ~10px) → hunk operation popover (M11-10).
         if !self.plain {
             if let Some(origin) = self.content_origin {
+                let snapshot = self.buffer.snapshot();
+                let relative_y = (event.position.y - origin.y + self.scroll_top).max(px(0.));
+                let display_row =
+                    (f32::from(relative_y) / self.line_height_value()).floor() as usize;
+                let clamped_display_row =
+                    display_row.min(self.wrap_map.total_display_rows().saturating_sub(1));
+                let (row, _) = if self.wrap_map.key.0 == snapshot.version() {
+                    self.wrap_map.display_to_logical(clamped_display_row)
+                } else {
+                    (display_row.min(snapshot.line_count().saturating_sub(1)), 0)
+                };
+                // Fold marker (right edge of the gutter): toggle the fold starting at that line.
+                if event.position.x >= origin.x - px(FOLD_MARKER_WIDTH)
+                    && event.position.x < origin.x
+                    && self.folds.range_starting_at(row).is_some()
+                {
+                    self.toggle_fold_at_line(row, cx);
+                    self.focus_handle.focus(window, cx);
+                    return;
+                }
+                // Click on gutter's diff bar area (left edge ~10px) → hunk operation popover (M11-10).
                 let gutter_left = origin.x - self.gutter_width;
                 if event.position.x >= gutter_left && event.position.x < gutter_left + px(10.) {
-                    let snapshot = self.buffer.snapshot();
-                    let relative_y = (event.position.y - origin.y + self.scroll_top).max(px(0.));
-                    let display_row =
-                        (f32::from(relative_y) / self.line_height_value()).floor() as usize;
-                    let (row, _) = if self.wrap_map.key.0 == snapshot.version() {
-                        self.wrap_map.display_to_logical(display_row)
-                    } else {
-                        (display_row.min(snapshot.line_count().saturating_sub(1)), 0)
-                    };
                     let row32 = row as u32;
                     if let Some(hunk) = self
                         .diff_hunks

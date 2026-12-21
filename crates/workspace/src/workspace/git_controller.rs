@@ -2066,11 +2066,7 @@ mod tests {
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         let settings_path = root.join("settings.json");
-        std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .unwrap();
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
         cx.update(|cx| {
             settings::init(Some(settings_path), None, cx);
             // Install the default keymap so ⌘V / ⌘Z / ⌘⏎ go through as real keystrokes.
@@ -2371,11 +2367,7 @@ mod tests {
         assert!(git(&["commit", "-q", "-m", "init"]));
 
         let settings_path = root.join("settings.json");
-        std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .unwrap();
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
         let (workspace, cx) =
             cx.add_window_view(|_, cx| Workspace::new(vec![repo.clone()], Theme::dark(), None, cx));

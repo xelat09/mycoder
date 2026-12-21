@@ -12,7 +12,7 @@ fn opening_a_surface_while_the_agent_is_maximized_unmaximizes_it(cx: &mut gpui::
     let file = root.join("a.txt");
     std::fs::write(&file, "x\n").unwrap();
     let settings_path = root.join("settings.json");
-    std::fs::write(&settings_path, r#"{"onboarded":true}"#).unwrap();
+    std::fs::write(&settings_path, r#"{}"#).unwrap();
     cx.update(|cx| settings::init(Some(settings_path), None, cx));
 
     let (workspace, cx) = cx
@@ -65,7 +65,7 @@ fn agent_full_screen_keeps_thread_tab_keys(cx: &mut gpui::TestAppContext) {
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let settings_path = root.join("settings.json");
-    std::fs::write(&settings_path, r#"{"onboarded":true}"#).unwrap();
+    std::fs::write(&settings_path, r#"{}"#).unwrap();
     cx.update(|cx| {
         settings::init(Some(settings_path), None, cx);
         let bindings = keymap_core::load_bindings(keymap_core::DEFAULT_KEYMAP_JSON, cx)
@@ -137,11 +137,7 @@ fn cmd_t_in_the_agent_composer_opens_a_new_thread(cx: &mut gpui::TestAppContext)
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let settings_path = root.join("settings.json");
-    std::fs::write(
-        &settings_path,
-        r#"{"onboarded":true,"agent_prewarm":false}"#,
-    )
-    .unwrap();
+    std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
     cx.update(|cx| {
         settings::init(Some(settings_path), None, cx);
         let bindings = keymap_core::load_bindings(keymap_core::DEFAULT_KEYMAP_JSON, cx)
@@ -354,6 +350,41 @@ fn agent_tab_content_fills_and_follows_the_main_pane(cx: &mut gpui::TestAppConte
         "Agents contents do not follow the widened pane: {narrow:?} -> {wide:?}"
     );
 
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// ⌘, (⌃, on Linux / Windows) toggles Settings: the second press closes it again, like the
+/// rail's ⚙ and Esc.
+#[gpui::test]
+fn open_settings_shortcut_toggles_settings(cx: &mut gpui::TestAppContext) {
+    let (root, workspace, cx) = chat_workspace(cx, "settings_toggle");
+    cx.update(|_window, cx| {
+        let bindings = keymap_core::load_bindings(keymap_core::DEFAULT_KEYMAP_JSON, cx)
+            .expect("Default keymap can be loaded");
+        cx.bind_keys(bindings);
+    });
+    workspace.update_in(cx, |workspace, window, cx| {
+        window.focus(&workspace.focus_handle, cx);
+    });
+    cx.simulate_keystrokes("cmd-,");
+    assert!(
+        workspace.read_with(cx, |workspace, _| workspace.chrome.show_settings),
+        "⌘, opens Settings"
+    );
+    cx.simulate_keystrokes("cmd-,");
+    assert!(
+        !workspace.read_with(cx, |workspace, _| workspace.chrome.show_settings),
+        "⌘, again closes it"
+    );
+    // Esc on the Settings surface closes it too (the view emits Close to the shell).
+    cx.simulate_keystrokes("cmd-,");
+    assert!(workspace.read_with(cx, |workspace, _| workspace.chrome.show_settings));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.simulate_keystrokes("escape");
+    assert!(
+        !workspace.read_with(cx, |workspace, _| workspace.chrome.show_settings),
+        "Esc closes Settings"
+    );
     let _ = std::fs::remove_dir_all(root);
 }
 

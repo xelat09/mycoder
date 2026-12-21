@@ -49,7 +49,7 @@ pub(crate) fn run_fake_agent_until_session_ends(
         futures::join!(session, collect)
     }))
 }
-/// The form when passing GLM's connection to Claude Code (`providers/set`'s destination and env when not advertising).
+/// The form when passing GLM's connection to Claude Code (`providers/set`'s endpoint and env when not advertising).
 pub(crate) fn glm_for_claude_code() -> connections::ConnectionLaunch {
     let connection = connections::Connection {
         id: "glm".into(),
@@ -59,6 +59,6 @@ pub(crate) fn glm_for_claude_code() -> connections::ConnectionLaunch {
         base_url: "https://api.z.ai/api/anthropic".into(),
     };
     connections::Harness::ClaudeCode
-        .launch(&connection, Some("sk-connection-key"))
+        .launch(&connection)
         .expect("I can give it to you")
 }

@@ -1,5 +1,9 @@
 use super::*;
 
+use gpui::Role;
+
+mod selector_menu;
+
 /// How threads are displayed (a "registered view" like the explorer's Tree/Columns/Icons; Bar and List are mutually exclusive).
 /// Bar = colored horizontal tabs (default). List = vertical list (like a "chat space history", easy to scan with many threads).
 /// Kinds of selector pills at the bottom of the composer (following Zed's agent bottom controls).
@@ -23,6 +27,16 @@ impl Selector {
             Selector::Mode => Some("mode"),
             Selector::Model => Some("model"),
             Selector::Effort => Some("effort"),
+        }
+    }
+
+    /// i18n key naming this selector (the pill's accessible name too).
+    pub(crate) fn label_key(self) -> &'static str {
+        match self {
+            Selector::Agent => "agent.pill_agent",
+            Selector::Mode => "agent.pill_mode",
+            Selector::Model => "agent.pill_model",
+            Selector::Effort => "agent.pill_effort",
         }
     }
 }
@@ -962,12 +976,15 @@ impl AgentPanel {
         // (we do not mix into the same transcript). So it is inactive only when there are no advertisements.
         let locked = choices.is_empty();
         let accent = self.active_color();
-        let (id, mut tip): (&'static str, String) = match selector {
-            Selector::Agent => ("pill-agent", i18n::t!("agent.pill_agent")),
-            Selector::Mode => ("pill-mode", i18n::t!("agent.pill_mode")),
-            Selector::Model => ("pill-model", i18n::t!("agent.pill_model")),
-            Selector::Effort => ("pill-effort", i18n::t!("agent.pill_effort")),
-        };
+        let (id, mut tip) = (
+            match selector {
+                Selector::Agent => "pill-agent",
+                Selector::Mode => "pill-mode",
+                Selector::Model => "pill-model",
+                Selector::Effort => "pill-effort",
+            },
+            i18n::t!(selector.label_key()),
+        );
         if locked {
             tip = i18n::t!("agent.pill_awaiting_agent");
         } else if selector == Selector::Agent && self.agent_selector_locked() {
@@ -988,6 +1005,10 @@ impl AgentPanel {
         let label_color = if is_open { accent } else { theme.fg1 };
         let mut pill = div()
             .id(id)
+            .role(Role::Button)
+            .aria_label(tip.clone())
+            .aria_expanded(is_open)
+            .aria_disabled(locked)
             .relative() // position the dropdown absolutely relative to this pill (prevents misalignment)
             .flex()
             .items_center()
@@ -1039,122 +1060,5 @@ impl AgentPanel {
         pill.when(is_open, |element| {
             element.child(gpui::deferred(self.render_selector_menu(selector, cx)).with_priority(1))
         })
-    }
-
-    /// Dropdown for an open selector pill (sets a value on the active thread). Positioned absolutely as a child of the pill,
-    /// opening **directly above the pill**. Right-aligned pills (Model/Effort) align to the right edge so they do not overflow the panel.
-    /// Fade in and rise slightly once on appearance (with_animation, one-shot, so idle stays at 0%).
-    /// The keystrokes are owned by [`Self::on_selector_menu_key`]: typing filters the rows live
-    /// (↑/↓ move the highlight, Enter accepts, Esc closes — including by mouse), so long model
-    /// lists stay usable from the keyboard.
-    pub(crate) fn render_selector_menu(
-        &self,
-        selector: Selector,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
-        let theme = self.theme.clone();
-        let current = self.selector_value(selector);
-        // Only real choices advertised by the agent. mycoder does not fabricate candidates.
-        let options = self.selector_menu_options(selector, cx);
-        let highlighted = self
-            .selector_filter
-            .as_ref()
-            .map(|(_, highlighted)| *highlighted);
-        let filter = self
-            .selector_filter
-            .as_ref()
-            .map(|(filter, _)| filter.clone())
-            .unwrap_or_default();
-        let align_right = matches!(selector, Selector::Model | Selector::Effort);
-        div()
-            .absolute()
-            .bottom(px(24.)) // open slightly above the pill (~20px tall)
-            .when(align_right, |element| element.right(px(0.)))
-            .when(!align_right, |element| element.left(px(0.)))
-            .w(px(180.))
-            .bg(theme.bg2)
-            .border_1()
-            .border_color(theme.border)
-            .rounded(px(8.))
-            .shadow(vec![gpui::BoxShadow::new(
-                px(0.),
-                px(6.),
-                gpui::hsla(0., 0., 0., 0.4),
-            )
-            .blur_radius(px(16.))])
-            .p(px(4.))
-            // Close when anything else is pressed: tabs, transcript, another pill, or outside the panel.
-            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                this.open_menu = None;
-                this.close_selector_menu_state(cx);
-            }))
-            // Typed filter (empty = everything): a thin header so the state is visible while typing.
-            .when(!filter.is_empty(), |element| {
-                element.child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .px(px(9.))
-                        .py(px(3.))
-                        .text_size(px(10.))
-                        .text_color(theme.fg2)
-                        .child(SharedString::from(format!("⌕ {filter}▏")))
-                        .child(SharedString::from(format!(
-                            "{}/{}",
-                            options.len(),
-                            self.selector_choices(selector, cx).len()
-                        ))),
-                )
-            })
-            .children(
-                options
-                    .into_iter()
-                    .enumerate()
-                    .map(|(option_index, option)| {
-                        // Match by **value_id**. Comparing display names would make the selection disappear over spelling differences.
-                        let selected = option.value == current;
-                        let is_highlighted = highlighted == Some(option_index);
-                        div()
-                            .id(("selector-option", option_index))
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
-                            .px(px(9.))
-                            .py(px(5.))
-                            .rounded(px(5.))
-                            .text_size(px(12.))
-                            .text_color(if selected || is_highlighted {
-                                theme.fg0
-                            } else {
-                                theme.fg1
-                            })
-                            .cursor_pointer()
-                            .when(selected || is_highlighted, |element| element.bg(theme.bg3))
-                            .hover(|style| style.bg(theme.bg3))
-                            // Only agent selection gets a brand badge (Mode/Model/Effort are text-only)
-                            .when(selector == Selector::Agent, |element| {
-                                element.child(agent_badge(&option.label, 14.))
-                            })
-                            .child(option.label.clone())
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _window, cx| {
-                                    cx.stop_propagation(); // prevent the pill's toggle from firing again and reopening
-                                    this.select_option(selector, option.value.clone(), cx)
-                                }),
-                            )
-                    }),
-            )
-            .with_animation(
-                "selector-menu",
-                Animation::new(std::time::Duration::from_millis(120))
-                    .with_easing(gpui::ease_out_quint()),
-                |element, delta| {
-                    element
-                        .opacity(delta)
-                        .bottom(px(24.0 - 6.0 * (1.0 - delta)))
-                },
-            )
-            .into_any_element()
     }
 }

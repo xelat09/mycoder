@@ -1366,7 +1366,7 @@ mod tests {
                 .expect("Could remove leftovers from a previous run");
         }
         std::fs::create_dir_all(directory.join("project")).expect("Could create");
-        std::fs::write(directory.join("settings.json"), r#"{"onboarded":true}"#).expect("Writable");
+        std::fs::write(directory.join("settings.json"), r#"{}"#).expect("Writable");
         directory
     }
 
@@ -1634,7 +1634,7 @@ mod tests {
         // Captain is appointed; the agent launch command is a non-existent path (does not start a real agent).
         std::fs::write(
             directory.join("settings.json"),
-            r#"{"onboarded":true,"agent_prewarm":false,"captain_agent":"Claude Code",
+            r#"{"agent_prewarm":false,"captain_agent":"Claude Code",
                 "tier2_summaries":false,"agent_auto_name":false,
                 "agent_servers":{"claude":{"type":"custom","command":"/nonexistent/mycoder-test-agent"}}}"#,
         )

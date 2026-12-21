@@ -17,7 +17,7 @@ use super::*;
 use crate::agents_page::releases_captain;
 use crate::settings_global::write_user_file;
 use gpui::Focusable as _;
-use gpui::{Div, FontWeight, MouseButton};
+use gpui::{Div, FontWeight, MouseButton, Role, Toggled};
 use settings_core::{env_lines, parse_arg_lines, parse_env_lines, AgentServerSetting};
 
 /// The dialog for editing a launch override.
@@ -288,6 +288,8 @@ impl SettingsView {
         let link = |id: (&'static str, usize), label: String| {
             div()
                 .id(id)
+                .role(Role::Button)
+                .aria_label(label.clone())
                 .flex_none()
                 .whitespace_nowrap()
                 .text_color(theme.fg2)
@@ -308,7 +310,16 @@ impl SettingsView {
             )
             .child({
                 let (agent_id, agent_label) = (agent_id.clone(), agent_label.clone());
-                link(("launch-edit", index), i18n::t!("settings.launch_edit")).on_mouse_down(
+                let key_id = agent_id.clone();
+                let key_label = agent_label.clone();
+                let focused = self.focus_run(move |view, window, cx| {
+                    view.open_launch_editor(key_id.clone(), key_label.clone(), window, cx)
+                });
+                self.focus_ring(
+                    focused,
+                    link(("launch-edit", index), i18n::t!("settings.launch_edit")),
+                )
+                .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |view, _, window, cx| {
                         view.open_launch_editor(agent_id.clone(), agent_label.clone(), window, cx)
@@ -317,8 +328,15 @@ impl SettingsView {
             })
             .when(!removable && current.is_some(), |line| {
                 let agent_id = agent_id.clone();
+                let key_id = agent_id.clone();
+                let focused =
+                    self.focus_run(move |view, _, cx| view.reset_agent_launch(&key_id, cx));
                 line.child(
-                    link(("launch-reset", index), i18n::t!("settings.launch_reset")).on_mouse_down(
+                    self.focus_ring(
+                        focused,
+                        link(("launch-reset", index), i18n::t!("settings.launch_reset")),
+                    )
+                    .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |view, _, _window, cx| {
                             view.reset_agent_launch(&agent_id, cx)
@@ -327,8 +345,15 @@ impl SettingsView {
                 )
             })
             .when(removable, |line| {
+                let key_id = agent_id.clone();
+                let focused =
+                    self.focus_run(move |view, _, cx| view.remove_custom_agent(&key_id, cx));
                 line.child(
-                    link(("agent-remove", index), i18n::t!("settings.agent_remove")).on_mouse_down(
+                    self.focus_ring(
+                        focused,
+                        link(("agent-remove", index), i18n::t!("settings.agent_remove")),
+                    )
+                    .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |view, _, _window, cx| {
                             view.remove_custom_agent(&agent_id, cx)
@@ -346,6 +371,13 @@ impl SettingsView {
         let chip = |id: &'static str, label: String, chosen: bool| {
             div()
                 .id(id)
+                .role(Role::Button)
+                .aria_label(label.clone())
+                .aria_toggled(if chosen {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
                 .flex_none()
                 .px(px(9.))
                 .h(px(24.))
@@ -390,6 +422,8 @@ impl SettingsView {
         let button = |id: &'static str, label: String, primary: bool| {
             div()
                 .id(id)
+                .role(Role::Button)
+                .aria_label(label.clone())
                 .px(px(13.))
                 .py(px(5.))
                 .rounded(px(6.))
@@ -408,6 +442,12 @@ impl SettingsView {
         };
         let custom = editor.custom;
         let card = div()
+            .id("launch-editor-dialog")
+            .role(Role::Dialog)
+            .aria_label(i18n::t!(
+                "settings.launch_title",
+                "agent" => editor.agent_label.as_ref()
+            ))
             .w(px(520.))
             .flex()
             .flex_col()
@@ -447,32 +487,42 @@ impl SettingsView {
                     div()
                         .flex()
                         .gap(px(4.))
-                        .child(
-                            chip(
-                                "launch-registry",
-                                i18n::t!("settings.launch_mode_registry"),
-                                !custom,
+                        .child({
+                            let focused =
+                                self.focus_run(|view, _, cx| view.set_launch_custom(false, cx));
+                            self.focus_ring(
+                                focused,
+                                chip(
+                                    "launch-registry",
+                                    i18n::t!("settings.launch_mode_registry"),
+                                    !custom,
+                                ),
                             )
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|view, _, _window, cx| {
                                     view.set_launch_custom(false, cx)
                                 }),
-                            ),
-                        )
-                        .child(
-                            chip(
-                                "launch-custom",
-                                i18n::t!("settings.launch_mode_custom"),
-                                custom,
+                            )
+                        })
+                        .child({
+                            let focused =
+                                self.focus_run(|view, _, cx| view.set_launch_custom(true, cx));
+                            self.focus_ring(
+                                focused,
+                                chip(
+                                    "launch-custom",
+                                    i18n::t!("settings.launch_mode_custom"),
+                                    custom,
+                                ),
                             )
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|view, _, _window, cx| {
                                     view.set_launch_custom(true, cx)
                                 }),
-                            ),
-                        ),
+                            )
+                        }),
                 )
             })
             .when(custom, |card| {
@@ -507,20 +557,28 @@ impl SettingsView {
                     .items_center()
                     .justify_end()
                     .gap(px(8.))
-                    .child(
-                        button("launch-cancel", i18n::t!("settings.launch_cancel"), false)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|view, _, _window, cx| view.close_launch_editor(cx)),
-                            ),
-                    )
-                    .child(
-                        button("launch-save", i18n::t!("settings.launch_save"), true)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|view, _, _window, cx| view.save_launch_editor(cx)),
-                            ),
-                    ),
+                    .child({
+                        let focused = self.focus_run(|view, _, cx| view.close_launch_editor(cx));
+                        self.focus_ring(
+                            focused,
+                            button("launch-cancel", i18n::t!("settings.launch_cancel"), false),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|view, _, _window, cx| view.close_launch_editor(cx)),
+                        )
+                    })
+                    .child({
+                        let focused = self.focus_run(|view, _, cx| view.save_launch_editor(cx));
+                        self.focus_ring(
+                            focused,
+                            button("launch-save", i18n::t!("settings.launch_save"), true),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|view, _, _window, cx| view.save_launch_editor(cx)),
+                        )
+                    }),
             );
         Some(
             div()

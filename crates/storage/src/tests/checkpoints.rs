@@ -81,3 +81,78 @@ fn walkdir_count(dir: &Path) -> usize {
     }
     count
 }
+
+/// The post-turn stamp is additive: old rows (no field) stay readable, and a stamped checkpoint
+/// returns the pre-change contents plus the hashes of what the turn left on disk.
+#[test]
+fn checkpoint_stamp_round_trip() {
+    let path = temp_db("checkpoint_stamp");
+    let blobs = std::env::temp_dir().join(format!("mycoder_blobs_stamp_{}", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_dir_all(&blobs);
+    let storage = Storage::open(&path).unwrap();
+
+    let modified = PathBuf::from("/proj/modified.rs");
+    let added = PathBuf::from("/proj/added.rs");
+    let deleted = PathBuf::from("/proj/deleted.rs");
+    let id = storage
+        .save_checkpoint(
+            "t1",
+            "before turn",
+            vec![
+                (modified.clone(), Some("old".to_string())),
+                (added.clone(), None),
+                (deleted.clone(), Some("gone".to_string())),
+            ],
+            &blobs,
+        )
+        .unwrap();
+
+    // Not stamped yet: the card still lists the files but cannot judge "changed since".
+    let card = storage.load_checkpoint_card(id, &blobs).unwrap();
+    assert!(!card.stamped);
+    assert!(card.files.iter().all(|file| file.after.is_none()));
+
+    storage
+        .stamp_checkpoint(
+            id,
+            vec![
+                (modified.clone(), Some("new".to_string())),
+                (added.clone(), Some("created".to_string())),
+                (deleted.clone(), None),
+            ],
+        )
+        .unwrap();
+
+    let card = storage.load_checkpoint_card(id, &blobs).unwrap();
+    assert!(card.stamped);
+    let file = |path: &Path| card.files.iter().find(|file| file.path == path).unwrap();
+    assert_eq!(file(&modified).before.as_deref(), Some("old"));
+    assert_eq!(
+        file(&modified).after.as_deref(),
+        Some(sha256_hex(b"new").as_str())
+    );
+    assert_eq!(file(&added).before, None);
+    assert_eq!(
+        file(&added).after.as_deref(),
+        Some(sha256_hex(b"created").as_str())
+    );
+    assert_eq!(file(&deleted).before.as_deref(), Some("gone"));
+    assert_eq!(file(&deleted).after, None, "absent after the turn");
+
+    // A checkpoint that does not exist is an error, not an empty card.
+    assert!(storage.stamp_checkpoint(id + 1, Vec::new()).is_err());
+    assert!(storage.load_checkpoint_card(id + 1, &blobs).is_err());
+
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_dir_all(&blobs);
+}
+
+/// Old rows were written before the post-turn field existed; serde's default keeps them readable.
+#[test]
+fn checkpoint_rows_without_a_stamp_still_decode() {
+    let row: crate::schema::CheckpointRow =
+        serde_json::from_str(r#"{"thread_id":"t","label":"l","created_at":7}"#).unwrap();
+    assert_eq!(row.thread_id, "t");
+    assert!(row.post_turn.is_none());
+}

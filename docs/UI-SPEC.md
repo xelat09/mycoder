@@ -88,10 +88,10 @@ Agent status is carried by surfaces and lines, not hue:
 - Right-click toggles items through `statusbar_hidden`; notices (connection, approval, crash, update) cannot be hidden.
 - Fleet adds the `Σ` token total; the usage chip shows rate-limit percentages and warning/error icons.
 
-### Editor and Agents surface
+### Editor and Threads surface
 
-- A permanent Agents tab sits first in the tab row, icon-only, with an "Agents" tooltip. It stays fixed while file tabs scroll. It has no label, close control, pin or drag.
-- Selecting it fills the entire main pane below the tab row; file tabs and the Agents surface are mutually exclusive.
+- A permanent Threads tab sits first in the tab row, icon-only, with a "Threads" tooltip. It stays fixed while file tabs scroll. It has no label, close control, pin or drag.
+- Selecting it fills the entire main pane below the tab row; file tabs and the Threads surface are mutually exclusive.
 - File tabs show dirty dot, name and close button; the active tab has a 2px project-color top line.
 - A single click in Explorer opens a preview tab with an italic name, replaced by the next single click; editing, double-click, pinning or opening from a picker makes it normal.
 - Opening a file from a picker, search or a tab switch reveals it in Explorer: its folders expand, the row is selected and scrolled into view, and keyboard focus stays in the editor.
@@ -115,6 +115,8 @@ Agent status is carried by surfaces and lines, not hue:
 - The composer shows the destination chip (dot plus branch/project), agent/mode/model/effort pills and a send button; attachments are chips in the work gutter's Context section.
 - The 248px work gutter (auto-collapsed below 848px panel width) holds Todos / Queued / Goal / Threads / Context; answer cards stay above the composer.
 - A one-line live digest shows each thread's current state in drawer rows, gutter rows and tab tooltips.
+- The composer notice stack gathers sign-in, usage, queued prompts, removed worktrees and handoff recaps above the input; the tab band's chip counts running, queued and waiting threads.
+- A checkpoint card under each turn lists changed files with per-file Keep/Undo, a whole-turn Keep/Undo and a Review diff; Undo is locked with a reason while another agent runs. Message hover actions are Retry, Edit and Fork.
 - Typing `/` at line start shows agent slash commands and repository recipes; typing `@` shows file candidates; `!` as the first character runs a shell command whose output attaches to the next send.
 - Queued prompts can auto-send at turn end, be interrupted and sent, or be steered into the running turn.
 
@@ -145,7 +147,7 @@ Agent status is carried by surfaces and lines, not hue:
 - "Connectors" is both the nav label and the page heading; MCP servers and their filters live on that page, while "MCP servers" remains a search term.
 - A search field above the nav gathers matching rows from the row-based pages in place; list and card pages match by page name.
 - The selected page is view memory only: closing and reopening Settings returns to the last page, a new window starts on AI Agents, and it is never written to `settings.json`.
-- First-run onboarding is a separate three-step surface (agents, CLI command, folder) that writes `onboarded: true` when finished.
+- First launch is a normal editor: no wizard, agents off by default, and Settings opens from the rail ⚙ (or `Ctrl+,`).
 - Settings rows write user `settings.json` or a project's `.mycoder/settings.json`. Connections, launch methods, permission defaults, shell settings and similar security-sensitive keys are read only from user settings.
 - Manual JSON edits propagate through a short poll; unreadable JSON is never overwritten.
 - Right-clicking the statusbar edits `statusbar_hidden` the same way.

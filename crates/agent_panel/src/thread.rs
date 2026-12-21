@@ -83,7 +83,7 @@ pub(crate) struct Thread {
     /// PermissionRequest → what approval is pending / TurnEnded → tail of the last message / Failed → error text.
     /// While Working, do not save; stream `live_digest()` instead (no generation needed, free).
     pub(crate) digest: Option<SharedString>,
-    /// Per-agent mute (P2): while true, suppress this thread's toasts/completion sound.
+    /// Per-agent mute (P2): while true, suppress this thread's toasts and OS notifications.
     /// It **is included** in the news feed (visible but silent; toggle via 🔕 on the herd row).
     pub(crate) muted: bool,
     /// Tier 2 transition snapshot (✳ one-line summary, P4): filled by a oneshot a few seconds after a Done/Failed transition.
@@ -713,7 +713,7 @@ pub(crate) fn restore_unseen_mark(thread: &mut Thread, marks: &[(String, bool)])
     thread.persisted_unseen = mark;
 }
 
-/// Muted thread ids (O12). If unreadable, fall back to "all sound" (better than silently dropping notifications).
+/// Muted thread ids (O12). If unreadable, fall back to no mutes (better than silently dropping notifications).
 pub(crate) fn muted_thread_ids(storage: &storage::Storage) -> Vec<String> {
     match storage.load_muted_threads() {
         Ok(ids) => ids,

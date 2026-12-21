@@ -1,5 +1,5 @@
-//! The settings store global: the app-wide [`SettingsGlobal`], the settings file watcher, the
-//! secret store, and every writer that applies and persists a value to settings.json.
+//! The settings store global: the app-wide [`SettingsGlobal`], the settings file watcher, and
+//! every writer that applies and persists a value to settings.json.
 
 use super::agent_catalog::agent_catalog_for;
 use super::*;
@@ -7,69 +7,6 @@ use gpui::{App, BorrowAppContext, Global};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 use theme_core::Theme;
-
-/// Storage for connection API keys (issue #38 H3). **Only app startup (main) installs the OS
-/// keychain** — if it hasn't been installed, use memory-only storage (so tests and isolated
-/// offscreen launches never touch the real keychain).
-pub struct SecretStoreGlobal(pub std::sync::Arc<dyn acp_client::connections::secrets::SecretStore>);
-
-impl Global for SecretStoreGlobal {}
-
-impl Default for SecretStoreGlobal {
-    fn default() -> Self {
-        Self(std::sync::Arc::new(
-            acp_client::connections::secrets::MemoryStore::default(),
-        ))
-    }
-}
-
-/// Decide the key storage (called once at startup by main: the OS keychain).
-pub fn install_secret_store(
-    store: std::sync::Arc<dyn acp_client::connections::secrets::SecretStore>,
-    cx: &mut App,
-) {
-    cx.set_global(SecretStoreGlobal(store));
-}
-
-/// Called by app startup (main): set the connection key storage to the OS keychain.
-///
-/// For development (debug builds only): with `MYCODER_SECRET_STORE=memory`, use memory-only storage
-/// (so isolated offscreen capture doesn't touch the real keychain). With `memory:<id>,<id>`, place
-/// fake keys for those connections so capture can show "present in keychain".
-pub fn install_os_keychain(cx: &mut App) {
-    #[cfg(debug_assertions)]
-    use acp_client::connections::secrets::SecretStore as _;
-    #[cfg(debug_assertions)]
-    if let Some(seed) = std::env::var("MYCODER_SECRET_STORE")
-        .ok()
-        .and_then(|value| value.strip_prefix("memory").map(str::to_string))
-    {
-        let store = acp_client::connections::secrets::MemoryStore::default();
-        for id in seed
-            .trim_start_matches(':')
-            .split(',')
-            .filter(|id| !id.is_empty())
-        {
-            if let Err(error) = store.set(id, "mycoder-offscreen-dummy-key") {
-                eprintln!("could not place capture key: {error:#}");
-            }
-        }
-        install_secret_store(std::sync::Arc::new(store), cx);
-        return;
-    }
-    install_secret_store(
-        std::sync::Arc::new(acp_client::connections::secrets::Keychain),
-        cx,
-    );
-}
-
-/// Key storage (if none has been installed, installs memory-only storage here). Reads and writes
-/// can block on a keychain permission dialog, so use this from a background thread.
-pub fn secret_store(
-    cx: &mut App,
-) -> std::sync::Arc<dyn acp_client::connections::secrets::SecretStore> {
-    cx.default_global::<SecretStoreGlobal>().0.clone()
-}
 
 /// Map a configured connection (`connections.<id>`) into acp_client's terms (name from `name` →
 /// template name → id).
@@ -109,8 +46,7 @@ pub fn agent_connection_in(
 }
 
 /// Write `connections.<id>` (`None` = delete, also clearing any `agent_connections` that pointed to
-/// it). **Applies immediately and persists.** Does not write keys (the caller handles the keychain
-/// through [`secret_store`]).
+/// it). **Applies immediately and persists.**
 pub fn set_connection(
     cx: &mut App,
     connection_id: &str,

@@ -1,7 +1,7 @@
 //! Settings page navigation, search, and the page container (nav + right pane).
 
 use super::*;
-use gpui::{Div, FontWeight, MouseButton};
+use gpui::{Div, FontWeight, MouseButton, Role};
 
 /// Settings search (O27): split the query on whitespace; a match requires **every word** to appear
 /// in one of the `haystacks`. Case-insensitive (`Auto save` and `auto` both match).
@@ -73,6 +73,8 @@ impl SettingsView {
     pub(crate) fn select_page(&mut self, page: SettingsPage, cx: &mut Context<Self>) {
         if self.page != page {
             self.page = page;
+            // A different page means a different control list: start its selection at the top.
+            self.focus.page_changed();
             cx.notify();
         }
     }
@@ -137,6 +139,8 @@ impl SettingsView {
         for (index, page) in SettingsPage::ALL.iter().enumerate() {
             let page = *page;
             let selected = !searching && self.page == page;
+            // Keyboard stop for this nav row (ring drawn when it is the nav selection).
+            let focused = self.nav_stop(page);
             // Only MCP gets an "enabled/total" suffix, so its state is visible without opening it.
             let badge = (page == SettingsPage::Mcp)
                 .then(|| {
@@ -146,51 +150,57 @@ impl SettingsView {
                 })
                 .flatten();
             column = column.child(
-                div()
-                    .id(("settings-nav", index))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .h(px(30.))
-                    .px(px(8.))
-                    .rounded(px(6.))
-                    .text_size(px(12.5))
-                    // Keep a transparent 2px line even when unselected so text doesn't shift when
-                    // selected.
-                    .border_l_2()
-                    .border_color(if selected {
-                        accent
-                    } else {
-                        gpui::transparent_black()
-                    })
-                    .when(selected, |element| {
-                        element.bg(theme.bg3).text_color(theme.fg0)
-                    })
-                    .when(!selected, |element| {
-                        element
-                            .text_color(theme.fg1)
-                            .cursor_pointer()
-                            .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-                    })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(SharedString::from(i18n::t!(page.heading_key()))),
-                    )
-                    .when_some(badge, |element, badge| {
-                        element.child(
+                self.focus_ring(
+                    focused,
+                    div()
+                        .id(("settings-nav", index))
+                        .role(Role::Button)
+                        .aria_label(i18n::t!(page.heading_key()))
+                        .aria_selected(selected)
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .h(px(30.))
+                        .px(px(8.))
+                        .rounded(px(6.))
+                        .text_size(px(12.5))
+                        // Keep a transparent 2px line even when unselected so text doesn't shift when
+                        // selected.
+                        .border_l_2()
+                        .border_color(if selected {
+                            accent
+                        } else {
+                            gpui::transparent_black()
+                        })
+                        .when(selected, |element| {
+                            element.bg(theme.bg3).text_color(theme.fg0)
+                        })
+                        .when(!selected, |element| {
+                            element
+                                .text_color(theme.fg1)
+                                .cursor_pointer()
+                                .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                        })
+                        .child(
                             div()
-                                .flex_shrink_0()
-                                .text_size(px(11.))
-                                .text_color(theme.fg2)
-                                .child(SharedString::from(badge)),
+                                .flex_1()
+                                .min_w_0()
+                                .child(SharedString::from(i18n::t!(page.heading_key()))),
                         )
-                    })
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |view, _, _window, cx| view.open_page(page, cx)),
-                    ),
+                        .when_some(badge, |element, badge| {
+                            element.child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_size(px(11.))
+                                    .text_color(theme.fg2)
+                                    .child(SharedString::from(badge)),
+                            )
+                        })
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |view, _, _window, cx| view.open_page(page, cx)),
+                        ),
+                ),
             );
         }
         column
@@ -271,8 +281,8 @@ impl SettingsView {
                         .flex_col()
                         .gap(px(10.))
                         .child(self.section_heading(i18n::t!("settings.agents_heading"), None))
-                        .child(self.agents_list(settings, true, cx))
-                        // Add from the whole registry (H2). Not shown during onboarding.
+                        .child(self.agents_list(settings, cx))
+                        // Add from the whole registry (H2).
                         .child(self.add_agent_row(cx))
                         .child(self.permission_default_rows(settings, cx)),
                 )

@@ -58,7 +58,6 @@ pub use launch::*;
 pub(crate) use login::*;
 pub use permissions::*;
 pub use protocol::*;
-pub use secrets::*;
 pub use session::*;
 pub(crate) use steering::*;
 

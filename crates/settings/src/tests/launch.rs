@@ -7,7 +7,7 @@ fn the_launch_override_is_written_from_the_agents_page(cx: &mut gpui::TestAppCon
         "mycoder-settings-launch-{}.json",
         std::process::id()
     ));
-    std::fs::write(&path, r#"{ "onboarded": true }"#).expect("seed");
+    std::fs::write(&path, r#"{}"#).expect("seed");
     cx.update(|cx| init(Some(path.clone()), None, cx));
     let (view, cx) = cx.add_window_view(|_window, cx| {
         let mut view = SettingsView::new(Theme::dark(), gpui::red(), cx);

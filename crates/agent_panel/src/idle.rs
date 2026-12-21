@@ -162,7 +162,7 @@ mod tests {
         ));
         std::fs::write(
             &path,
-            r#"{"onboarded":true,"agent_prewarm":false,"agent_idle_stop_minutes":15}"#,
+            r#"{"agent_prewarm":false,"agent_idle_stop_minutes":15}"#,
         )
         .unwrap();
         cx.update(|cx| settings::init(Some(path.clone()), None, cx));
@@ -381,7 +381,7 @@ mod tests {
             std::process::id(),
             now_unix_ms()
         ));
-        std::fs::write(&path, r#"{"onboarded":true,"agent_idle_stop_minutes":0}"#).unwrap();
+        std::fs::write(&path, r#"{"agent_idle_stop_minutes":0}"#).unwrap();
         cx.update(|cx| settings::init(Some(path.clone()), None, cx));
         let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new(Theme::dark(), cx));
         panel.update(cx, |panel, cx| {

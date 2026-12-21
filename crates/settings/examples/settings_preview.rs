@@ -2,7 +2,7 @@
 //!
 //! Captures the **entire screen** so you can eyeball layout, colors and text when adding a section (MCP servers, etc.).
 //! **Does not read the real user settings** (pass a settings.json for capture via `MYCODER_SETTINGS_PREVIEW_JSON`;
-//! if unset, the built-in default = first-run onboarding screen is used). The MCP server list alone
+//! if unset, the built-in defaults are used). The MCP server list alone
 //! shows **this machine's real discovery results** (it reads `~/.codex/config.toml`, etc.).
 //!
 //! Known limitation: this offscreen path **does not rasterize text** (only frames, colors and layout are captured).

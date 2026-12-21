@@ -16,6 +16,7 @@ git_core.workspace = true
 ignore.workspace = true
 imara-diff.workspace = true
 host.workspace = true
+serde.workspace = true
 # Read `task_base` from `.mycoder/settings.json` (per-repo Task root, O20)
 serde_json.workspace = true
 notify.workspace = true

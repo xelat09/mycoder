@@ -721,8 +721,7 @@ mod tests {
         ));
         std::fs::create_dir_all(&root).expect("You can create a working directory");
         let settings = root.join("settings.json");
-        std::fs::write(&settings, r#"{"onboarded":true,"agent_prewarm":false}"#)
-            .expect("Can write settings");
+        std::fs::write(&settings, r#"{"agent_prewarm":false}"#).expect("Can write settings");
         cx.update(|cx| settings::init(Some(settings), None, cx));
         let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new(Theme::dark(), cx));
         (panel, cx, root)

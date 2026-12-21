@@ -300,8 +300,16 @@ impl EditorView {
         self.after_edit(cx);
     }
 
-    /// Tab: If there is a selection, line indentation, otherwise insert a blank space (`DEFAULT_TAB_SIZE`. Setting wiring is M10-13).
+    /// Tab: a live snippet session walks its placeholders, a matching snippet prefix
+    /// expands, and otherwise indent (selection) / insert spaces. Nothing happens
+    /// during IME composition - Tab must never interrupt a conversion.
     pub(crate) fn tab_indent(&mut self, _: &TabIndent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.marked_range.is_some() {
+            return;
+        }
+        if self.snippet_next(cx) || self.expand_snippet(cx) {
+            return;
+        }
         let any_selection = self
             .buffer
             .selections()
@@ -320,7 +328,14 @@ impl EditorView {
         self.after_edit(cx);
     }
 
+    /// Shift+Tab: previous snippet placeholder when a session is live, outdent otherwise.
     pub(crate) fn outdent(&mut self, _: &Outdent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.marked_range.is_some() {
+            return;
+        }
+        if self.snippet_previous(cx) {
+            return;
+        }
         self.buffer.outdent_lines(self.tab_size);
         self.after_edit(cx);
     }
@@ -363,6 +378,7 @@ impl EditorView {
     }
 
     pub(crate) fn after_edit(&mut self, cx: &mut Context<Self>) {
+        self.sync_snippets();
         self.marked_range = None;
         self.blink_visible = true; // Materialize the caret immediately after editing (so that it does not disappear when the blinking is OFF)
         self.refresh_highlights();

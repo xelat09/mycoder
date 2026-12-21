@@ -420,11 +420,7 @@ mod tests {
         ));
         std::fs::create_dir_all(&root).expect("Create a working directory");
         let settings_path = root.join("settings.json");
-        std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .expect("Can write settings");
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).expect("Can write settings");
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
         let storage = storage::Storage::open(&root.join("mycoder.db")).expect("Open DB");
         let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new(Theme::dark(), cx));

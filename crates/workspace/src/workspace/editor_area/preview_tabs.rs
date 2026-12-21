@@ -121,7 +121,7 @@ mod tests {
         let settings_path = root.join("settings.json");
         std::fs::write(
             &settings_path,
-            format!(r#"{{"onboarded":true,"agent_prewarm":false,"preview_tabs":{preview_tabs}}}"#),
+            format!(r#"{{"agent_prewarm":false,"preview_tabs":{preview_tabs}}}"#),
         )
         .expect("Could not write the settings");
         cx.update(|cx| settings::init(Some(settings_path), None, cx));

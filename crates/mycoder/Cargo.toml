@@ -10,7 +10,7 @@ default-run = "mycoder" # `cargo run -p mycoder` runs the main app (hello is a s
 # Headless screenshots for development (`cargo run -p mycoder --features screenshot`).
 # Enable gpui's render_to_image via test-support and turn the rendered result into a PNG.
 # **Not included in normal builds** = keep test-support out of the shipping binary.
-screenshot = ["dep:image", "gpui/test-support", "gpui_platform/test-support", "workspace/silent"]
+screenshot = ["dep:image", "gpui/test-support", "gpui_platform/test-support"]
 # Non-core syntax languages (crates/lang [features]). Default builds exclude them to keep the
 # binary lean; full coverage: `cargo build --release -p mycoder --features lang-extra`.
 lang-sql = ["lang/lang-sql"]
@@ -53,7 +53,7 @@ url.workspace = true
 image = { workspace = true, optional = true }
 
 [dev-dependencies]
-workspace = { workspace = true, features = ["silent"] }
+workspace.workspace = true
 
 [lints]
 workspace = true

@@ -186,7 +186,7 @@ pub fn can_install(kind: &AgentKind) -> bool {
 /// code shown in the browser on stdin (both work without a terminal). Copilot, Qwen and OpenCode logins use an
 /// interactive TUI, so they still run in a terminal as before.
 pub fn can_login_in_background(kind: &AgentKind) -> bool {
-    matches!(kind.id, "claude" | "codex")
+    kind.login_in_background()
 }
 
 /// The a b in `install_cmd` (`npm i -g a b`).

@@ -30,6 +30,8 @@ impl SettingsView {
             page_scroll: gpui::ScrollHandle::new(),
             page_scrollbar: ui::ScrollbarState::new(),
             focus_handle: cx.focus_handle(),
+            focus: focus::FocusState::new(),
+            return_focus: None,
             checking_agents: true,
             availability_generation: 0,
             watching_agents: vec![false; acp_client::AGENTS.len()],
@@ -44,14 +46,10 @@ impl SettingsView {
             add_agent: None,
             connectors: connectors_page::ConnectorsState::default(),
             connection_editor: None,
-            connection_keys: std::collections::BTreeMap::new(),
-            connection_keys_generation: 0,
             registry: None,
             agent_binary_root: acp_client::deploy::binary_root(),
             ghostty_config_present: false,
             cli_shim_target: None,
-            onboarding_step: OnboardingStep::default(),
-            onboarding_folder: None,
             cli_shim_busy: false,
             cli_shim_error: None,
             skills: None,
@@ -67,12 +65,7 @@ impl SettingsView {
         view.refresh_availability(cx);
         view
     }
-    /// Receive the window's theme (with and without overrides) and accent color (each render), and
-    /// the folder to show in onboarding step ③ (the shell passes the current project).
-    pub fn set_onboarding_folder(&mut self, folder: Option<PathBuf>) {
-        self.onboarding_folder = folder;
-    }
-
+    /// Receive the window's theme (with and without overrides) and accent color (each render).
     pub fn set_visuals(&mut self, theme: Theme, theme_base: Theme, accent: Hsla) {
         // When switching themes, close the color picker that was editing the old theme.
         if theme.name != self.theme.name {
@@ -100,7 +93,6 @@ impl SettingsView {
             .iter()
             .any(|path| path.is_file());
         self.registry = acp_client::registry::load_cached().map(std::sync::Arc::new);
-        self.refresh_connection_keys(cx);
     }
     /// Called when settings home is opened or reopened. Lists are reloaded immediately here (so a
     /// JSON file added to `themes/` is picked up at once), but **vendor CLI probing is scheduled for
@@ -108,6 +100,8 @@ impl SettingsView {
     /// "drawn" rather than "opened" as the trigger.
     pub fn refresh_availability(&mut self, cx: &mut Context<Self>) {
         self.refresh_lists(cx);
+        // Reopened: start the keyboard selection from the top of the page.
+        self.focus.reset();
         self.checking_agents = true;
         self.availability_pending = true;
         cx.notify();

@@ -6,14 +6,13 @@ use gpui::{Div, FontWeight, MouseButton};
 impl SettingsView {
     // ── Command line (`mycodercli` shim, cli_shim crate) ───────────────────────────────
 
-    /// Install/remove the `mycodercli` shim in the background. If /usr/local/bin isn't writable,
-    /// cli_shim falls back to an admin dialog (osascript), so the UI thread never waits. The row's
-    /// state is updated from the result.
+    /// Install/remove the `mycodercli` shim in the background (`~/.local/bin`, user-writable), so
+    /// the UI thread never waits. The row's state is updated from the result.
     fn run_cli_shim_action(&mut self, install: bool, cx: &mut Context<Self>) {
         if self.cli_shim_busy {
             return; // prevent double clicks (avoid multiple dialogs)
         }
-        // Dev.app's `mycodercli` points at the same /usr/local/bin as the regular mycoder, so don't
+        // Dev.app's `mycodercli` points at the same ~/.local/bin as the regular mycoder, so don't
         // install or remove it.
         if paths::is_dev_bundle() {
             self.cli_shim_error = Some(i18n::t!("settings.dev_bundle_shared_install").into());

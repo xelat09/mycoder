@@ -1,6 +1,6 @@
 use super::*;
 use crate::rows::agent_logo;
-use gpui::{Div, FontWeight, MouseButton};
+use gpui::{Div, FontWeight, MouseButton, Role};
 
 impl SettingsView {
     // ── list ─────────────────────────────────────────────────────────────────────
@@ -46,15 +46,7 @@ impl SettingsView {
     /// jargon like "Required actions: …" — newcomers could not tell which ones worked or what to click first.
     /// Now only usable agents get a switch and a default marker; agents being prepared show numbered steps (✓ for completed ones; a button on just the
     /// next one). Preparing agents other than OpenCode are collapsed under "Other AI agents".
-    ///
-    /// `page` = the Settings page (role, launch method, host switching) / `false` = first-run guide (this machine only;
-    /// preparing rows can be expanded to see steps, but detailed settings are hidden, UI-SPEC §12).
-    pub(crate) fn agents_list(
-        &self,
-        settings: &Settings,
-        page: bool,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    pub(crate) fn agents_list(&self, settings: &Settings, cx: &mut Context<Self>) -> Div {
         let theme = self.theme.clone();
         let catalog = agent_catalog(cx);
         let overrides = builtin_overrides(settings);
@@ -127,7 +119,6 @@ impl SettingsView {
                     settings,
                     &default,
                     &overrides,
-                    page,
                     AgentGroup::Usable,
                     known.as_ref(),
                     &environment,
@@ -146,7 +137,6 @@ impl SettingsView {
                     settings,
                     &default,
                     &overrides,
-                    page,
                     AgentGroup::Setup,
                     known.as_ref(),
                     &environment,
@@ -204,17 +194,20 @@ impl SettingsView {
                 } else {
                     i18n::t!("settings.agents_show_more", "n" => hidden)
                 };
+                let focused = self.focus_run(|view, _, cx| view.toggle_show_more_agents(cx));
                 list.child(
                     div().flex().child(
-                        self.detail_link(("agents-show-more", 0), text)
-                            .text_size(px(11.))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|view, _, _window, cx| {
-                                    view.show_more_agents = !view.show_more_agents;
-                                    cx.notify();
-                                }),
-                            ),
+                        self.focus_ring(
+                            focused,
+                            self.detail_link(("agents-show-more", 0), text.clone())
+                                .role(Role::Button)
+                                .aria_label(text),
+                        )
+                        .text_size(px(11.))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|view, _, _window, cx| view.toggle_show_more_agents(cx)),
+                        ),
                     ),
                 )
             })
@@ -229,7 +222,6 @@ impl SettingsView {
         settings: &Settings,
         default: &DefaultMark,
         overrides: &BTreeMap<String, acp_client::AgentOverride>,
-        page: bool,
         group: AgentGroup,
         known: Option<&AgentReadiness>,
         environment: &StepEnvironment,
@@ -249,12 +241,12 @@ impl SettingsView {
         let is_captain = settings.captain_agent.as_deref() == Some(agent.label());
         let local = self.local_readiness(agent, overrides);
         let assessment = self.assessment(enabled, local.as_ref());
-        // Preparing rows can be expanded even in the first-run guide (to see steps). Usable rows expand only on the Settings page.
-        // Also allow expanding a usable row that is logging in in the background during the first-run guide (to show the code input field).
+        // Preparing rows can be expanded to see their steps. Usable rows expand only while logging
+        // in in the background (to show the code input field).
         let has_job = agent
             .builtin()
             .is_some_and(|kind| self.agent_job(kind.id).is_some());
-        let openable = page || !usable_group || has_job;
+        let openable = !usable_group || has_job;
         let expanded = openable && self.expanded_agent.as_ref() == Some(&id);
         let steps = match (group, known) {
             (AgentGroup::Setup, Some(found)) => setup_steps(agent, found, environment),
@@ -324,7 +316,7 @@ impl SettingsView {
                     .when(is_default, |line| {
                         line.child(badge(default_text.clone(), true))
                     })
-                    .when(is_captain && page && usable_group, |line| {
+                    .when(is_captain && usable_group, |line| {
                         line.child(badge(i18n::t!("settings.is_captain"), false))
                     }),
             )
@@ -350,17 +342,28 @@ impl SettingsView {
             _ => None,
         };
         let agent_id = id.clone();
+        // Keyboard order follows the row: disclosure, then switch. Each stop runs the same
+        // method as its mouse handler.
+        let disclosure_selected = openable
+            && self.focus_run({
+                let agent_id = id.clone();
+                move |view, _, cx| view.toggle_agent_details(&agent_id, cx)
+            });
         // Switches only on usable rows (preparing agents cannot be used, so on/off would be meaningless).
         let switch = usable_group.then(|| {
-            self.switch(("agent-enabled", index), enabled)
-                .flex_none()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |view, _, _window, cx| {
-                        cx.stop_propagation();
-                        view.toggle_agent_enabled(&agent_id, cx);
-                    }),
-                )
+            let key_id = id.clone();
+            self.focusable(
+                move |view, _, cx| view.toggle_agent_enabled(&key_id, cx),
+                self.switch(("agent-enabled", index), enabled, agent.label().to_string())
+                    .flex_none()
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |view, _, _window, cx| {
+                            cx.stop_propagation();
+                            view.toggle_agent_enabled(&agent_id, cx);
+                        }),
+                    ),
+            )
         });
         let toggle_id = id.clone();
         let header = div()
@@ -388,14 +391,21 @@ impl SettingsView {
             .children(action)
             .when(openable, |header| {
                 header.child(
-                    div()
-                        .flex_none()
-                        .w(px(14.))
-                        .flex()
-                        .justify_center()
-                        .text_size(px(13.))
-                        .text_color(theme.fg2)
-                        .child(if expanded { "⌄" } else { "›" }),
+                    self.focus_ring(
+                        disclosure_selected,
+                        div()
+                            .id(("agent-disclosure", index))
+                            .role(Role::Button)
+                            .aria_label(agent.label().to_string())
+                            .aria_expanded(expanded)
+                            .flex_none()
+                            .w(px(14.))
+                            .flex()
+                            .justify_center()
+                            .text_size(px(13.))
+                            .text_color(theme.fg2)
+                            .child(if expanded { "⌄" } else { "›" }),
+                    ),
                 )
             })
             .children(switch);
@@ -422,10 +432,6 @@ impl SettingsView {
                         .child(job),
                 );
             }
-            // In the first-run guide, do not show details of usable rows (role, launch method, …), UI-SPEC §12.
-            if !page {
-                return row;
-            }
             return row.child(self.agent_details(
                 index,
                 agent,
@@ -438,44 +444,42 @@ impl SettingsView {
                 cx,
             ));
         }
-        // Expanded content of a preparing row: steps → (Settings page only) detailed settings.
+        // Expanded content of a preparing row: steps → detailed settings.
         row = row.child(self.setup_steps_view(index, agent, &steps, known, cx));
-        if page {
-            let open = self.agent_advanced_open;
-            row = row.child(
-                div().pl(px(DETAILS_INSET)).pb(px(10.)).flex().child(
-                    self.detail_link(
-                        ("agent-advanced", index),
-                        if open {
-                            i18n::t!("settings.agent_advanced_hide")
-                        } else {
-                            i18n::t!("settings.agent_advanced_show")
-                        },
-                    )
-                    .text_size(px(11.))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|view, _, _window, cx| {
-                            cx.stop_propagation();
-                            view.agent_advanced_open = !view.agent_advanced_open;
-                            cx.notify();
-                        }),
-                    ),
+        let open = self.agent_advanced_open;
+        row = row.child(
+            div().pl(px(DETAILS_INSET)).pb(px(10.)).flex().child(
+                self.detail_link(
+                    ("agent-advanced", index),
+                    if open {
+                        i18n::t!("settings.agent_advanced_hide")
+                    } else {
+                        i18n::t!("settings.agent_advanced_show")
+                    },
+                )
+                .text_size(px(11.))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|view, _, _window, cx| {
+                        cx.stop_propagation();
+                        view.agent_advanced_open = !view.agent_advanced_open;
+                        cx.notify();
+                    }),
                 ),
-            );
-            if open {
-                row = row.child(self.agent_details(
-                    index,
-                    agent,
-                    settings,
-                    enabled,
-                    default_role,
-                    is_captain,
-                    local.as_ref(),
-                    known,
-                    cx,
-                ));
-            }
+            ),
+        );
+        if open {
+            row = row.child(self.agent_details(
+                index,
+                agent,
+                settings,
+                enabled,
+                default_role,
+                is_captain,
+                local.as_ref(),
+                known,
+                cx,
+            ));
         }
         row
     }
@@ -490,23 +494,13 @@ impl SettingsView {
         self.agent_advanced_open = false;
         cx.notify();
     }
-    // ── development (isolated offscreen capture) ──────────────────────────────────
 
-    /// Development: jump to a step of the first-run guide (`agents` / `command` / `folder`); `finish` completes it.
-    #[cfg(debug_assertions)]
-    pub fn debug_onboarding(&mut self, step: &str, cx: &mut Context<Self>) {
-        self.onboarding_step = match step {
-            "command" => crate::OnboardingStep::Command,
-            "folder" => crate::OnboardingStep::Folder,
-            "finish" => {
-                self.onboarding_step = crate::OnboardingStep::Folder;
-                self.advance_onboarding(cx);
-                return;
-            }
-            _ => crate::OnboardingStep::Agents,
-        };
+    /// Show / hide the "Other AI agents" group (the link and its keyboard stop share this).
+    pub(crate) fn toggle_show_more_agents(&mut self, cx: &mut Context<Self>) {
+        self.show_more_agents = !self.show_more_agents;
         cx.notify();
     }
+    // ── development (isolated offscreen capture) ──────────────────────────────────
 
     /// Development: expand a row on the AI Agents page (collapse if `agent_id` is empty).
     #[cfg(debug_assertions)]
@@ -515,7 +509,9 @@ impl SettingsView {
         self.expanded_agent =
             (!agent_id.is_empty()).then(|| SharedString::from(agent_id.to_string()));
         // Also expand the collapsed "Other AI agents" group so its rows can be opened.
-        if !agent_id.is_empty() && !FEATURED_AGENTS.contains(&agent_id) {
+        let featured =
+            acp_client::AgentKind::by_id(agent_id).is_some_and(|kind| kind.capabilities().featured);
+        if !agent_id.is_empty() && !featured {
             self.show_more_agents = true;
         }
         cx.notify();

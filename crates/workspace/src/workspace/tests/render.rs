@@ -12,7 +12,7 @@ fn local_and_remote_root_render_never_call_host(cx: &mut gpui::TestAppContext) {
     std::fs::create_dir_all(&root).unwrap();
     std::fs::write(root.join("audit.txt"), "render audit\n").unwrap();
     let settings_path = root.join("settings.json");
-    std::fs::write(&settings_path, r#"{"onboarded":true}"#).unwrap();
+    std::fs::write(&settings_path, r#"{}"#).unwrap();
     cx.update(|cx| settings::init(Some(settings_path), None, cx));
 
     let local = Arc::new(RenderAuditHost::new(false));
@@ -74,7 +74,7 @@ fn theme_overrides_reapply_without_reloading_the_theme(cx: &mut gpui::TestAppCon
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(&root).unwrap();
     let settings_path = root.join("settings.json");
-    std::fs::write(&settings_path, r#"{"onboarded":true}"#).unwrap();
+    std::fs::write(&settings_path, r#"{}"#).unwrap();
     cx.update(|cx| settings::init(Some(settings_path), None, cx));
     let (workspace, cx) = cx
         .add_window_view(|_window, cx| Workspace::new(vec![root.clone()], Theme::dark(), None, cx));

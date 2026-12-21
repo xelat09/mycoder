@@ -143,11 +143,7 @@ mod tests {
             std::fs::write(project.join(file), format!("{file}\n")).expect("can write the file");
         }
         let settings_path = root.join("settings.json");
-        std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .expect("can write settings");
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).expect("can write settings");
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
         let (workspace, cx) = cx.add_window_view(|_window, cx| {
             Workspace::new(vec![project.clone()], Theme::dark(), None, cx)

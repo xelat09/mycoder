@@ -21,6 +21,13 @@ impl AgentPanel {
         self.remove_thread(self.active, cx);
     }
 
+    /// Put `text` into the composer without sending it (quoted context, inbox prompts). The
+    /// composer's change observer keeps `thread.draft` in sync; the caller focuses the composer.
+    pub fn prefill_composer(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.composer
+            .update(cx, |composer, cx| composer.insert_text(text, cx));
+    }
+
     /// Push the composer's content to the active thread and send a prompt to the **resident ACP session** (ignore if empty).
     /// Responses from `run_session` are applied to the transcript **incrementally** via [`Self::on_event`] (streaming).
     ///

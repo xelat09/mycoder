@@ -581,7 +581,7 @@ impl Workspace {
             .iter()
             .find(|item| item.kind == NewsKind::Captain)
             .map(|item| item.text.clone());
-        let shortcut = Self::shortcut_label_for("workspace::FocusCaptain").unwrap_or_default();
+        let shortcut = Self::shortcut_label_for("workspace::FocusCaptain", cx).unwrap_or_default();
         // Rightmost token = Captain Usage amount of context of thread (same format as Task line, unassigned/does not issue if there is no thread).
         let tokens = self.captain_tokens(cx).map(|tokens| {
             if tokens == 0 {
@@ -1738,11 +1738,7 @@ mod tests {
         .unwrap();
         assert!(added.status.success(), "{added:?}");
         let settings_path = base.join("settings.json");
-        std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .unwrap();
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
         let (workspace, cx) =
             cx.add_window_view(|_, cx| Workspace::new(vec![main.clone()], Theme::dark(), None, cx));
@@ -1961,11 +1957,7 @@ mod tests {
             std::fs::create_dir_all(folder).expect("I can make it");
         }
         let settings_path = base.join("settings.json");
-        std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .expect("Can write settings");
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).expect("Can write settings");
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
         let (workspace, cx) =
             cx.add_window_view(|_, cx| Workspace::new(folders.clone(), Theme::dark(), None, cx));
@@ -2083,11 +2075,7 @@ mod tests {
             std::fs::create_dir_all(folder).expect("I can make it");
         }
         let settings_path = base.join("settings.json");
-        std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .expect("Can write settings");
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).expect("Can write settings");
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
         let (workspace, cx) =
             cx.add_window_view(|_, cx| Workspace::new(folders.clone(), Theme::dark(), None, cx));
@@ -2226,11 +2214,7 @@ mod tests {
             std::fs::create_dir_all(root).unwrap();
         }
         let settings_path = base.join("settings.json");
-        std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .unwrap();
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
         let (workspace, cx) =
             cx.add_window_view(|_, cx| Workspace::new(roots.clone(), Theme::dark(), None, cx));
@@ -2317,11 +2301,7 @@ mod tests {
             std::fs::create_dir_all(root).unwrap();
         }
         let settings_path = base.join("settings.json");
-        std::fs::write(
-            &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false}"#,
-        )
-        .unwrap();
+        std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
         let (workspace, cx) =
             cx.add_window_view(|_, cx| Workspace::new(roots.clone(), Theme::dark(), None, cx));

@@ -1562,11 +1562,6 @@ impl Workspace {
                 let view = self.chrome.settings_view.clone();
                 view.update(cx, |view, cx| view.debug_start_agent_login(argument, cx));
             }
-            // Jump to / finish the first-run guide steps (`onboarding:command` / `onboarding:folder` / `onboarding:finish`).
-            "onboarding" => {
-                let view = self.chrome.settings_view.clone();
-                view.update(cx, |view, cx| view.debug_onboarding(argument, cx));
-            }
             // Open a row on the AI agent page (`settings-open:codex`, closes if empty).
             "settings-open" => {
                 let view = self.chrome.settings_view.clone();

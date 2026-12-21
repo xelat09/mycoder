@@ -1185,7 +1185,7 @@ mod tests {
         let settings_path = root.join("settings.json");
         std::fs::write(
             &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false,"system_notifications":false}"#,
+            r#"{"agent_prewarm":false,"system_notifications":false}"#,
         )
         .expect("can write settings");
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
@@ -1270,7 +1270,7 @@ mod tests {
         let settings_path = root.join("settings.json");
         std::fs::write(
             &settings_path,
-            r#"{"onboarded":true,"agent_prewarm":false,"system_notifications":false}"#,
+            r#"{"agent_prewarm":false,"system_notifications":false}"#,
         )
         .expect("can write settings");
         cx.update(|cx| settings::init(Some(settings_path), None, cx));

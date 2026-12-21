@@ -1013,16 +1013,7 @@ impl Workspace {
         let Some(editor) = self.active_editor() else {
             return;
         };
-        let seed = {
-            let view = editor.read(cx);
-            view.buffer()
-                .selections()
-                .first()
-                .copied()
-                .filter(|selection| !selection.is_empty())
-                .map(|selection| view.buffer().text_range(selection.range()))
-                .filter(|text| !text.contains('\n') && text.len() <= 200)
-        };
+        let seed = self.selected_text(cx);
         match &mut self.active_session_mut().editor_area.buffer_search {
             Some(state) => {
                 state.show_replace |= with_replace;

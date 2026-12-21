@@ -5946,6 +5946,7 @@ dependencies = [
  "i18n",
  "keymap_core",
  "search",
+ "storage",
  "theme_core",
  "ui",
 ]

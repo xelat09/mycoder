@@ -41,14 +41,18 @@ pub(crate) struct SearchHistoryRow {
     pub(crate) entries: Vec<SearchHistoryEntry>,
 }
 
-/// Identity of an entry: the query plus every option that changes what it matches. `last_used` is
-/// deliberately left out, so re-recording updates it instead of duplicating the entry.
-fn same_identity(a: &SearchHistoryEntry, b: &SearchHistoryEntry) -> bool {
-    a.query == b.query
-        && a.is_regex == b.is_regex
-        && a.case_sensitive == b.case_sensitive
-        && a.include_hidden == b.include_hidden
-        && a.scope == b.scope
+impl SearchHistoryEntry {
+    /// Identity of an entry: the query plus every option that changes what it matches.
+    /// `last_used` is deliberately left out, so re-recording updates it instead of
+    /// duplicating the entry. Storage uses it to dedupe; the panel uses it to keep its
+    /// in-memory list in step.
+    pub fn same_identity(&self, other: &Self) -> bool {
+        self.query == other.query
+            && self.is_regex == other.is_regex
+            && self.case_sensitive == other.case_sensitive
+            && self.include_hidden == other.include_hidden
+            && self.scope == other.scope
+    }
 }
 
 impl Storage {
@@ -99,7 +103,7 @@ impl Storage {
                         entries: Vec::new(),
                     },
                 };
-                row.entries.retain(|kept| !same_identity(kept, &entry));
+                row.entries.retain(|kept| !kept.same_identity(&entry));
                 row.entries.push(entry);
                 row.entries
                     .sort_by_key(|entry| std::cmp::Reverse(entry.last_used));
@@ -132,7 +136,7 @@ impl Storage {
                     None => return Ok(()),
                 };
                 let before = row.entries.len();
-                row.entries.retain(|kept| !same_identity(kept, &entry));
+                row.entries.retain(|kept| !kept.same_identity(&entry));
                 // Write only when something was removed (an unchanged row is not rewritten).
                 if row.entries.len() != before {
                     table

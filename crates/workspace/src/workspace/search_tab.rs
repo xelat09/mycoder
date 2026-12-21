@@ -45,8 +45,26 @@ impl Workspace {
         let return_focus = self.search_return_focus(cx);
         let panel = cx.new(|cx| SearchPanel::new(host, root, theme, accent, return_focus, cx));
         PanelRegistry::bind_search(&panel, cx);
+        // Recent searches live in the local DB (the same handle the agent panel gets).
+        if let Some(storage) = self.persistence.storage.clone() {
+            panel.update(cx, |panel, cx| panel.set_storage(storage, cx));
+        }
         self.active_session_mut().search_panel = Some(panel.clone());
         Some(panel)
+    }
+
+    /// First non-empty selection of the active editor, when it is a single line of at most
+    /// 200 bytes: the seed for both Ctrl+F and project search.
+    pub(crate) fn selected_text(&self, cx: &App) -> Option<String> {
+        let editor = self.active_editor()?;
+        let view = editor.read(cx);
+        view.buffer()
+            .selections()
+            .first()
+            .copied()
+            .filter(|selection| !selection.is_empty())
+            .map(|selection| view.buffer().text_range(selection.range()))
+            .filter(|text| !text.contains('\n') && text.len() <= 200)
     }
 
     /// Push the search tab at the end of the tab row and make it active (like terminal tabs:
@@ -90,28 +108,66 @@ impl Workspace {
         let Some(panel) = self.retained_search_panel(cx) else {
             return;
         };
+        // Ctrl+Shift+F is the live search: leave a References / Diagnostics result set,
+        // keeping its title as the (selected) query.
+        if panel.read(cx).static_mode() {
+            panel.update(cx, |panel, cx| panel.exit_static_mode(window, cx));
+        }
+        // Remember where Esc goes back to: the tab active before Search.
+        let previous = {
+            let area = &self.active_session().editor_area;
+            area.tabs
+                .get(area.active_tab)
+                .filter(|tab| tab.search_panel().is_none())
+                .map(|tab| tab.path.clone())
+        };
+        if let Some(path) = previous {
+            self.active_session_mut().search_return_path = Some(path);
+        }
         match self.search_tab_index() {
             Some(index) => self.select_tab(index, window, cx),
             None => self.push_search_tab(panel.clone(), cx),
         }
+        // Seed from the editor's selection when the field is empty (same rule as Ctrl+F),
+        // then adopt the newest search's flags on the first open of this session.
+        if panel.read(cx).query_empty() {
+            if let Some(seed) = self.selected_text(cx) {
+                panel.update(cx, |panel, cx| panel.seed_query(seed, cx));
+            }
+        }
+        panel.update(cx, |panel, cx| panel.prepare_recent(cx));
+        panel.update(cx, |panel, cx| panel.restore_last_opened(cx));
         panel.update(cx, |panel, cx| panel.focus_input(window, cx));
+        // With a query present, select it: typing replaces it (§4.2).
+        if !panel.read(cx).query_empty() {
+            window.dispatch_action(Box::new(editor_view::SelectAll), cx);
+        }
         cx.notify();
     }
 
-    /// Esc in the search panel: leave the tab for the nearest other one (the tab itself
-    /// stays open with its results).
+    /// Esc in the search panel: leave the tab for the one that was active before it (or its
+    /// neighbour when that one is gone). The tab itself stays open with its results.
     pub(crate) fn return_from_search_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let area = &self.active_session().editor_area;
-        let search_index = area
+        let Some(search_index) = area
             .tabs
             .iter()
-            .position(|tab| tab.search_panel().is_some());
-        let Some(search_index) = search_index else {
+            .position(|tab| tab.search_panel().is_some())
+        else {
             return;
         };
-        let target = (0..area.tabs.len())
-            .rev()
-            .find(|&index| index != search_index && area.tabs[index].search_panel().is_none());
+        let remembered = self.active_session().search_return_path.clone();
+        let target = remembered
+            .and_then(|path| {
+                area.tabs
+                    .iter()
+                    .position(|tab| tab.path == path && tab.search_panel().is_none())
+            })
+            .or_else(|| {
+                search_index
+                    .checked_sub(1)
+                    .or_else(|| (search_index + 1 < area.tabs.len()).then_some(search_index + 1))
+            });
         if let Some(index) = target {
             self.select_tab(index, window, cx);
         }

@@ -1,0 +1,327 @@
+//! Recent searches: the per-project list shown when the query is empty.
+//!
+//! `storage::search_history` owns the table and its API; this module owns the panel-side
+//! copy (load once, record when a search is used, remove, clear) and runs the blocking
+//! storage calls on the background executor. [`History`] is pure and unit-tested; the
+//! `SearchPanel` methods wire it to the DB and the query field.
+
+use crate::SearchPanel;
+use gpui::Context;
+use storage::{SearchHistoryEntry, SEARCH_HISTORY_LIMIT};
+
+/// The panel's copy of the project's recent searches, newest first.
+#[derive(Default)]
+pub(crate) struct History {
+    pub(crate) entries: Vec<SearchHistoryEntry>,
+    /// Selected row while the list is shown (the query is empty).
+    pub(crate) selected: usize,
+    /// Whether the stored list was read (loading happens on first use only).
+    pub(crate) loaded: bool,
+    /// Restore the newest entry's flags as soon as the list loads (the tab opened with an
+    /// empty query before the first load finished).
+    pub(crate) restore_pending: bool,
+    /// The newest entry's flags were applied once. Reopening the tab keeps the user's
+    /// toggles instead of resetting them on every open.
+    pub(crate) restored: bool,
+}
+
+impl History {
+    /// Insert an entry as the newest: the same identity is replaced, the list is capped
+    /// exactly like the stored row.
+    pub(crate) fn record(&mut self, entry: SearchHistoryEntry) {
+        self.entries.retain(|kept| !kept.same_identity(&entry));
+        self.entries.insert(0, entry);
+        self.entries.truncate(SEARCH_HISTORY_LIMIT);
+        self.selected = 0;
+    }
+
+    /// Remove one entry; the selection stays on a valid row.
+    pub(crate) fn remove(&mut self, index: usize) -> Option<SearchHistoryEntry> {
+        if index >= self.entries.len() {
+            return None;
+        }
+        let entry = self.entries.remove(index);
+        self.selected = self.selected.min(self.entries.len().saturating_sub(1));
+        Some(entry)
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.entries.clear();
+        self.selected = 0;
+    }
+
+    /// Move the selection by `delta`, clamped to the list (no wrap: Enter applies it).
+    pub(crate) fn step(&mut self, delta: isize) {
+        if self.entries.is_empty() {
+            self.selected = 0;
+            return;
+        }
+        let last = self.entries.len() as isize - 1;
+        self.selected = (self.selected as isize + delta).clamp(0, last) as usize;
+    }
+}
+
+impl SearchPanel {
+    /// Hand the DB to the panel (the same handle the agent panel gets) and read the
+    /// project's recent searches in the background on first use.
+    pub fn set_storage(&mut self, storage: storage::Storage, cx: &mut Context<Self>) {
+        self.storage = Some(storage);
+        self.load_history(cx);
+    }
+
+    /// Root key of this project's history row (the whole project, not the folder scope).
+    fn storage_root(&self) -> String {
+        self.root.to_string_lossy().to_string()
+    }
+
+    fn load_history(&mut self, cx: &mut Context<Self>) {
+        if self.history.loaded {
+            return;
+        }
+        let Some(storage) = self.storage.clone() else {
+            return;
+        };
+        let root = self.storage_root();
+        let task = cx
+            .background_executor()
+            .spawn(async move { storage.recent_searches(&root) });
+        cx.spawn(async move |panel, cx| {
+            let entries = task.await.unwrap_or_else(|error| {
+                eprintln!("could not load the search history: {error:#}");
+                Vec::new()
+            });
+            let _ = panel.update(cx, |panel, cx| {
+                panel.history.entries = entries;
+                panel.history.loaded = true;
+                if std::mem::take(&mut panel.history.restore_pending) {
+                    panel.restore_recent(cx);
+                }
+                cx.notify();
+            });
+            cx.refresh();
+        })
+        .detach();
+    }
+
+    /// The tab opened with an empty query: adopt the newest search's flags and scope
+    /// once per panel. Waits for the first load when it has not happened yet.
+    pub fn prepare_recent(&mut self, cx: &mut Context<Self>) {
+        if self.history.restored || !self.query.is_empty() {
+            return;
+        }
+        if self.history.loaded {
+            self.restore_recent(cx);
+        } else {
+            self.history.restore_pending = true;
+        }
+    }
+
+    fn restore_recent(&mut self, cx: &mut Context<Self>) {
+        self.history.restored = true;
+        let Some(entry) = self.history.entries.first().cloned() else {
+            return;
+        };
+        self.case_sensitive = entry.case_sensitive;
+        self.is_regex = entry.is_regex;
+        self.include_hidden = entry.include_hidden;
+        self.scope = entry
+            .scope
+            .as_deref()
+            .and_then(|scope| self.scope_path(scope));
+        cx.notify();
+    }
+
+    /// Absolute scope path from a stored root-relative one, kept only when it is really
+    /// inside the project (a moved or deleted folder restores as no scope).
+    fn scope_path(&self, scope: &str) -> Option<std::path::PathBuf> {
+        let folder = self.root.join(scope);
+        (folder != self.root && folder.starts_with(&self.root)).then_some(folder)
+    }
+
+    /// The query is empty: the results area shows the recent searches.
+    pub(crate) fn showing_history(&self) -> bool {
+        !self.static_mode && self.query.is_empty() && !self.history.entries.is_empty()
+    }
+
+    /// Remember the current search once a result is opened (or Enter with results):
+    /// debounce ticks and abandoned queries are not recorded.
+    pub(crate) fn record_current_search(&mut self, cx: &mut Context<Self>) {
+        if self.query.trim().is_empty() {
+            return;
+        }
+        let entry = SearchHistoryEntry {
+            query: self.query.clone(),
+            is_regex: self.is_regex,
+            case_sensitive: self.case_sensitive,
+            include_hidden: self.include_hidden,
+            scope: self
+                .scope
+                .as_deref()
+                .and_then(|scope| scope.strip_prefix(&self.root).ok())
+                .map(|relative| relative.to_string_lossy().replace('\\', "/")),
+            last_used: now_ms(),
+        };
+        self.history.record(entry.clone());
+        if let Some(storage) = self.storage.clone() {
+            let root = self.storage_root();
+            cx.background_executor()
+                .spawn(async move {
+                    if let Err(error) = storage.record_search(&root, entry) {
+                        eprintln!("could not record the search: {error:#}");
+                    }
+                })
+                .detach();
+        }
+        cx.notify();
+    }
+
+    /// Fill the query from a history row and search it with the row's flags and scope.
+    pub(crate) fn apply_history(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(entry) = self.history.entries.get(index).cloned() else {
+            return;
+        };
+        self.case_sensitive = entry.case_sensitive;
+        self.is_regex = entry.is_regex;
+        self.include_hidden = entry.include_hidden;
+        self.scope = entry
+            .scope
+            .as_deref()
+            .and_then(|scope| self.scope_path(scope));
+        self.set_input_text(&entry.query, cx);
+        self.run_search(cx);
+    }
+
+    /// Remove one row (its ×) from the list and the DB.
+    pub(crate) fn forget_history(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(entry) = self.history.remove(index) else {
+            return;
+        };
+        if let Some(storage) = self.storage.clone() {
+            let root = self.storage_root();
+            cx.background_executor()
+                .spawn(async move {
+                    if let Err(error) = storage.forget_search(&root, &entry) {
+                        eprintln!("could not forget the search: {error:#}");
+                    }
+                })
+                .detach();
+        }
+        cx.notify();
+    }
+
+    /// Drop the whole list (the header's Clear) from the panel and the DB.
+    pub(crate) fn clear_history(&mut self, cx: &mut Context<Self>) {
+        self.history.clear();
+        if let Some(storage) = self.storage.clone() {
+            let root = self.storage_root();
+            cx.background_executor()
+                .spawn(async move {
+                    if let Err(error) = storage.clear_search_history(&root) {
+                        eprintln!("could not clear the search history: {error:#}");
+                    }
+                })
+                .detach();
+        }
+        cx.notify();
+    }
+
+    /// Step the history selection (↑ / ↓ while the list is shown).
+    pub(crate) fn step_history(&mut self, delta: isize, cx: &mut Context<Self>) {
+        self.history.step(delta);
+        cx.notify();
+    }
+
+    /// Jump the history selection to an edge (Home / End).
+    pub(crate) fn history_edge(&mut self, last: bool, cx: &mut Context<Self>) {
+        if self.history.entries.is_empty() {
+            return;
+        }
+        self.history.selected = if last {
+            self.history.entries.len() - 1
+        } else {
+            0
+        };
+        cx.notify();
+    }
+}
+
+/// Wall-clock time in unix milliseconds, stamped on recorded entries (the storage API
+/// keeps the list ordered by it).
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(query: &str, last_used: i64) -> SearchHistoryEntry {
+        SearchHistoryEntry {
+            query: query.to_string(),
+            is_regex: false,
+            case_sensitive: false,
+            include_hidden: false,
+            scope: None,
+            last_used,
+        }
+    }
+
+    #[test]
+    fn recording_the_same_search_moves_it_to_the_front() {
+        let mut history = History::default();
+        history.record(entry("fn", 1));
+        history.record(entry("todo", 2));
+        history.record(entry("fn", 3));
+        assert_eq!(
+            history.entries,
+            vec![entry("fn", 3), entry("todo", 2)],
+            "one row per identity, newest first"
+        );
+    }
+
+    #[test]
+    fn recording_more_than_the_limit_drops_the_oldest() {
+        let mut history = History::default();
+        for index in 0..SEARCH_HISTORY_LIMIT + 3 {
+            history.record(entry(&format!("query {index}"), index as i64));
+        }
+        assert_eq!(history.entries.len(), SEARCH_HISTORY_LIMIT);
+        assert_eq!(
+            history.entries[0].query,
+            format!("query {}", SEARCH_HISTORY_LIMIT + 2)
+        );
+        assert!(!history.entries.iter().any(|entry| entry.query == "query 0"));
+    }
+
+    #[test]
+    fn removing_a_row_keeps_the_selection_valid() {
+        let mut history = History::default();
+        history.record(entry("a", 1));
+        history.record(entry("b", 2));
+        history.selected = 1;
+        assert_eq!(
+            history.remove(1).map(|entry| entry.query),
+            Some("a".to_string()),
+            "recording puts the newest entry first: index 1 is the older one"
+        );
+        assert_eq!(history.selected, 0, "clamped onto the remaining row");
+        assert_eq!(history.remove(5), None, "an out-of-range row is ignored");
+    }
+
+    #[test]
+    fn stepping_clamps_instead_of_wrapping() {
+        let mut history = History::default();
+        history.record(entry("a", 1));
+        history.record(entry("b", 2));
+        history.step(-1);
+        assert_eq!(history.selected, 0, "stays at the top");
+        history.step(5);
+        assert_eq!(history.selected, 1, "stays at the bottom");
+        assert_eq!(history.entries[history.selected].query, "a");
+        history.clear();
+        assert!(history.entries.get(history.selected).is_none());
+    }
+}

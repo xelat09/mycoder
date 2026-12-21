@@ -22,6 +22,10 @@ pub(crate) fn install_db_handles(
                     .agent_panel
                     .update(cx, |panel, cx| panel.set_storage(handle.clone(), cx));
             }
+            // The search tab's recent searches live in the same DB.
+            if let Some(search) = &session.search_panel {
+                search.update(cx, |panel, cx| panel.set_storage(handle.clone(), cx));
+            }
         }
         workspace.persistence.session_writer =
             window_id.map(|id| WindowSessionWriter::new(handle.clone(), id));

@@ -3,7 +3,8 @@
 //! owns the search state, the result list and the render.
 //!
 //! Module split by responsibility: `stream` runs the searches (debounce, cancellation,
-//! streaming batches), `view` draws the overlay. The state lives here.
+//! streaming batches), `history` remembers them across sessions, `rows` groups the results,
+//! `view` draws the tab. The state lives here.
 // Clippy baseline: too_many_arguments: view-construction helpers stay explicit rather than hiding arguments in a struct.
 #![allow(clippy::too_many_arguments)]
 
@@ -20,10 +21,12 @@ use std::sync::Arc;
 use std::time::Duration;
 use theme_core::Theme;
 
+mod history;
 mod rows;
 mod stream;
 mod view;
 
+pub(crate) use history::History;
 pub(crate) use rows::{preview_segments, Row};
 
 /// Keep typing responsive: coalesce a burst of keystrokes into one search.
@@ -84,6 +87,13 @@ pub struct SearchPanel {
     /// Static mode (References / Diagnostics): the query field shows a title and is
     /// read-only until the user asks for the live field back.
     static_mode: bool,
+    /// The local DB, handed in by the shell; recent searches live in it.
+    storage: Option<storage::Storage>,
+    /// Recent searches of this project (shown when the query is empty).
+    history: History,
+    /// The result opened last (path, line, column): reopening the tab selects it again
+    /// while it is still in the list.
+    last_opened: Option<(PathBuf, usize, usize)>,
     /// Id of the search that produced `results`; the first batch of a new search replaces
     /// the old rows instead of appending to them.
     results_search_id: u64,
@@ -144,6 +154,9 @@ impl SearchPanel {
             summary: None,
             include_hidden: false,
             static_mode: false,
+            storage: None,
+            history: History::default(),
+            last_opened: None,
             results_search_id: 0,
             focus: cx.focus_handle(),
             return_focus,
@@ -248,6 +261,10 @@ impl SearchPanel {
     }
 
     fn select_page(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if self.showing_history() {
+            self.step_history(delta * 10, cx);
+            return;
+        }
         const PAGE_ROWS: isize = 20;
         let mut moved = false;
         for _ in 0..PAGE_ROWS {
@@ -259,6 +276,10 @@ impl SearchPanel {
     }
 
     fn select_edge(&mut self, last: bool, cx: &mut Context<Self>) {
+        if self.showing_history() {
+            self.history_edge(last, cx);
+            return;
+        }
         let target = if last {
             self.rows
                 .iter()
@@ -343,12 +364,58 @@ impl SearchPanel {
         let Some(found) = file.matches.get(hits.first().copied().unwrap_or(0)) else {
             return false;
         };
-        cx.emit(SearchPanelEvent::OpenMatch {
-            path: file.path.clone(),
-            line: found.line,
-            column: found.column,
-        });
+        let (path, line, column) = (file.path.clone(), found.line, found.column);
+        self.last_opened = Some((path.clone(), line, column));
+        self.record_current_search(cx);
+        cx.emit(SearchPanelEvent::OpenMatch { path, line, column });
         true
+    }
+
+    /// Whether the query field is empty (used before seeding it from a selection).
+    pub fn query_empty(&self) -> bool {
+        self.query.is_empty()
+    }
+
+    /// Whether the panel shows a static result set (References / Diagnostics).
+    pub fn static_mode(&self) -> bool {
+        self.static_mode
+    }
+
+    /// Seed the field from an editor selection; the input observer starts the search.
+    pub fn seed_query(&mut self, text: String, cx: &mut Context<Self>) {
+        if self.query.is_empty() {
+            self.set_input_text(&text, cx);
+        }
+    }
+
+    /// Select the result opened last, when it is still in a list that belongs to the
+    /// current query (reopening the tab lands where the user left off).
+    pub fn restore_last_opened(&mut self, cx: &mut Context<Self>) {
+        if self.results_query.as_deref() != Some(self.query.as_str()) {
+            return;
+        }
+        let Some((path, line, column)) = self.last_opened.clone() else {
+            return;
+        };
+        let target = self.rows.iter().position(|row| {
+            let Row::Match { file, hits } = row else {
+                return false;
+            };
+            let Some(file) = self.results.get(*file) else {
+                return false;
+            };
+            file.path == path
+                && hits.iter().any(|hit| {
+                    let found = &file.matches[*hit];
+                    found.line == line && found.column == column
+                })
+        });
+        if let Some(index) = target {
+            self.selected = index;
+            self.list_scroll
+                .scroll_to_item(index, gpui::ScrollStrategy::Nearest);
+            cx.notify();
+        }
     }
 
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -363,10 +430,18 @@ impl SearchPanel {
     }
 
     fn select_previous(&mut self, cx: &mut Context<Self>) {
+        if self.showing_history() {
+            self.step_history(-1, cx);
+            return;
+        }
         self.move_selection(-1, true, cx);
     }
 
     fn select_next(&mut self, cx: &mut Context<Self>) {
+        if self.showing_history() {
+            self.step_history(1, cx);
+            return;
+        }
         self.move_selection(1, true, cx);
     }
 
@@ -375,6 +450,11 @@ impl SearchPanel {
     /// second one.
     fn submit(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if self.running {
+            return;
+        }
+        // An empty query shows the recent searches: Enter runs the selected one.
+        if self.showing_history() {
+            self.apply_history(self.history.selected, cx);
             return;
         }
         // A static result set never turns into a project search by Enter: it only opens.

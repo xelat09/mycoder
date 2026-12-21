@@ -86,6 +86,8 @@ pub struct ProjectSession {
     pub(crate) fleet_agents: Vec<Entity<AgentPanel>>,
     pub(crate) explorer: Entity<Explorer>,
     pub(crate) search_panel: Option<Entity<SearchPanel>>,
+    /// Tab that was active before Search: Esc in the search panel goes back to it.
+    pub(crate) search_return_path: Option<PathBuf>,
     pub(crate) repository: RepositoryController,
     pub(crate) git_panel: Entity<GitPanel>,
     /// Change review (the same surface in the editor tab and Fleet's "Changes" tab; absent in Chat).
@@ -287,6 +289,7 @@ impl Workspace {
             agent_panel,
             explorer,
             search_panel: None,
+            search_return_path: None,
             repository: RepositoryController {
                 status: HashMap::new(),
                 refresh_generation: 0,

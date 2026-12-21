@@ -44,6 +44,45 @@ fn open_panel(
     })
 }
 
+/// A live panel (no static results) rooted at `root`, in a test window.
+fn open_live_panel<'a>(
+    cx: &'a mut TestAppContext,
+    root: &Path,
+) -> (Entity<SearchPanel>, &'a mut VisualTestContext) {
+    let root = root.to_path_buf();
+    cx.add_window_view(|_, cx| {
+        let return_focus = cx.focus_handle();
+        SearchPanel::new(
+            host::LocalHost::shared(),
+            root,
+            Theme::dark(),
+            hsla(0.5, 0.5, 0.5, 1.0),
+            return_focus,
+            cx,
+        )
+    })
+}
+
+/// A fresh scratch directory for a test (unique per tag and process).
+fn temp_dir(tag: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("mycoder_search_ui_{tag}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&path);
+    std::fs::create_dir_all(&path).expect("create the scratch dir");
+    path
+}
+
+/// A history entry with every option off, for tests that only care about the query.
+fn entry(query: &str, last_used: i64) -> storage::SearchHistoryEntry {
+    storage::SearchHistoryEntry {
+        query: query.to_string(),
+        is_regex: false,
+        case_sensitive: false,
+        include_hidden: false,
+        scope: None,
+        last_used,
+    }
+}
+
 /// The offset the results list is scrolled to.
 fn scroll_offset(cx: &mut VisualTestContext, panel: &Entity<SearchPanel>) -> f32 {
     cx.update(|_, app| {
@@ -158,4 +197,98 @@ fn static_mode_hands_the_field_back(cx: &mut TestAppContext) {
     let (panel, cx) = open_panel(cx, vec![file_match("a.rs", 0..2)]);
     cx.update(|window, app| panel.update(app, |panel, cx| panel.exit_static_mode(window, cx)));
     assert!(!cx.update(|_, app| panel.read(app).static_mode));
+}
+
+#[gpui::test]
+fn recent_searches_load_from_storage(cx: &mut TestAppContext) {
+    let project = temp_dir("history");
+    let storage = storage::Storage::open(&project.join("mycoder.db")).expect("open the DB");
+    let root = project.to_string_lossy().to_string();
+    storage.record_search(&root, entry("fn main", 10)).unwrap();
+    storage.record_search(&root, entry("todo", 20)).unwrap();
+
+    let (panel, cx) = open_live_panel(cx, &project);
+    cx.update(|_, app| panel.update(app, |panel, cx| panel.set_storage(storage.clone(), cx)));
+    cx.run_until_parked();
+
+    let queries: Vec<String> = cx.update(|_, app| {
+        panel
+            .read(app)
+            .history
+            .entries
+            .iter()
+            .map(|entry| entry.query.clone())
+            .collect()
+    });
+    assert_eq!(
+        queries,
+        vec!["todo".to_string(), "fn main".to_string()],
+        "newest first"
+    );
+}
+
+#[gpui::test]
+fn applying_a_history_row_restores_its_flags(cx: &mut TestAppContext) {
+    let project = temp_dir("apply");
+    let storage = storage::Storage::open(&project.join("mycoder.db")).expect("open the DB");
+    let root = project.to_string_lossy().to_string();
+    let mut saved = entry("alpha", 5);
+    saved.is_regex = true;
+    saved.case_sensitive = true;
+    saved.include_hidden = true;
+    storage.record_search(&root, saved).unwrap();
+
+    let (panel, cx) = open_live_panel(cx, &project);
+    cx.update(|_, app| panel.update(app, |panel, cx| panel.set_storage(storage.clone(), cx)));
+    cx.run_until_parked();
+    cx.update(|_, app| panel.update(app, |panel, cx| panel.apply_history(0, cx)));
+
+    let (query, is_regex, case_sensitive, include_hidden) = cx.update(|_, app| {
+        let panel = panel.read(app);
+        (
+            panel.query.clone(),
+            panel.is_regex,
+            panel.case_sensitive,
+            panel.include_hidden,
+        )
+    });
+    assert_eq!(query, "alpha", "the field is filled from the row");
+    assert!(is_regex && case_sensitive && include_hidden);
+}
+
+#[gpui::test]
+fn the_first_open_restores_the_newest_flags_once(cx: &mut TestAppContext) {
+    let project = temp_dir("restore");
+    let storage = storage::Storage::open(&project.join("mycoder.db")).expect("open the DB");
+    let root = project.to_string_lossy().to_string();
+    let mut saved = entry("alpha", 5);
+    saved.case_sensitive = true;
+    storage.record_search(&root, saved).unwrap();
+
+    let (panel, cx) = open_live_panel(cx, &project);
+    cx.update(|_, app| panel.update(app, |panel, cx| panel.set_storage(storage.clone(), cx)));
+    cx.run_until_parked();
+    cx.update(|_, app| panel.update(app, |panel, cx| panel.prepare_recent(cx)));
+    assert!(cx.update(|_, app| panel.read(app).case_sensitive));
+
+    // The user turns it off; reopening the tab must keep that choice.
+    cx.update(|_, app| panel.update(app, |panel, cx| panel.toggle_case(cx)));
+    cx.update(|_, app| panel.update(app, |panel, cx| panel.prepare_recent(cx)));
+    assert!(!cx.update(|_, app| panel.read(app).case_sensitive));
+}
+
+#[gpui::test]
+fn reopening_selects_the_last_opened_match(cx: &mut TestAppContext) {
+    let (panel, cx) = open_panel(cx, vec![file_match("a.rs", 0..3)]);
+    // Rows: header at 0, one match row per line at 1..=3. Open the third line.
+    cx.update(|_, app| {
+        panel.update(app, |panel, cx| {
+            panel.selected = 3;
+            assert!(panel.open_selected(cx));
+        })
+    });
+    // Move away, then reopen: the selection returns to what was opened.
+    cx.update(|_, app| panel.update(app, |panel, _| panel.selected = 1));
+    cx.update(|_, app| panel.update(app, |panel, cx| panel.restore_last_opened(cx)));
+    assert_eq!(cx.update(|_, app| panel.read(app).selected), 3);
 }

@@ -25,6 +25,7 @@ mod proposals;
 mod review_notes;
 mod schema;
 mod search;
+mod search_history;
 mod threads;
 mod usage;
 mod util;
@@ -33,6 +34,7 @@ mod worker;
 
 pub use checkpoints::sha256_hex;
 pub use schema::*;
+pub use search_history::{SearchHistoryEntry, SEARCH_HISTORY_LIMIT};
 pub use worker::{
     default_blobs_dir, default_db_path, is_ui_thread, set_ui_thread, AllowBlockingStorage, Storage,
 };

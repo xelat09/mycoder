@@ -526,6 +526,8 @@ pub(crate) const PROJECT_COLORS: TableDefinition<&[u8], u64> =
     TableDefinition::new("project_colors");
 pub(crate) const LOCAL_PROJECTS: TableDefinition<&str, &str> =
     TableDefinition::new("local_projects");
+pub(crate) const SEARCH_HISTORY: TableDefinition<&str, &str> =
+    TableDefinition::new("search_history");
 pub(crate) const TASK_SPACES: TableDefinition<&str, &str> = TableDefinition::new("task_spaces");
 /// `task id \0 depends-on id` → unit (per-task prefix scans return deps sorted).
 pub(crate) const TASK_DEPS: TableDefinition<&[u8], ()> = TableDefinition::new("task_deps");

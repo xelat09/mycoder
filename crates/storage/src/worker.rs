@@ -57,6 +57,7 @@ fn initialize_schema(db: &Database) -> Result<()> {
             &THREAD_PAST_SESSIONS,
             &THREAD_CHATS,
             &LOCAL_PROJECTS,
+            &SEARCH_HISTORY,
             &TASK_SPACES,
             &TASK_PARENTS,
             &CAPTAIN_PROPOSALS,

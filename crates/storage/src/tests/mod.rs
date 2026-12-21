@@ -9,6 +9,7 @@ mod hot_exit;
 mod proposals;
 mod review_notes;
 mod search;
+mod search_history;
 mod threads;
 mod usage;
 mod windows;

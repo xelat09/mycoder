@@ -125,9 +125,16 @@ Select code, press `Ctrl+I`, type an instruction and Enter; Enter applies the di
 |---|---|
 | `Ctrl+F` / `Ctrl+H` | This file / with replace (`Ctrl+Enter` replaces all) |
 | `Ctrl+Shift+F` | Whole project; right-click a folder → Find in folder |
+| `F3` / `Shift+F3` | Next / previous project-search result (in the file while `Ctrl+F` is open) |
 | `Ctrl+F` in the Agent panel | Within the conversation |
 
-`Aa` toggles case sensitivity and `.*` regex. Escape returns to the opening position; × closes at the current one. Project search's scope chip is removed with × or Backspace on an empty query.
+Project search is a tab in the editor area, one per project: `Ctrl+Shift+F` or the rail's Search icon opens or focuses it, `Ctrl+W` closes it (query, results and selection are kept for the next open) and Escape returns to the tab you came from. A one-line selection in the editor seeds an empty query (at most 200 bytes), and reopening the tab lands on the match you opened last.
+
+`Aa` toggles case sensitivity, `.*` regex, and the eye icon hidden files and folders (excluded by default, like ripgrep). Results stream in while you type, grouped per file under collapsible headers: `↑` `↓` move, `Enter` opens a match as a preview tab, `Ctrl+Enter` (or a row's right-click menu) opens it in the split pane on the right, `←` `→` collapse or expand a file, `PageUp` / `PageDown` / `Home` / `End` jump, and a file with more than 50 matching lines shows a "+N more" row. With an empty query the tab lists recent searches, remembered per project across restarts: `Enter` re-runs one and its × forgets it.
+
+In the `Ctrl+F` bar, `Aa` toggles case sensitivity and `.*` regex, Escape returns to the opening position and × closes at the current one. Project search's scope chip is removed with × or Backspace on an empty query.
+
+`Shift+F12` (references) and the diagnostics list open in the same tab in a static mode: the title sits in a read-only field, and a button hands the field back to live search.
 
 ## 6. Language features
 

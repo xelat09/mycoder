@@ -254,6 +254,33 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
+/// Dev probe ([`MYCODER_SEARCH_HISTORY`]): seed a few recent searches so the empty-query
+/// view can be screenshotted without a DB. Debug builds only, like every probe.
+#[cfg(debug_assertions)]
+impl SearchPanel {
+    pub fn seed_history_probe(&mut self, cx: &mut Context<Self>) {
+        let now = now_ms();
+        let samples = [
+            ("fn main", false, false),
+            ("TODO", false, true),
+            ("impl Host for", true, false),
+            ("mycoder-search://panel", false, false),
+        ];
+        for (index, (query, is_regex, case_sensitive)) in samples.into_iter().enumerate() {
+            self.history.record(SearchHistoryEntry {
+                query: query.to_string(),
+                is_regex,
+                case_sensitive,
+                include_hidden: false,
+                scope: None,
+                last_used: now - index as i64,
+            });
+        }
+        self.history.loaded = true;
+        cx.notify();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -730,22 +730,42 @@ impl Workspace {
                 explorer.update(cx, |explorer, cx| explorer.show_context_menu(menu, cx));
             }
         }
-        // Development: MYCODER_SEARCH_PANEL=1 screenshots with a cross-project search for "fn" open in the results panel.
-        if std::env::var_os("MYCODER_SEARCH_PANEL").is_some() {
-            if let Some(slot) = projects.get(active) {
+        // Development: MYCODER_SEARCH_PANEL=<query> (1 = "fn", "history" = empty query)
+        // screenshots the Search tab the way Ctrl+Shift+F opens it: the panel runs its
+        // asynchronous search while the screenshot delay passes. MYCODER_SEARCH_HISTORY=1
+        // seeds a few recent searches (with "history", the empty-query view shows them).
+        if let Ok(query) = std::env::var("MYCODER_SEARCH_PANEL") {
+            if let Some(slot) = projects.get_mut(active) {
                 let host = slot.worktree.host().clone();
                 let root = slot.worktree.root().to_path_buf();
                 let color = slot.color;
                 let panel = cx.new(|cx| {
                     SearchPanel::new(host, root, theme.clone(), color, focus_handle.clone(), cx)
                 });
-                // The panel searches asynchronously, so the screenshot delay decides how
-                // many results are visible.
-                panel.update(cx, |panel, cx| panel.set_query("fn", cx));
-                PanelRegistry::bind_search(&panel, cx);
-                if let Some(slot) = projects.get_mut(active) {
-                    slot.session.search_panel = Some(panel);
+                if std::env::var_os("MYCODER_SEARCH_HISTORY").is_some() {
+                    panel.update(cx, |panel, cx| panel.seed_history_probe(cx));
                 }
+                let query = match query.as_str() {
+                    "1" => "fn".to_string(),
+                    "history" => String::new(),
+                    other => other.to_string(),
+                };
+                if !query.is_empty() {
+                    panel.update(cx, |panel, cx| panel.set_query(query, cx));
+                }
+                PanelRegistry::bind_search(&panel, cx);
+                let session = &mut slot.session;
+                session.search_panel = Some(panel.clone());
+                // Open the tab itself (transient, so it is never saved to the session).
+                session.editor_area.tabs.push(EditorTab {
+                    path: search_tab_key(),
+                    content: TabContent::Search(panel),
+                    transient: true,
+                    pinned: false,
+                    preview: false,
+                });
+                session.editor_area.active_tab = session.editor_area.tabs.len() - 1;
+                session.selected_surface = SurfaceSelection::Editor;
             }
         }
         let accent = projects

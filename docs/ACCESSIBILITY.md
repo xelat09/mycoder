@@ -28,6 +28,10 @@ non-generic role, so every element below carries `.id(...)` plus `.role(...)`.
 | | search field | `SearchInput` | placeholder (label + placeholder) |
 | | result list | `ListBox` | host placeholder |
 | | result rows | `ListBoxOption` | item label, `selected`, position/size in set, `Click` action |
+| Search tab (`search_ui/`) | tab body | `Region` | "Search" |
+| | query field | `SearchInput` | "Search" |
+| | result list | `ListBox` | "Search" |
+| | match rows | `ListBoxOption` | the line's excerpt, `selected` on the highlighted row |
 | Scroll bars (`ui/scroll.rs`) | track | `ScrollBar` | orientation, numeric value/min/max |
 | Rail menu (`workspace/rail/rail_menu.rs`) | menu | `Menu` | project name |
 | | rows | `MenuItem` | row label |
@@ -72,6 +76,7 @@ runs exactly the same handler as its mouse click:
 ## Automated checks
 
 - `ui` → `picker::tests::rows_reach_the_accessibility_tree`
+- `search_ui` → `tests::a_large_result_set_draws_only_visible_rows` (only the visible rows reach the tree, exactly one selected)
 - `agent_panel` → `transcript_view::tests::transcript_rows_reach_the_accessibility_tree`
 - `agent_panel` → `composer_view::a11y_tests::composer_controls_reach_the_accessibility_tree`
 - `settings` → `tests::keyboard::a_list_switch_reaches_the_accessibility_tree`

@@ -75,7 +75,7 @@ Agent status is carried by surfaces and lines, not hue:
 - The rail is always present; project items are 30×30 with a color border and an image, emoji or first-letter icon.
 - The plus button opens Unified open (folders, files and recents).
 - The rail context menu offers color, new window, copy path/branch, new Task from this Task, worktree details, remove and delete; destructive actions require confirmation.
-- Bottom activity icons select threads / Explorer / Search / Git / Todo / Fleet / Chat / Terminal (each hideable through `rail` settings); only the displayed one uses the project color.
+- Bottom activity icons select threads / Explorer / Search / Git / Todo / Fleet / Chat / Terminal (each hideable through `rail` settings); only the displayed one uses the project color. The Search icon keeps the project color while the Search tab is the active tab.
 - Clicking the rail moves focus there and plain Up/Down cycles projects; Escape returns to the work surface.
 - A red circle counts things needing action; a white dot means unread.
 - The titlebar holds the project chip (name and branch), the `Editor | Fleet | Chat` mode switch, running-thread beacons, a notification bell with the unread thread count, dock toggles and window controls.
@@ -91,6 +91,7 @@ Agent status is carried by surfaces and lines, not hue:
 ### Editor and Threads surface
 
 - A permanent Threads tab sits first in the tab row, icon-only, with a "Threads" tooltip. It stays fixed while file tabs scroll. It has no label, close control, pin or drag.
+- The Search tab is on-demand, one per project, transient (never saved in the window session), and closable like terminal tabs; `Ctrl+Shift+F` and the rail's Search icon open or focus it. Its toolbar holds the field with a clear ×, the scope chip, `Aa`, `.*` and hidden-files toggles; the summary line reports the live and final counts plus any cap or skipped-file notice. Results are rows of a virtualized list: a collapsible file header (chevron, name, dimmed directory, count, full-path tooltip) and one row per matching line with a right-aligned line number and a code-font excerpt of at most 200 characters around the first hit, every hit on the line highlighted; past 50 lines a file shows "+N more". With an empty query the area lists recent searches instead. The footer hints are generated from the keymap. Static results (references, diagnostics) use the same tab with a read-only title field and a button back to live search.
 - Selecting it fills the entire main pane below the tab row; file tabs and the Threads surface are mutually exclusive.
 - File tabs show dirty dot, name and close button; the active tab has a 2px project-color top line.
 - A single click in Explorer opens a preview tab with an italic name, replaced by the next single click; editing, double-click, pinning or opening from a picker makes it normal.

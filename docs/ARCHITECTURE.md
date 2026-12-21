@@ -24,7 +24,7 @@ All 31 members of `crates/*` (`Cargo.toml:1-3`), grouped by role:
 | `editor_view` | view | GPUI buffer rendering: virtualized lines, gutter, caret, IME, one-line input |
 | `explorer` | view | File tree, file operations, context menus |
 | `git_ui` | view | Git panel, branch/worktree menu, repository snapshot |
-| `search_ui` | view | Project search panel |
+| `search_ui` | view | Search tab: query field, streaming results list, recent searches |
 | `agent_panel` | view | ACP threads, transcript, composer, usage, Captain seat |
 | `review_view` | view | Change-review surface: virtual diff list, tree, annotations |
 | `terminal_view` | view | Integrated terminal, dock, editor-area tabs, find, links |
@@ -37,7 +37,7 @@ All 31 members of `crates/*` (`Cargo.toml:1-3`), grouped by role:
 | `acp_client` | logic | ACP sessions, agent catalog/registry, install/deploy, readiness, MCP, connections |
 | `chat_core` | logic | Chat presets, chat folders, policy, prompt dates |
 | `lang` | logic | tree-sitter highlighting and LSP client |
-| `search` | logic | Project text-search model |
+| `search` | logic | Project text-search engine (file walk, matcher, bounded previews) and the in-buffer search model |
 | `markdown` | logic | CommonMark+GFM events to a GPUI-independent block model (views render it) |
 | `settings_core` | foundation | Settings schema, deep three-layer merge, user-only keys |
 | `keymap_core` | foundation | `keymap.json` context predicates to GPUI key bindings |
@@ -174,7 +174,7 @@ One concept, one name; the code/UI column fixes the identifier. `agent` means on
 | System open / external links / preview / mycodercli | `open_with_default_app_local` (`.html`/`.pdf` → system handler); `crash::open_url` (http(s) → default browser); `rendered_markdown`, `ToggleRenderedMarkdown`; `cli_shim`, `mycoder cli` |
 | Terminal / find / links / floating / editor tab / skills / CLI | `TerminalView`, `TerminalDock`, `terminal::Find`, `terminal_view::search`, `TerminalLink`, `OpenUrl`, `FloatingTerminal`, `TabContent::Terminal`, `NewTerminalTab`; `agent_skills`, `mycoder skills`, `fleet::TaskSelector`, `select_task`, `terminal_handle`, `allow_terminal_send` |
 | Connectors / tool permission / MCP / discovery | `acp_client::connector`, `ConnectorSetting`, `chat.connectors`; `ConnectorToolLevel`; `acp_client::mcp`, `mcp_servers`; `mcp::discover`, `McpSource` |
-| Search / file ops / conflicts / auto save | `ignored_files_local`, `FINDER_ACTION_SEARCH_IGNORED`, `SearchPanel::scope`, `open_folder_search`, `FileOperationHistory`, `UndoFileOperation`, `conflicts`, `render_conflict_bar`, `ResolveConflictOurs`, `AbortMergeOrRebase`, `auto_save`, `AutoSave` |
+| Search / file ops / conflicts / auto save | `ignored_files_local`, `FINDER_ACTION_SEARCH_IGNORED`, `SearchPanel`, `SearchPanelEvent`, `open_folder_search`, `NextSearchMatch`, `PrevSearchMatch`, `search_tab_key`, `SearchHistoryEntry`, `FileOperationHistory`, `UndoFileOperation`, `conflicts`, `render_conflict_bar`, `ResolveConflictOurs`, `AbortMergeOrRebase`, `auto_save`, `AutoSave` |
 
 ### Deprecated / forbidden terms
 

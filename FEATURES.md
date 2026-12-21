@@ -76,7 +76,7 @@ This file is a backlog, not a spec — rewrite entries from the top as work begi
 
 - [x] MVP: in-buffer search (incremental, case sensitivity, regex)
 - [x] v1: in-buffer replace
-- [x] v1: project-wide search (**ripgrep subprocess**)
+- [x] v1: project-wide search (the search tab: streaming, cancellable, ripgrep's library crates via `grep-searcher` / `grep-regex`; hidden files excluded by default; recent searches remembered per project)
 - [ ] later: project-wide replace (with preview), search results as a multibuffer
 - [ ] never: search editor, structural search
 

@@ -81,6 +81,9 @@ pub struct SearchPanel {
     summary: Option<search::SearchSummary>,
     /// Dot-directories are excluded by default; `set_include_hidden` toggles and re-runs.
     include_hidden: bool,
+    /// Static mode (References / Diagnostics): the query field shows a title and is
+    /// read-only until the user asks for the live field back.
+    static_mode: bool,
     /// Id of the search that produced `results`; the first batch of a new search replaces
     /// the old rows instead of appending to them.
     results_search_id: u64,
@@ -140,6 +143,7 @@ impl SearchPanel {
             cancel: None,
             summary: None,
             include_hidden: false,
+            static_mode: false,
             results_search_id: 0,
             focus: cx.focus_handle(),
             return_focus,
@@ -159,12 +163,8 @@ impl SearchPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut panel = Self::new(host, root, theme, accent, return_focus, cx);
-        panel.set_input_text(&query, cx);
-        panel.results_query = Some(query.clone());
-        panel.query = query;
         panel.case_sensitive = true;
-        panel.results = results;
-        panel.rebuild_rows(cx);
+        panel.set_results(query, results, cx);
         panel
     }
 
@@ -290,11 +290,16 @@ impl SearchPanel {
     }
 
     /// Replace the panel state with static results (references, diagnostics). `query` is
-    /// the title in the field; editing it turns the tab into a live search.
+    /// the title in the field; the field is read-only until the user asks for the live
+    /// search back ([`Self::exit_static_mode`]).
     pub fn set_results(&mut self, query: String, results: Vec<FileMatch>, cx: &mut Context<Self>) {
-        self.set_input_text(&query, cx);
+        // Set the state before the input text: the input observer ignores the change when
+        // `query` already equals the text, so no live search of the title starts.
         self.query = query.clone();
-        self.results_query = Some(query);
+        self.results_query = Some(query.clone());
+        self.set_input_text(&query, cx);
+        self.input.update(cx, |input, _| input.set_read_only(true));
+        self.static_mode = true;
         self.results = results;
         self.results_search_id = 0;
         self.summary = None;
@@ -303,6 +308,26 @@ impl SearchPanel {
         self.active_search = None;
         self.selected = 0;
         self.rebuild_rows(cx);
+    }
+
+    /// Leave static mode (References / Diagnostics) and hand the field back to the live
+    /// search, keeping the title text for the user to edit.
+    pub fn exit_static_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.static_mode {
+            return;
+        }
+        self.static_mode = false;
+        self.input.update(cx, |input, _| input.set_read_only(false));
+        self.focus_input(window, cx);
+        cx.notify();
+    }
+
+    /// Empty the query (the toolbar's ×) and return to the idle state.
+    fn clear_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_input_text("", cx);
+        self.query.clear();
+        self.run_search(cx);
+        self.focus_input(window, cx);
     }
 
     fn open_selected(&mut self, cx: &mut Context<Self>) -> bool {
@@ -350,6 +375,11 @@ impl SearchPanel {
     /// second one.
     fn submit(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if self.running {
+            return;
+        }
+        // A static result set never turns into a project search by Enter: it only opens.
+        if self.static_mode {
+            self.open_selected(cx);
             return;
         }
         if self.open_selected(cx) {

@@ -135,3 +135,27 @@ fn total_and_flat_indices_follow_file_order() {
         .collect();
     assert_eq!(flat, vec![(0, 0), (0, 1), (2, 0), (2, 1), (2, 2)]);
 }
+
+#[gpui::test]
+fn static_results_never_become_a_live_search(cx: &mut TestAppContext) {
+    let (panel, cx) = open_panel(cx, vec![file_match("a.rs", 0..2)]);
+    assert!(cx.update(|_, app| panel.read(app).static_mode));
+
+    // Let the debounce window pass: the title must not start a search of itself.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    cx.run_until_parked();
+    let (running, error) = cx.update(|_, app| {
+        let panel = panel.read(app);
+        (panel.running, panel.error.is_some())
+    });
+    assert!(!running, "no search started from the static title");
+    assert!(!error, "no search failed in the background");
+}
+
+#[gpui::test]
+fn static_mode_hands_the_field_back(cx: &mut TestAppContext) {
+    let (panel, cx) = open_panel(cx, vec![file_match("a.rs", 0..2)]);
+    cx.update(|window, app| panel.update(app, |panel, cx| panel.exit_static_mode(window, cx)));
+    assert!(!cx.update(|_, app| panel.read(app).static_mode));
+}

@@ -29,6 +29,12 @@ impl SearchPanel {
     }
 
     pub(crate) fn run_search(&mut self, cx: &mut Context<Self>) {
+        // Any live search leaves static mode (References / Diagnostics): the field is
+        // editable again from here on.
+        if self.static_mode {
+            self.static_mode = false;
+            self.input.update(cx, |input, _| input.set_read_only(false));
+        }
         // A search that starts now makes any queued text-change timer obsolete, and stops
         // the previous search as soon as it reaches its next file.
         self.search_timer_gen = self.search_timer_gen.wrapping_add(1);

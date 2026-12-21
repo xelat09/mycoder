@@ -8,8 +8,8 @@ use editor_view::{
     Backspace, Cancel, InsertNewline, MoveDown, MoveUp, Newline, Outdent, Paste, TabIndent,
 };
 use gpui::{
-    div, prelude::*, px, Context, FontWeight, IntoElement, MouseButton, Render, Role, SharedString,
-    Window,
+    div, prelude::*, px, svg, Context, FontWeight, IntoElement, MouseButton, Render, Role,
+    SharedString, Window,
 };
 use std::ops::Range;
 use ui::{scrollbar, ScrollPageDown, ScrollPageUp, ScrollToBottom, ScrollToTop, Tooltip};
@@ -18,6 +18,15 @@ impl Render for SearchPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme.clone();
         let accent = self.accent;
+        let static_mode = self.static_mode;
+        let has_query = !self.query.is_empty();
+        // A finished search for the current query that found nothing.
+        let show_empty = !static_mode
+            && !self.running
+            && self.error.is_none()
+            && has_query
+            && self.results.is_empty()
+            && self.results_query.as_deref() == Some(self.query.as_str());
         let placeholder = if self.query.is_empty() && self.scope.is_some() {
             i18n::t!("searchpanel.placeholder_scoped")
         } else if self.query.is_empty() {
@@ -25,7 +34,7 @@ impl Render for SearchPanel {
         } else {
             String::new()
         };
-        let toggle = |id, label, active, tip| {
+        let toggle = |id: &'static str, label: gpui::AnyElement, active: bool, tip: String| {
             div()
                 .id(id)
                 .flex()
@@ -174,11 +183,17 @@ impl Render for SearchPanel {
                     .py_2()
                     .border_b_1()
                     .border_color(theme.border)
-                    .child(div().flex_none().text_color(theme.fg2).child("⌕"))
+                    .child(
+                        svg()
+                            .path("icons/search.svg")
+                            .size(px(14.))
+                            .flex_none()
+                            .text_color(theme.fg2),
+                    )
                     // Scope chip (Search in folder, D18): cleared by × or by Backspace
-                    // on an empty query.
+                    // on an empty query. References / Diagnostics are project-less.
                     .when_some(
-                        scope_label(&self.root, self.scope.as_deref()),
+                        scope_label(&self.root, self.scope.as_deref()).filter(|_| !static_mode),
                         |row, label| {
                             row.child(
                                 div()
@@ -242,6 +257,30 @@ impl Render for SearchPanel {
                             .cursor(gpui::CursorStyle::IBeam)
                             .text_size(px(12.))
                             .child(self.input.clone())
+                            .when(has_query && !static_mode, |field| {
+                                field.child(
+                                    div()
+                                        .id("search-clear")
+                                        .flex_none()
+                                        .px(px(4.))
+                                        .rounded(px(4.))
+                                        .text_color(theme.fg2)
+                                        .cursor_pointer()
+                                        .hover(|style| style.text_color(theme.fg0).bg(theme.bg3))
+                                        .tooltip(Tooltip::text(
+                                            i18n::t!("searchpanel.clear_query"),
+                                            theme.clone(),
+                                        ))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|this, _, window, cx| {
+                                                cx.stop_propagation();
+                                                this.clear_query(window, cx);
+                                            }),
+                                        )
+                                        .child("×"),
+                                )
+                            })
                             .when(!placeholder.is_empty(), |field| {
                                 field.child(
                                     div()
@@ -258,36 +297,88 @@ impl Render for SearchPanel {
                                 )
                             }),
                     )
-                    .child(
-                        toggle(
-                            "search-case",
-                            "Aa",
-                            self.case_sensitive,
-                            i18n::t!("searchpanel.case_tip"),
+                    // Live-search toggles; a static result set (References / Diagnostics)
+                    // has no query to tune.
+                    .when(!static_mode, |row| {
+                        row.child(
+                            toggle(
+                                "search-case",
+                                "Aa".into_any_element(),
+                                self.case_sensitive,
+                                i18n::t!("searchpanel.case_tip"),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _window, cx| {
+                                    cx.stop_propagation();
+                                    this.toggle_case(cx);
+                                }),
+                            ),
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _window, cx| {
-                                cx.stop_propagation();
-                                this.toggle_case(cx);
-                            }),
-                        ),
-                    )
-                    .child(
-                        toggle(
-                            "search-regex",
-                            ".*",
-                            self.is_regex,
-                            i18n::t!("searchpanel.regex_tip"),
+                        .child(
+                            toggle(
+                                "search-regex",
+                                ".*".into_any_element(),
+                                self.is_regex,
+                                i18n::t!("searchpanel.regex_tip"),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _window, cx| {
+                                    cx.stop_propagation();
+                                    this.toggle_regex(cx);
+                                }),
+                            ),
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _window, cx| {
-                                cx.stop_propagation();
-                                this.toggle_regex(cx);
-                            }),
-                        ),
-                    ),
+                        .child(
+                            toggle(
+                                "search-hidden",
+                                svg()
+                                    .path("icons/eye.svg")
+                                    .size(px(13.))
+                                    .into_any_element(),
+                                self.include_hidden,
+                                i18n::t!("searchpanel.include_hidden_tip"),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _window, cx| {
+                                    cx.stop_propagation();
+                                    let hidden = this.include_hidden;
+                                    this.set_include_hidden(!hidden, cx);
+                                }),
+                            ),
+                        )
+                    })
+                    // Static mode (References / Diagnostics): the field holds a title;
+                    // this button hands it back to the live search.
+                    .when(static_mode, |row| {
+                        row.child(
+                            div()
+                                .id("search-static-exit")
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size(px(22.))
+                                .rounded(px(5.))
+                                .cursor_pointer()
+                                .text_color(theme.fg2)
+                                .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                                .tooltip(Tooltip::text(
+                                    i18n::t!("searchpanel.static_exit"),
+                                    theme.clone(),
+                                ))
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.exit_static_mode(window, cx);
+                                    }),
+                                )
+                                .child(svg().path("icons/search.svg").size(px(12.))),
+                        )
+                    }),
             )
             // Summary line (live while searching, then the final count plus notices).
             .child(
@@ -310,6 +401,19 @@ impl Render for SearchPanel {
                     .min_h_0()
                     .relative()
                     .child(list)
+                    .when(show_empty, |area| {
+                        area.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(11.5))
+                                .text_color(theme.fg2)
+                                .child(i18n::t!("searchpanel.no_results")),
+                        )
+                    })
                     .child(scrollbar(
                         "search-scrollbar",
                         ui::ScrollTarget::Div(self.list_scroll.0.borrow().base_handle.clone()),
@@ -329,9 +433,19 @@ impl Render for SearchPanel {
                     .border_color(theme.border)
                     .text_size(px(10.5))
                     .text_color(theme.fg2)
-                    .child(SharedString::from(i18n::t!("searchpanel.hint_search")))
-                    .child(SharedString::from(i18n::t!("searchpanel.hint_select")))
-                    .child(SharedString::from(i18n::t!("searchpanel.hint_close"))),
+                    .child(SharedString::from(i18n::t!(
+                        "searchpanel.hint_search",
+                        "key" => keymap_core::keystroke_label("enter")
+                    )))
+                    .child(SharedString::from(i18n::t!(
+                        "searchpanel.hint_select",
+                        "up" => keymap_core::keystroke_label("up"),
+                        "down" => keymap_core::keystroke_label("down")
+                    )))
+                    .child(SharedString::from(i18n::t!(
+                        "searchpanel.hint_close",
+                        "key" => keymap_core::keystroke_label("escape")
+                    ))),
             )
     }
 }

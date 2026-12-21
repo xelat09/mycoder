@@ -20,12 +20,12 @@ use std::sync::Arc;
 use std::time::Duration;
 use theme_core::Theme;
 
+mod rows;
 mod stream;
 mod view;
 
-/// Interim display cap until the results list is virtualized: the engine collects up to
-/// 20,000 matches; the list renders at most this many rows plus a "showing first" notice.
-pub(crate) const MAX_ROWS: usize = 500;
+pub(crate) use rows::{Row, MAX_LINES_PER_FILE};
+
 /// Keep typing responsive: coalesce a burst of keystrokes into one search.
 pub(crate) const SEARCH_DEBOUNCE: Duration = Duration::from_millis(150);
 
@@ -64,6 +64,16 @@ pub struct SearchPanel {
     next_search_id: u64,
     /// Invalidates pending debounce timers whenever a search starts.
     search_timer_gen: u64,
+    /// Collapsed file groups (indices into `results`).
+    collapsed: std::collections::HashSet<usize>,
+    /// Files where a "+N more" click removed the per-file line cap.
+    expanded: std::collections::HashSet<usize>,
+    /// The row list the view draws (rebuilt on results / collapse changes).
+    rows: Vec<Row>,
+    /// Scroll state of the results `uniform_list`.
+    list_scroll: gpui::UniformListScrollHandle,
+    /// Auto-hiding scrollbar of the results list.
+    list_scrollbar: ui::ScrollbarState,
     /// Cancels the in-flight search (`None` while idle). Set when the query, the flags or
     /// the scope change, and when the panel is dismissed.
     cancel: Option<Arc<AtomicBool>>,
@@ -122,6 +132,11 @@ impl SearchPanel {
             active_search: None,
             next_search_id: 1,
             search_timer_gen: 0,
+            collapsed: std::collections::HashSet::new(),
+            expanded: std::collections::HashSet::new(),
+            rows: Vec::new(),
+            list_scroll: gpui::UniformListScrollHandle::new(),
+            list_scrollbar: ui::ScrollbarState::new(),
             cancel: None,
             summary: None,
             include_hidden: false,
@@ -204,39 +219,110 @@ impl SearchPanel {
         cx.notify();
     }
 
-    fn flat(&self) -> Vec<(usize, usize)> {
-        self.results
-            .iter()
-            .enumerate()
-            .flat_map(|(file_index, file)| {
-                (0..file.matches.len()).map(move |match_index| (file_index, match_index))
-            })
-            .collect()
-    }
-
     fn total_matches(&self) -> usize {
         self.results.iter().map(|file| file.matches.len()).sum()
     }
 
-    fn move_selection(&mut self, delta: isize, cx: &mut Context<Self>) {
-        let len = self.flat().len() as isize;
-        if len > 0 {
-            self.selected = (self.selected as isize + delta).rem_euclid(len) as usize;
+    /// Rebuild the row list after results or collapse state changed, and clamp the
+    /// selection onto a match row (scrolls it into view).
+    fn rebuild_rows(&mut self, cx: &mut Context<Self>) {
+        self.rows = rows::build_rows(&self.results, &self.collapsed, &self.expanded);
+        if !self
+            .rows
+            .get(self.selected)
+            .is_some_and(|row| row.selectable())
+        {
+            self.selected = rows::step_selection(&self.rows, self.selected, 1)
+                .or_else(|| rows::step_selection(&self.rows, self.selected, -1))
+                .unwrap_or(0);
+        }
+        self.list_scroll
+            .scroll_to_item(self.selected, gpui::ScrollStrategy::Nearest);
+        cx.notify();
+    }
+
+    fn move_selection(&mut self, delta: isize, notify: bool, cx: &mut Context<Self>) -> bool {
+        if let Some(index) = rows::step_selection(&self.rows, self.selected, delta) {
+            self.selected = index;
+            self.list_scroll
+                .scroll_to_item(index, gpui::ScrollStrategy::Nearest);
+            if notify {
+                cx.notify();
+            }
+            return true;
+        }
+        false
+    }
+
+    fn select_page(&mut self, delta: isize, cx: &mut Context<Self>) {
+        const PAGE_ROWS: isize = 20;
+        let mut moved = false;
+        for _ in 0..PAGE_ROWS {
+            moved |= self.move_selection(delta, false, cx);
+        }
+        if moved {
             cx.notify();
         }
     }
 
-    fn open_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn select_edge(&mut self, last: bool, cx: &mut Context<Self>) {
+        let target = if last {
+            self.rows
+                .iter()
+                .rposition(|row| row.selectable())
+                .unwrap_or(self.selected)
+        } else {
+            rows::first_selection(&self.rows).unwrap_or(self.selected)
+        };
+        if target != self.selected {
+            self.selected = target;
+            self.list_scroll
+                .scroll_to_item(target, gpui::ScrollStrategy::Nearest);
+            cx.notify();
+        }
+    }
+
+    /// Collapse / expand a file's group (header click).
+    pub(crate) fn toggle_collapse(&mut self, file: usize, cx: &mut Context<Self>) {
+        if !self.collapsed.remove(&file) {
+            self.collapsed.insert(file);
+        }
+        self.rebuild_rows(cx);
+    }
+
+    /// Remove the per-file line cap after a "+N more" click.
+    pub(crate) fn expand_more(&mut self, file: usize, cx: &mut Context<Self>) {
+        self.expanded.insert(file);
+        self.rebuild_rows(cx);
+    }
+
+    /// Replace the panel state with static results (references, diagnostics). `query` is
+    /// the title in the field; editing it turns the tab into a live search.
+    pub fn set_results(&mut self, query: String, results: Vec<FileMatch>, cx: &mut Context<Self>) {
+        self.set_input_text(&query, cx);
+        self.query = query.clone();
+        self.results_query = Some(query);
+        self.results = results;
+        self.results_search_id = 0;
+        self.summary = None;
+        self.error = None;
+        self.running = false;
+        self.active_search = None;
+        self.selected = 0;
+        self.rebuild_rows(cx);
+    }
+
+    fn open_selected(&mut self, cx: &mut Context<Self>) -> bool {
         if self.results_query.as_deref() != Some(self.query.as_str()) {
             return false;
         }
-        let Some((file_index, match_index)) = self.flat().get(self.selected).copied() else {
+        let Some(Row::Match { file, hits }) = self.rows.get(self.selected) else {
             return false;
         };
-        let Some(file) = self.results.get(file_index) else {
+        let Some(file) = self.results.get(*file) else {
             return false;
         };
-        let Some(found) = file.matches.get(match_index) else {
+        let Some(found) = file.matches.get(hits.first().copied().unwrap_or(0)) else {
             return false;
         };
         cx.emit(SearchPanelEvent::OpenMatch {
@@ -244,7 +330,6 @@ impl SearchPanel {
             line: found.line,
             column: found.column,
         });
-        window.focus(&self.return_focus, cx);
         true
     }
 
@@ -260,21 +345,21 @@ impl SearchPanel {
     }
 
     fn select_previous(&mut self, cx: &mut Context<Self>) {
-        self.move_selection(-1, cx);
+        self.move_selection(-1, true, cx);
     }
 
     fn select_next(&mut self, cx: &mut Context<Self>) {
-        self.move_selection(1, cx);
+        self.move_selection(1, true, cx);
     }
 
     /// Enter: open the highlighted match when the shown results belong to the current query,
     /// otherwise run the search. While a search is streaming, wait instead of starting a
     /// second one.
-    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn submit(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if self.running {
             return;
         }
-        if self.open_selected(window, cx) {
+        if self.open_selected(cx) {
             return;
         }
         self.run_search(cx);

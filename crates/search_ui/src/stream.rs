@@ -139,7 +139,7 @@ impl SearchPanel {
             self.results.extend(batch);
         }
         self.results_query = Some(self.query.clone());
-        cx.notify();
+        self.rebuild_rows(cx);
         cx.emit(SearchPanelEvent::ResultsChanged);
     }
 
@@ -158,7 +158,7 @@ impl SearchPanel {
         self.running = false;
         self.active_search = None;
         self.cancel = None;
-        cx.notify();
+        self.rebuild_rows(cx);
         cx.emit(SearchPanelEvent::ResultsChanged);
     }
 }

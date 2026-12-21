@@ -3,8 +3,9 @@
 #
 # Copies the checked files into a temporary tree, verifies the guard passes on
 # the clean copy, then injects one problem at a time (broken link, undocumented
-# crate, banned stale string, reference to deleted machinery) and asserts the
-# guard fails and reports it. Finally asserts the guard passes on the real tree.
+# crate, banned stale string, reference to deleted machinery, an AGENTS.md that
+# was overwritten with the Chat prompt or deleted) and asserts the guard fails
+# and reports it. Finally asserts the guard passes on the real tree.
 # The temporary tree is removed on exit.
 set -eu
 
@@ -20,13 +21,15 @@ work="$tmp/work"
 failures=0
 
 # ---------------------------------------------------------------------------
-# Fixtures: the docs, .github and the guard itself, plus a cargo stand-in.
+# Fixtures: the docs, AGENTS.md, .github and the guard itself, plus a cargo stand-in.
 # ---------------------------------------------------------------------------
 mkdir -p "$pristine/scripts"
-cp "$root/README.md" "$root/FEATURES.md" "$pristine/"
+cp "$root/README.md" "$root/FEATURES.md" "$root/AGENTS.md" "$pristine/"
 cp -R "$root/docs" "$pristine/docs"
 cp -R "$root/.github" "$pristine/.github"
 cp "$guard" "$pristine/scripts/check-docs.sh"
+# docs/PERF.md links to these two; the link check needs them in the copied tree.
+cp "$root/scripts/startup-time.sh" "$root/scripts/memory-usage.sh" "$pristine/scripts/"
 
 # Snapshot the real workspace metadata; the fake cargo just cats it back so the
 # copied tree needs no Cargo.toml or crates/.
@@ -118,6 +121,18 @@ expect_fail "banned stale string" "$tmp/metadata.json" "gpui-fast 0.1.19"
 reset_tree
 printf '\nSee CHANGELOG.md for history.\n' >> "$work/docs/RELEASE.md"
 expect_fail "reference to deleted machinery" "$tmp/metadata.json" "CHANGELOG.md"
+
+# (e) AGENTS.md overwritten with the Chat-mode prompt of an older mycoder.
+reset_tree
+printf '%s\n' '<!-- Managed by mycoder Chat mode. mycoder rewrites this file on every send. -->' \
+    '# mycoder Chat mode' '' 'rules' > "$work/AGENTS.md"
+expect_fail "AGENTS.md overwritten with the Chat prompt" \
+    "$tmp/metadata.json" "Managed by mycoder Chat mode"
+
+# (f) AGENTS.md deleted.
+reset_tree
+rm "$work/AGENTS.md"
+expect_fail "AGENTS.md missing" "$tmp/metadata.json" "file is missing"
 
 # The real tree must be clean (this runs the real cargo).
 if output=$(sh "$guard" 2>&1); then

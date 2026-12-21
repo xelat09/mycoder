@@ -4,6 +4,7 @@ use crate::git::command::{ensure_command_success, git_fail_message, run_git};
 use anyhow::{Context as _, Result};
 use host::Host;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 // ── AI commit message generation (M8: AI-agent-native; pass the diff to the default agent's CLI) ──
 
@@ -18,19 +19,45 @@ pub fn ai_commit_message_on(
     template: &str,
     prompt: &str,
 ) -> Result<String> {
-    let output = run_git(host, dir, ["diff", "HEAD"]).context("can't run git diff")?;
-    ensure_command_success(&output, "can't get the diff")?;
-    let diff = String::from_utf8_lossy(&output.stdout).to_string();
-    // `git diff HEAD` cannot see untracked (new) files, yet the commit stages them — list them so
-    // "new files only" work is summarizable instead of failing with "no diff" while the panel
-    // clearly shows changes.
-    let untracked = untracked_files_on(host, dir)?;
-    let input = commit_message_input(&diff, &untracked);
-    anyhow::ensure!(input.is_some(), "no diff (stage or edit something first)");
-    let input = bound_diff_for_commit_message(&input.unwrap_or_default());
+    // Mirror what `git commit` will take: the index when something is staged (the commit path only
+    // runs `git add -A` when nothing is), otherwise the whole working tree. On an unborn HEAD
+    // `git diff HEAD` is an error, so use the empty index (`git diff --cached`) / plain `git diff`.
+    let staged = git_diff_on(host, dir, &["diff", "--cached"])?;
+    let (diff, include_untracked) = if !staged.trim().is_empty() {
+        (staged, false)
+    } else if head_exists_on(host, dir)? {
+        (git_diff_on(host, dir, &["diff", "HEAD"])?, true)
+    } else {
+        (git_diff_on(host, dir, &["diff"])?, true)
+    };
+    // A diff cannot see untracked (new) files, yet the commit stages them — list them so "new files
+    // only" work is summarizable instead of failing with "no diff" while the panel clearly shows
+    // changes.
+    let untracked = if include_untracked {
+        untracked_files_on(host, dir)?
+    } else {
+        Vec::new()
+    };
+    let Some(input) = commit_message_input(&diff, &untracked) else {
+        anyhow::bail!("no diff (stage or edit something first)");
+    };
     let message = oneshot_text_on(host, dir, &input, template, prompt)?;
     anyhow::ensure!(!message.trim().is_empty(), "generated result is empty");
     Ok(message.trim().to_string())
+}
+
+/// Stdout of a git command, as text (fails with the command's message when git does).
+fn git_diff_on(host: &dyn Host, dir: &Path, args: &[&str]) -> Result<String> {
+    let output = run_git(host, dir, args.iter().copied()).context("can't run git diff")?;
+    ensure_command_success(&output, "can't get the diff")?;
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+/// Whether HEAD resolves (false on an unborn branch, where `git diff HEAD` would fail).
+fn head_exists_on(host: &dyn Host, dir: &Path) -> Result<bool> {
+    let output = run_git(host, dir, ["rev-parse", "--verify", "--quiet", "HEAD"])
+        .context("can't check HEAD")?;
+    Ok(output.success())
 }
 
 /// Untracked (new) files (`git ls-files --others --exclude-standard`), one path per line.
@@ -46,17 +73,22 @@ fn untracked_files_on(host: &dyn Host, dir: &Path) -> Result<Vec<String>> {
         .collect())
 }
 
-/// Input text for the commit-message helper: the tracked diff plus a listing of new (untracked)
-/// files — plain `git diff HEAD` cannot see those, yet the commit stages them. `None` when there
-/// is nothing at all to describe.
+/// How many untracked paths are listed (a huge untracked tree must not crowd out the diff).
+const COMMIT_UNTRACKED_MAX: usize = 50;
+
+/// Input text for the commit-message helper: the bounded tracked diff plus a listing of new
+/// (untracked) files — a diff cannot see those, yet the commit stages them. The diff is bounded
+/// first so the untracked section always survives truncation. `None` when there is nothing at all
+/// to describe.
 fn commit_message_input(diff: &str, untracked: &[String]) -> Option<String> {
+    let diff = bound_diff_for_commit_message(diff);
     let has_diff = !diff.trim().is_empty();
     if !has_diff && untracked.is_empty() {
         return None;
     }
     let mut input = String::new();
     if has_diff {
-        input.push_str(diff);
+        input.push_str(&diff);
         if !input.ends_with('\n') {
             input.push('\n');
         }
@@ -67,10 +99,16 @@ fn commit_message_input(diff: &str, untracked: &[String]) -> Option<String> {
         } else {
             "No tracked changes; these files are new (untracked):\n"
         });
-        for path in untracked {
+        for path in untracked.iter().take(COMMIT_UNTRACKED_MAX) {
             input.push_str("- ");
             input.push_str(path);
             input.push('\n');
+        }
+        if untracked.len() > COMMIT_UNTRACKED_MAX {
+            input.push_str(&format!(
+                "- ... and {} more new files\n",
+                untracked.len() - COMMIT_UNTRACKED_MAX
+            ));
         }
     }
     Some(input)
@@ -205,15 +243,22 @@ fn bound_diff_for_commit_message(diff: &str) -> String {
     result
 }
 
+/// Instruction for branch naming ([`name_branch_on`]).
+const BRANCH_NAME_PROMPT: &str =
+    "The input describes work requested from an agent. Give that work a git branch name. \
+     Use two to five lowercase English words joined by hyphens. No symbols, slashes or quotes. \
+     Answer immediately without using tools. Output only the branch name on one line.";
+
 /// Instructions mycoder sends to the agent CLI for its own tasks (inline edits, command generation,
 /// naming, commit messages, the daily plan). These conversations also appear in the agent's session
 /// list (ACP session/list), so the history view hides them by their leading text (O15).
-pub fn helper_prompts() -> [&'static str; 5] {
-    [
+pub fn helper_prompts() -> &'static [&'static str] {
+    &[
         INLINE_REWRITE_PROMPT,
         INLINE_COMMAND_PROMPT,
         THREAD_TITLE_PROMPT,
         COMMIT_MESSAGE_PROMPT,
+        BRANCH_NAME_PROMPT,
         crate::todos::DAILY_PLAN_PROMPT,
     ]
 }
@@ -248,8 +293,42 @@ pub fn oneshot_line_on(
     Ok(line.trim().to_string())
 }
 
+/// Environment variable that carries the helper instruction to the one-shot CLI. The template's
+/// `{prompt}` is replaced by `${MYCODER_ONESHOT_PROMPT}` (quote it in the template, as the
+/// built-ins do: `"{prompt}"`), so the instruction is expanded by the shell from the environment
+/// and its content never becomes shell syntax.
+pub const ONESHOT_PROMPT_ENV: &str = "MYCODER_ONESHOT_PROMPT";
+
 /// Hard limit for one-shot helper CLI calls. A template may add its own shorter timeout.
 const ONESHOT_TIMEOUT_SECS: u64 = 60;
+
+/// Distinct temp paths for one call. Process id + a per-process counter + nanoseconds keep
+/// concurrent helpers (thread title and commit message, two windows) from sharing files.
+fn oneshot_temp_paths() -> (PathBuf, PathBuf) {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    let base = format!(
+        "/tmp/mycoder-oneshot-{}-{}-{nanos}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    );
+    (
+        PathBuf::from(format!("{base}.txt")),
+        PathBuf::from(format!("{base}.out")),
+    )
+}
+
+/// Whether the template runs the CLI under its own `timeout` / `gtimeout`. Checked on the template
+/// (not the expanded body), so an instruction that happens to contain the word cannot disable the
+/// hard cap. A template that already sets its own limit is left alone.
+fn template_has_timeout(template: &str) -> bool {
+    template
+        .split_whitespace()
+        .any(|token| token == "timeout" || token == "gtimeout")
+}
 
 /// Single-quote a shell string for `sh -c`: an embedded quote closes and reopens the literal.
 fn oneshot_sh_quote(text: &str) -> String {
@@ -266,7 +345,11 @@ fn oneshot_sh_quote(text: &str) -> String {
 /// holds only the clean result: `claude -p` writes plain stdout, `codex exec` dirties stdout with agent
 /// output (so --output-last-message + cat is used), and `opencode run` prints only text to stdout when it
 /// is not a TTY. Calls are capped at 60 seconds unless the template specifies its own timeout.
-/// `prompt` must not contain quotes, `$`, or backticks (it is embedded in double quotes for `sh -c`).
+///
+/// `prompt` is exported as [`ONESHOT_PROMPT_ENV`] and the template's `{prompt}` is replaced by
+/// `${MYCODER_ONESHOT_PROMPT}`: its content (quotes, `$`, backticks, newlines) is expanded safely
+/// when the template quotes the placeholder (`"{prompt}"`) and never spliced into the script.
+/// Only NUL is impossible (an environment value cannot carry it).
 pub fn oneshot_text_on(
     host: &dyn Host,
     dir: &Path,
@@ -274,48 +357,54 @@ pub fn oneshot_text_on(
     template: &str,
     prompt: &str,
 ) -> Result<String> {
-    let unix_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_millis())
-        .unwrap_or(0);
-    let temp = PathBuf::from(format!("/tmp/mycoder-oneshot-{unix_ms}.txt"));
-    let out = PathBuf::from(format!("/tmp/mycoder-oneshot-{unix_ms}.out"));
+    // The script body uses POSIX syntax (pipes, `$?`, `rm -f`), so just swapping the shell won't work.
+    // Explicitly refuse on local Windows (WINDOWS-PORT.md §D3) before writing anything.
+    anyhow::ensure!(
+        host.has_posix_shell(),
+        "this feature requires a POSIX shell and isn't available on Windows yet"
+    );
+    let (temp, out) = oneshot_temp_paths();
     host.write_file(&temp, input.as_bytes(), host::WriteCondition::Any)
         .context("failed to create oneshot temp file")?;
     let body = template
-        .replace("{prompt}", prompt)
+        .replace("{prompt}", &format!("${{{ONESHOT_PROMPT_ENV}}}"))
         .replace("{excerpt}", &temp.display().to_string())
         .replace("{out}", &out.display().to_string());
     // A hung CLI must not block a UI action forever. Use `timeout` when the host has it (Linux),
-    // `gtimeout` as the macOS coreutils name, and fall back to the plain body otherwise. The body
-    // goes through a nested `sh -c` so multi-command templates are one timeout target; single-quote
-    // it so the outer shell cannot reinterpret its redirects, variables or pipes. A template that
-    // already specifies its own timeout is left alone so users can choose a different limit.
-    let command = if body.contains("timeout ") || body.contains("gtimeout ") {
+    // `gtimeout` as the macOS coreutils name, and plain `sh -c` as the last resort. The body goes
+    // through a nested `sh -c` in every branch so multi-command templates are one unit; single-quote
+    // it so the outer shell cannot reinterpret its redirects, variables or pipes.
+    let command = if template_has_timeout(template) {
         body.clone()
     } else {
         let quoted = oneshot_sh_quote(&body);
         format!(
             "if command -v timeout >/dev/null 2>&1; then timeout {secs} sh -c {quoted}; \
              elif command -v gtimeout >/dev/null 2>&1; then gtimeout {secs} sh -c {quoted}; \
-             else {body}; fi",
+             else sh -c {quoted}; fi",
             secs = ONESHOT_TIMEOUT_SECS,
         )
     };
     let script = format!(
-        "{command}; status=$?; rm -f {temp} {out}; exit $status",
+        "rm -f {out}; {command}; status=$?; rm -f {temp} {out}; exit $status",
         temp = temp.display(),
         out = out.display()
     );
-    // The script body uses POSIX syntax (pipes, `$?`, `rm -f`), so just swapping the shell won't work.
-    // Explicitly refuse on local Windows (WINDOWS-PORT.md §D3).
-    anyhow::ensure!(
-        host.has_posix_shell(),
-        "this feature requires a POSIX shell and isn't available on Windows yet"
-    );
-    let output = host
-        .run_command(&host.shell_script(script.as_str(), dir))
-        .context("generation failed (is the default agent's CLI installed?)")?;
+    let spec = host
+        .shell_script(script.as_str(), dir)
+        .envs([(ONESHOT_PROMPT_ENV, prompt)]);
+    let output = match host
+        .run_command(&spec)
+        .context("generation failed (is the default agent's CLI installed?)")
+    {
+        Ok(output) => output,
+        Err(error) => {
+            // The script never ran, so its cleanup did not either.
+            let cleanup = format!("rm -f {} {}", temp.display(), out.display());
+            let _ = host.run_command(&host.shell_script(&cleanup, dir));
+            return Err(error);
+        }
+    };
     if !output.success() {
         // The CLIs keep their diagnostics on stderr; print the tail so a terminal launch of mycoder
         // shows the raw reason (the toast alone carries only the gist).
@@ -323,7 +412,7 @@ pub fn oneshot_text_on(
         let all: Vec<char> = stderr.trim().chars().collect();
         let start = all.len().saturating_sub(400);
         let tail: String = all[start..].iter().collect();
-        eprintln!("[git-ai] helper CLI exit {:?}: {tail}", output.status_code);
+        eprintln!("[oneshot] helper CLI exit {:?}: {tail}", output.status_code);
     }
     anyhow::ensure!(
         output.status_code != Some(124),
@@ -369,12 +458,7 @@ pub fn name_branch_on(
     excerpt: &str,
     template: &str,
 ) -> Result<String> {
-    // No quotes, dollar signs or backticks: embedded in double quotes for sh -c.
-    let prompt =
-        "The input describes work requested from an agent. Give that work a git branch name. \
-        Use two to five lowercase English words joined by hyphens. No symbols, slashes or quotes. \
-        Answer immediately without using tools. Output only the branch name on one line.";
-    oneshot_line_on(host, dir, excerpt, template, prompt, 48)
+    oneshot_line_on(host, dir, excerpt, template, BRANCH_NAME_PROMPT, 48)
 }
 
 #[cfg(test)]

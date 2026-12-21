@@ -1088,13 +1088,11 @@ impl Workspace {
     /// disappears after 12 s, which reads as "the button did nothing".
     pub(crate) fn generate_commit_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.git_is_busy(cx) {
-            eprintln!("[git-ai] ignored: a git operation is already running");
             return;
         }
         let template = match agent_panel::default_oneshot_or_reason(cx) {
             Ok(template) => template,
             Err(reason) => {
-                eprintln!("[git-ai] no usable default agent: {reason}");
                 let accent = self.accent();
                 self.push_toast(SharedString::from(reason), accent, cx);
                 return;
@@ -1104,7 +1102,6 @@ impl Workspace {
         let prompt =
             project::commit_message_prompt(&settings::get(cx).commit_message_prompt).to_string();
         let Some(worktree) = self.active_worktree() else {
-            eprintln!("[git-ai] ignored: no active project");
             return;
         };
         let root = worktree.root().to_path_buf();
@@ -1117,8 +1114,6 @@ impl Workspace {
             panel.set_generation_error(None, cx);
             panel.set_busy(true, cx);
         });
-        eprintln!("[git-ai] generating (root {})", root.display());
-        let started = std::time::Instant::now();
         cx.spawn(async move |_workspace, cx| {
             let result = cx
                 .background_executor()
@@ -1130,16 +1125,10 @@ impl Workspace {
                 git_panel.update(cx, |panel, cx| panel.set_busy(false, cx));
                 match result {
                     Ok(message) => {
-                        eprintln!(
-                            "[git-ai] done in {:.1?} ({} chars)",
-                            started.elapsed(),
-                            message.len()
-                        );
                         let editor = git_panel.read(cx).message.clone();
                         editor.update(cx, |editor, cx| editor.set_plain_text(&message, cx));
                     }
                     Err(error) => {
-                        eprintln!("[git-ai] failed after {:.1?}: {error:#}", started.elapsed());
                         let one_line = one_line_error(&error);
                         git_panel.update(cx, |panel, cx| {
                             panel.set_generation_error(Some(one_line), cx)

@@ -191,7 +191,6 @@ pub fn install_jdtls() -> Result<PathBuf> {
         return Ok(binary);
     }
     std::fs::create_dir_all(&cache_root).context("cannot create the cache directory")?;
-
     let archive_name = if cfg!(windows) {
         "eclipse.jdt.ls.zip"
     } else {
@@ -221,7 +220,8 @@ pub fn install_jdtls() -> Result<PathBuf> {
     );
 
     let bytes = std::fs::read(&archive).context("cannot read the downloaded archive")?;
-    let digest = format!("{:x}", Sha256::digest(&bytes));
+    let hash = Sha256::digest(&bytes);
+    let digest = hash.iter().map(|b| format!("{b:02x}")).collect::<String>();
     anyhow::ensure!(
         digest == expected_sha,
         "jdtls archive checksum mismatch: expected {expected_sha}, got {digest}"

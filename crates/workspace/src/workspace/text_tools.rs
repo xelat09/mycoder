@@ -515,7 +515,7 @@ fn jwt_decoding_key(
 /// next to the signature). Returns ("", `Ok`) when the payload has no readable date claims.
 fn jwt_date_claims(payload: &serde_json::Value) -> (String, JwtValidity) {
     const CLAIMS: [&str; 3] = ["exp", "iat", "nbf"];
-    let now = chrono::Utc::now().timestamp();
+    let now = jiff::Timestamp::now().as_second();
     let mut lines = Vec::new();
     let mut exp = None;
     let mut nbf = None;
@@ -533,13 +533,13 @@ fn jwt_date_claims(payload: &serde_json::Value) -> (String, JwtValidity) {
             "nbf" => nbf = Some(seconds),
             _ => {}
         }
-        let Some(date) = chrono::DateTime::from_timestamp(seconds, 0) else {
+        let Ok(date) = jiff::Timestamp::from_second(seconds) else {
             lines.push(format!("{claim}: {seconds} (out of range)"));
             continue;
         };
         lines.push(format!(
             "{claim}: {} ({})",
-            date.format("%Y-%m-%dT%H:%M:%SZ"),
+            date.strftime("%Y-%m-%dT%H:%M:%SZ"),
             relative_time(seconds - now)
         ));
     }
@@ -773,7 +773,7 @@ pub(crate) fn regex_run(
 pub(crate) fn timestamp_convert(input: &str) -> Result<String, String> {
     let input = input.trim();
     if input.is_empty() {
-        return Ok(timestamp_block(chrono::Utc::now(), None));
+        return Ok(timestamp_block(jiff::Timestamp::now(), None));
     }
     let (negative, digits) = match input.strip_prefix('-') {
         Some(rest) => (true, rest),
@@ -788,14 +788,11 @@ pub(crate) fn timestamp_convert(input: &str) -> Result<String, String> {
 fn timestamp_from_digits(negative: bool, digits: &str) -> Result<String, String> {
     if digits.len() == 8 && !negative {
         // YYYYMMDD
-        let date = chrono::NaiveDate::parse_from_str(digits, "%Y%m%d")
+        let date = jiff::civil::Date::strptime("%Y%m%d", digits)
             .map_err(|_| format!("\"{digits}\" is not a valid YYYYMMDD date"))?;
-        let Some(midnight) = date.and_hms_opt(0, 0, 0) else {
-            return Err("Invalid date".to_string());
-        };
-        let local = local_from_naive(midnight)
+        let local = local_from_civil(date.at(0, 0, 0, 0))
             .ok_or_else(|| "Ambiguous local time (DST transition)".to_string())?;
-        return Ok(timestamp_block(local.with_timezone(&chrono::Utc), None));
+        return Ok(timestamp_block(local.timestamp(), None));
     }
     let (divisor, unit): (i128, &str) = match digits.len() {
         10 => (1, "Unix seconds"),
@@ -815,37 +812,32 @@ fn timestamp_from_digits(negative: bool, digits: &str) -> Result<String, String>
     let seconds: i64 = (value / divisor)
         .try_into()
         .map_err(|_| "The timestamp is out of range".to_string())?;
-    let utc = chrono::DateTime::from_timestamp(seconds, 0)
-        .ok_or_else(|| "The timestamp is out of range".to_string())?;
+    let utc = jiff::Timestamp::from_second(seconds)
+        .map_err(|_| "The timestamp is out of range".to_string())?;
     Ok(timestamp_block(utc, Some(format!("{value} ({unit})"))))
 }
 
 fn timestamp_from_date(input: &str) -> Result<String, String> {
     // RFC 3339 (with an explicit offset) — deterministic, no timezone guessing.
-    if let Ok(date) = chrono::DateTime::parse_from_rfc3339(input) {
-        return Ok(timestamp_block(date.with_timezone(&chrono::Utc), None));
+    if let Ok(date) = input.parse::<jiff::Timestamp>() {
+        return Ok(timestamp_block(date, None));
     }
-    // Naive forms — interpreted as local time (what "10:00" means to the person typing it).
-    for format in [
-        "%Y-%m-%d %H:%M:%S",
-        "%Y-%m-%dT%H:%M:%S",
-        "%Y-%m-%d %H:%M",
-        "%Y-%m-%d",
-    ] {
-        if let Ok(date) = chrono::NaiveDate::parse_from_str(input, format) {
-            let midnight = date.and_hms_opt(0, 0, 0).expect("midnight is always valid");
-            let local = local_from_naive(midnight)
+    // A bare date is midnight local time.
+    if let Ok(date) = jiff::civil::Date::strptime("%Y-%m-%d", input) {
+        let local = local_from_civil(date.at(0, 0, 0, 0))
+            .ok_or_else(|| "Ambiguous local time (DST transition)".to_string())?;
+        return Ok(timestamp_block(
+            local.timestamp(),
+            Some(format!("{input} (parsed as a local date, midnight)")),
+        ));
+    }
+    // Date-time forms are local time too (what "10:00" means to the person typing it).
+    for format in ["%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M"] {
+        if let Ok(datetime) = jiff::civil::DateTime::strptime(format, input) {
+            let local = local_from_civil(datetime)
                 .ok_or_else(|| "Ambiguous local time (DST transition)".to_string())?;
             return Ok(timestamp_block(
-                local.with_timezone(&chrono::Utc),
-                Some(format!("{input} (parsed as a local date, midnight)")),
-            ));
-        }
-        if let Ok(datetime) = chrono::NaiveDateTime::parse_from_str(input, format) {
-            let local = local_from_naive(datetime)
-                .ok_or_else(|| "Ambiguous local time (DST transition)".to_string())?;
-            return Ok(timestamp_block(
-                local.with_timezone(&chrono::Utc),
+                local.timestamp(),
                 Some(format!("{input} (parsed as local time)")),
             ));
         }
@@ -855,36 +847,39 @@ fn timestamp_from_date(input: &str) -> Result<String, String> {
     ))
 }
 
-fn local_from_naive(naive: chrono::NaiveDateTime) -> Option<chrono::DateTime<chrono::Local>> {
-    use chrono::TimeZone;
-    chrono::Local
-        .from_local_datetime(&naive)
-        .single()
-        .or_else(|| chrono::Local.from_local_datetime(&naive).earliest())
+/// Resolve a civil time in the system zone for display: fold → the earlier instant
+/// (the first occurrence on a repeated clock hour), gap → `None`.
+fn local_from_civil(datetime: jiff::civil::DateTime) -> Option<jiff::ZonedDateTime> {
+    let ambiguous = jiff::tz::TimeZone::system().to_ambiguous_zoned_datetime(datetime);
+    if ambiguous.is_ambiguous() {
+        ambiguous.earlier().ok()
+    } else {
+        ambiguous.unambiguous().ok()
+    }
 }
 
 /// The output block for a resolved instant: UTC, local, Unix seconds/milliseconds, RFC 2822 and
 /// a relative time.
-fn timestamp_block(utc: chrono::DateTime<chrono::Utc>, input_note: Option<String>) -> String {
-    let local = utc.with_timezone(&chrono::Local);
-    let seconds = utc.timestamp();
+fn timestamp_block(timestamp: jiff::Timestamp, input_note: Option<String>) -> String {
+    let local = timestamp.to_zoned_datetime(jiff::tz::TimeZone::system());
+    let seconds = timestamp.as_second();
     let mut lines = Vec::new();
     if let Some(note) = input_note {
         lines.push(format!("Input: {note}"));
     }
-    lines.push(format!(
-        "UTC:      {}",
-        utc.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
-    ));
+    lines.push(format!("UTC:      {timestamp}"));
     lines.push(format!(
         "Local:    {}",
-        local.to_rfc3339_opts(chrono::SecondsFormat::Secs, false)
+        local.strftime("%Y-%m-%dT%H:%M:%S%:z")
     ));
     lines.push(format!("Unix:     {seconds} s · {} ms", seconds * 1000));
-    lines.push(format!("RFC 2822: {}", utc.to_rfc2822()));
+    lines.push(format!(
+        "RFC 2822: {}",
+        timestamp.strftime("%a, %d %b %Y %H:%M:%S +0000")
+    ));
     lines.push(format!(
         "Relative: {}",
-        relative_time(seconds - chrono::Utc::now().timestamp())
+        relative_time(seconds - jiff::Timestamp::now().as_second())
     ));
     lines.join("\n")
 }
@@ -1565,13 +1560,12 @@ fn cron_value(
 impl CronSchedule {
     /// Whether the given local date matches the day fields (Vixie rule: DOM and DOW are ORed
     /// when both are restricted, ANDed when one is `*`).
-    fn day_matches(&self, date: chrono::NaiveDate) -> bool {
-        use chrono::Datelike;
-        if !self.months & (1 << (date.month() - 1)) != 0 {
+    fn day_matches(&self, date: jiff::civil::Date) -> bool {
+        if !self.months & (1 << (date.month() as u32 - 1)) != 0 {
             return false;
         }
-        let dom_bit = self.days & (1 << (date.day() - 1)) != 0;
-        let dow = date.weekday().num_days_from_sunday();
+        let dom_bit = self.days & (1 << (date.day() as u32 - 1)) != 0;
+        let dow = date.weekday().to_sunday_one_offset() as u32 - 1;
         let dow_bit = self.dows & (1 << dow) != 0;
         match (self.dom_restricted, self.dow_restricted) {
             (true, true) => dom_bit || dow_bit,
@@ -1584,51 +1578,54 @@ impl CronSchedule {
     /// The first local datetime **strictly after** `from` that matches (minute resolution).
     /// `None` when no match exists within the scan horizon (a Feb-31 expression never
     /// matches).
-    fn next_after(&self, from: chrono::NaiveDateTime) -> Option<chrono::NaiveDateTime> {
-        use chrono::{Duration, Timelike};
+    fn next_after(&self, from: jiff::civil::DateTime) -> Option<jiff::civil::DateTime> {
         // Start at the next whole minute: a run at the current minute is already in the past.
-        let mut candidate = (from + Duration::minutes(1))
-            .with_second(0)
-            .and_then(|c| c.with_nanosecond(0))
+        let mut candidate = from
+            .checked_add(jiff::Span::new().minutes(1))
+            .ok()?
+            .with()
+            .second(0)
+            .subsec_nanosecond(0)
+            .build()
             .unwrap_or(from);
         // Day-level cap: a valid expression hits within any 4-year window; scanning beyond 20
         // years means the expression matches no date (Feb 31) — bail out instead of looping.
-        let horizon = from + Duration::days(20 * 366);
+        let horizon = from.checked_add(jiff::Span::new().days(20 * 366)).ok()?;
         while candidate <= horizon {
             let date = candidate.date();
             if !self.day_matches(date) {
                 // Jump to the next day's midnight (the day fields cannot match today).
-                candidate = (date + Duration::days(1)).and_hms_opt(0, 0, 0)?;
+                candidate = date.tomorrow().ok()?.at(0, 0, 0, 0);
                 continue;
             }
-            let hour = candidate.hour();
+            let hour = candidate.hour() as u32;
             if self.hours & (1 << hour) == 0 {
                 // No matching hour today: jump to midnight tomorrow (the matching hours were
                 // either all before `hour` or don't exist).
                 let next_hour = (hour..24).find(|&h| self.hours & (1 << h) != 0);
                 match next_hour {
                     Some(h) if h > hour => {
-                        candidate = date.and_hms_opt(h, 0, 0)?;
+                        candidate = date.at(h as i8, 0, 0, 0);
                     }
                     _ => {
-                        candidate = (date + Duration::days(1)).and_hms_opt(0, 0, 0)?;
+                        candidate = date.tomorrow().ok()?.at(0, 0, 0, 0);
                     }
                 }
                 continue;
             }
-            let minute = candidate.minute();
+            let minute = candidate.minute() as u32;
             let next_minute = (minute..60).find(|&m| self.minutes & (1 << m) != 0);
             match next_minute {
                 Some(m) => {
-                    candidate = date.and_hms_opt(hour, m, 0)?;
+                    candidate = date.at(hour as i8, m as i8, 0, 0);
                     return Some(candidate);
                 }
                 None => {
                     // Roll to the next matching hour today, else midnight tomorrow.
                     let next_hour = (hour + 1..24).find(|&h| self.hours & (1 << h) != 0);
                     match next_hour {
-                        Some(h) => candidate = date.and_hms_opt(h, 0, 0)?,
-                        None => candidate = (date + Duration::days(1)).and_hms_opt(0, 0, 0)?,
+                        Some(h) => candidate = date.at(h as i8, 0, 0, 0),
+                        None => candidate = date.tomorrow().ok()?.at(0, 0, 0, 0),
                     }
                 }
             }
@@ -1640,11 +1637,10 @@ impl CronSchedule {
 /// The full cron explainer block: what the expression means, then the next `count` runs in
 /// local time.
 pub(crate) fn cron_explain(expression: &str, count: usize) -> Result<String, String> {
-    use chrono::TimeZone;
     let schedule = cron_parse(expression)?;
     let mut lines = vec![format!("Meaning: {}", cron_describe(&schedule))];
     lines.push("Next runs (local):".to_string());
-    let mut cursor = chrono::Local::now().naive_local();
+    let mut cursor = jiff::ZonedDateTime::now().datetime();
     for _ in 0..count {
         let Some(next) = schedule.next_after(cursor) else {
             return Err(format!(
@@ -1653,19 +1649,13 @@ pub(crate) fn cron_explain(expression: &str, count: usize) -> Result<String, Str
             ));
         };
         // Resolve through the local timezone so DST gaps/overlaps render correctly.
-        let local = chrono::Local
-            .from_local_datetime(&next)
-            .earliest()
-            .unwrap_or_else(|| {
-                chrono::Local
-                    .from_local_datetime(&next)
-                    .single()
-                    .unwrap_or_else(|| chrono::Utc::now().with_timezone(&chrono::Local))
-            });
+        let local = local_from_civil(next).unwrap_or_else(jiff::ZonedDateTime::now);
         lines.push(format!(
             "  {} ({})",
-            local.format("%Y-%m-%d %H:%M (%a)"),
-            relative_time(local.timestamp() - chrono::Local::now().timestamp())
+            local.strftime("%Y-%m-%d %H:%M (%a)"),
+            relative_time(
+                local.timestamp().as_second() - jiff::ZonedDateTime::now().timestamp().as_second()
+            )
         ));
         cursor = next;
     }
@@ -2131,7 +2121,7 @@ mod tests {
 
     #[test]
     fn jwt_validity_verdicts() {
-        let now = chrono::Utc::now().timestamp();
+        let now = jiff::Timestamp::now().as_second();
         let expired = jwt_encode(
             &format!(r#"{{"exp":{}}}"#, now - 3600),
             &secret_keys("s"),
@@ -2469,12 +2459,11 @@ mod tests {
 
     #[test]
     fn cron_next_runs_are_soon_and_ordered() {
-        use chrono::Timelike;
         // Every minute: the next run is within a minute.
         let schedule = cron_parse("* * * * *").unwrap();
-        let now = chrono::Local::now().naive_local();
+        let now = jiff::ZonedDateTime::now().datetime();
         let next = schedule.next_after(now).unwrap();
-        let delta = (next - now).num_seconds();
+        let delta = next.duration_since(now).as_secs();
         assert!(
             (0..=60).contains(&delta),
             "next minute within 60s, got {delta}"
@@ -2487,9 +2476,9 @@ mod tests {
         assert_eq!(first.minute(), 30);
         cursor = first;
         let second = schedule
-            .next_after(cursor + chrono::Duration::minutes(1))
+            .next_after(cursor.checked_add(jiff::Span::new().minutes(1)).unwrap())
             .unwrap();
-        assert_eq!((second - first).num_minutes(), 24 * 60);
+        assert_eq!(second.duration_since(first).as_secs(), 24 * 60 * 60);
     }
 
     #[test]

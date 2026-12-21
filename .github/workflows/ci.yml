@@ -13,18 +13,26 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+# A new push to a PR supersedes its running CI; a push to main always finishes.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test-linux:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # Toolchain is pinned in rust-toolchain.toml → rustup fetches it automatically.
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: GPUI Linux dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev \
-            libxcb1-dev libzstd-dev libasound2-dev libfontconfig1-dev libssl-dev
+        uses: ./.github/actions/install-gpui-deps
       - name: Check (warnings treated as errors)
         run: cargo check --workspace --all-targets
         env:
@@ -37,11 +45,18 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Doc truth guard
         run: sh scripts/check-docs.sh
-      - name: File sizes
+      - name: Cache loq
+        id: loq-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cargo/bin/loq
+          key: loq-0.2.0-${{ runner.os }}
+      - name: Install loq
+        if: steps.loq-cache.outputs.cache-hit != 'true'
         # loq 0.2.0 is the version scripts/check-file-sizes.sh expects; --locked pins its dependencies.
-        run: |
-          cargo install loq --version 0.2.0 --locked
-          sh scripts/check-file-sizes.sh
+        run: cargo install loq --version 0.2.0 --locked
+      - name: File sizes
+        run: sh scripts/check-file-sizes.sh
       - name: Network-free ignored tests
         # These #[ignore]d tests are deterministic and do not touch the network, so CI runs them.
         # connect_times_out_on_silent_hang is slow (~60 s): it waits for the real HANDSHAKE_TIMEOUT
@@ -55,10 +70,13 @@ jobs:
         run: cargo run --release -p editor_core --example bench_editor
 
   audit-deps:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     # Machine audit of dependency license compatibility, provenance, and RUSTSEC advisories (deny.toml is authoritative).
     steps:
-      - uses: actions/checkout@v4
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check

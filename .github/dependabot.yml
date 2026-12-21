@@ -1,0 +1,12 @@
+version: 2
+
+# Keep the GitHub Actions used by the workflows and composite actions current.
+# A stale major is how a Node runtime deprecation warning sneaks in.
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]

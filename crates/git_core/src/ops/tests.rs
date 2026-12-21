@@ -124,6 +124,10 @@ fn interactive_rebase_follows_the_todo() {
     if !git(root, &["init", "-q"]) {
         return; // no git in this environment
     }
+    // The rebase runs outside the helper below, so give the repository its own
+    // identity: CI has no global user.name / user.email to create commits with.
+    assert!(git(root, &["config", "user.name", "t"]));
+    assert!(git(root, &["config", "user.email", "t@example.com"]));
     assert!(git(root, &["commit", "-q", "--allow-empty", "-m", "base"]));
     for (file, content) in [("a.txt", "a\n"), ("b.txt", "b\n"), ("c.txt", "c\n")] {
         std::fs::write(root.join(file), content).unwrap();

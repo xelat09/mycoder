@@ -1,0 +1,13 @@
+name: Install GPUI Linux dependencies
+description: System packages GPUI needs to build on Linux (Wayland/X11, audio, fonts, TLS).
+
+# Shared by ci.yml and release.yml so the two package lists cannot drift apart.
+runs:
+  using: composite
+  steps:
+    - name: Install packages
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y libwayland-dev libxkbcommon-x11-dev libx11-xcb-dev \
+          libxcb1-dev libzstd-dev libasound2-dev libfontconfig1-dev libssl-dev

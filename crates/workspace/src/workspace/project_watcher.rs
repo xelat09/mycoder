@@ -162,6 +162,8 @@ impl Workspace {
                         })
                         .detach();
                     }
+                    // The search tab holds no file to reload.
+                    TabContent::Search(_) => {}
                     // The change review tab is not a file (reload is mark_review_outdated below).
                     TabContent::Review(_) => {}
                     // Terminal tab keys are not files either (O24).

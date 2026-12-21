@@ -165,7 +165,6 @@ impl Workspace {
             .lsp_sent_versions
             .clear();
         self.active_session_mut().editor_area.diagnostics.clear();
-        self.active_session_mut().search_panel = None;
         self.active_session_mut()
             .editor_area
             .workspace_symbol_cache

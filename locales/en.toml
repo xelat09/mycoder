@@ -1407,6 +1407,8 @@ undo_missing = "Can't undo: “%{name}” was not found"
 undo_dirty = "Not undoing: “%{name}” has unsaved changes (save or close it first)"
 undo_failed = "Couldn't undo: %{error}"
 [searchpanel]
+tab_title = "Search"
+needs_project = "Project search needs a project"
 placeholder = "Search across project…"
 placeholder_scoped = "Search in this folder…"
 scope = "In: %{path}"

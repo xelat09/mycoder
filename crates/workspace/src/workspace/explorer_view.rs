@@ -1544,14 +1544,5 @@ impl Workspace {
         )
     }
 
-    // Project-wide search panel (overlay, Cmd+Shift+F). Results are grouped by file;
-    // clicking one or pressing Enter jumps to it.
-    pub(crate) fn render_search_panel(&self, _cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        self.active_session()
-            .search_panel
-            .as_ref()
-            .map(|panel| panel.clone().into_any_element())
-    }
-
     // Hot-exit restore/discard bar (shown when a previous unsaved snapshot is found at startup, M10).
 }

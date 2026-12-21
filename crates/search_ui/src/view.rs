@@ -1,6 +1,7 @@
-//! The search overlay's drawing: the query row (a real single-line `EditorView`), the
-//! grouped result list and the footer hints. State and the search lifecycle live in
-//! `lib.rs` and `stream.rs`.
+//! The search tab's drawing: query row (a real single-line `EditorView`, scope chip, `Aa` /
+//! `.*` toggles), summary line, grouped result list and footer hints. It fills the tab body
+//! (no backdrop, no floating card); state and the search lifecycle live in `lib.rs` and
+//! `stream.rs`.
 
 use crate::{scope_label, SearchPanel, SearchPanelEvent, MAX_ROWS};
 use editor_view::{
@@ -94,7 +95,7 @@ impl Render for SearchPanel {
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .px(px(10.))
+                    .px(px(12.))
                     .pt(px(7.))
                     .pb(px(2.))
                     .child(div().text_color(theme.fg2).child("⌕"))
@@ -102,6 +103,8 @@ impl Render for SearchPanel {
                         div()
                             .flex_1()
                             .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
                             .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.fg1)
@@ -121,6 +124,8 @@ impl Render for SearchPanel {
                     truncated = true;
                     break 'files;
                 }
+                // The engine bounds the stored preview; what is shown is the line trimmed of
+                // its indent, with the hit emphasized.
                 let raw = found.line_text.trim_end();
                 let lead = raw.len() - raw.trim_start().len();
                 let line = &raw[lead..];
@@ -138,8 +143,8 @@ impl Render for SearchPanel {
                         .items_center()
                         .gap(px(8.))
                         .h(ui::row_height(cx, 20.))
-                        .pl(px(28.))
-                        .pr(px(10.))
+                        .pl(px(30.))
+                        .pr(px(12.))
                         .rounded(px(4.))
                         .cursor_pointer()
                         .when(selected, |element| element.bg(accent.alpha(0.16)))
@@ -147,7 +152,7 @@ impl Render for SearchPanel {
                         .child(
                             div()
                                 .flex_none()
-                                .w(px(34.))
+                                .min_w(px(34.))
                                 .text_size(px(10.5))
                                 .text_color(theme.fg2)
                                 .child(SharedString::from((found.line + 1).to_string())),
@@ -171,7 +176,7 @@ impl Render for SearchPanel {
                         )
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(move |this, _, window, cx| {
+                            cx.listener(move |this, _, _window, cx| {
                                 let Some(file) = this.results.get(file_index) else {
                                     return;
                                 };
@@ -183,7 +188,6 @@ impl Render for SearchPanel {
                                     line: found.line,
                                     column: found.column,
                                 });
-                                window.focus(&this.return_focus, cx);
                             }),
                         )
                         .into_any_element(),
@@ -194,7 +198,7 @@ impl Render for SearchPanel {
         if truncated {
             rows.push(
                 div()
-                    .px(px(10.))
+                    .px(px(12.))
                     .py(px(4.))
                     .text_size(px(10.5))
                     .text_color(theme.fg2)
@@ -207,8 +211,13 @@ impl Render for SearchPanel {
 
         let focus = self.focus.clone();
         div()
-            .absolute()
-            .inset_0()
+            .id("search-tab")
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme.bg1)
+            .text_size(px(12.))
             .track_focus(&focus)
             // Capture navigation and Enter before the input editor handles them.
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
@@ -251,185 +260,166 @@ impl Render for SearchPanel {
                 }
                 this.dismiss(window, cx);
             }))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| this.dismiss(window, cx)),
-            )
-            .flex()
-            .flex_col()
-            .items_center()
-            .pt(px(96.))
+            // Query row: icon, scope chip, the real input, case / regex toggles.
             .child(
                 div()
-                    .w(px(720.))
                     .flex()
-                    .flex_col()
-                    .bg(theme.bg2)
-                    .rounded(px(12.))
-                    .border_1()
+                    .items_center()
+                    .gap(px(8.))
+                    .px_3()
+                    .py_2()
+                    .border_b_1()
                     .border_color(theme.border)
-                    .shadow(vec![gpui::BoxShadow::new(
-                        px(0.),
-                        px(10.),
-                        gpui::hsla(0., 0., 0., 0.45),
-                    )
-                    .blur_radius(px(28.))])
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .px_3()
-                            .py_2()
-                            .border_b_1()
-                            .border_color(theme.border)
-                            .child(div().flex_none().text_color(theme.fg2).child("⌕"))
-                            // Scope chip (Search in folder, D18): cleared by × or by Backspace
-                            // on an empty query.
-                            .when_some(
-                                scope_label(&self.root, self.scope.as_deref()),
-                                |row, label| {
-                                    row.child(
-                                        div()
-                                            .id("search-scope")
-                                            .flex_none()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(2.))
-                                            .pl(px(7.))
-                                            .pr(px(2.))
-                                            .rounded(px(5.))
-                                            .bg(theme.bg3)
-                                            .text_size(px(11.))
-                                            .text_color(theme.fg1)
-                                            .child(SharedString::from(i18n::t!(
-                                                "searchpanel.scope",
-                                                "path" => label
-                                            )))
-                                            .child(
-                                                div()
-                                                    .id("search-scope-clear")
-                                                    .px(px(4.))
-                                                    .rounded(px(4.))
-                                                    .text_color(theme.fg2)
-                                                    .cursor_pointer()
-                                                    .hover(|style| style.text_color(theme.fg0))
-                                                    .child("×")
-                                                    .tooltip(Tooltip::text(
-                                                        i18n::t!("searchpanel.scope_clear", "key" => keymap_core::keystroke_label("backspace")),
-                                                        theme.clone(),
-                                                    ))
-                                                    .on_mouse_down(
-                                                        MouseButton::Left,
-                                                        cx.listener(|this, _, _window, cx| {
-                                                            cx.stop_propagation();
-                                                            this.set_scope(None, cx);
-                                                        }),
-                                                    ),
-                                            ),
-                                    )
-                                },
-                            )
-                            // Real single-line input (IME, caret, paste and selection work here).
-                            // Match the terminal search field: a stable id, enough height for the
-                            // editor's line, and a placeholder offset past the caret.
-                            .child(
+                    .child(div().flex_none().text_color(theme.fg2).child("⌕"))
+                    // Scope chip (Search in folder, D18): cleared by × or by Backspace
+                    // on an empty query.
+                    .when_some(
+                        scope_label(&self.root, self.scope.as_deref()),
+                        |row, label| {
+                            row.child(
                                 div()
-                                    .id("search-query")
-                                    .relative()
+                                    .id("search-scope")
+                                    .flex_none()
                                     .flex()
                                     .items_center()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h(px(24.))
-                                    .px(px(8.))
-                                    .rounded(px(6.))
-                                    .bg(theme.bg1)
-                                    .border_1()
-                                    .border_color(accent)
-                                    .overflow_hidden()
-                                    .cursor(gpui::CursorStyle::IBeam)
-                                    .text_size(px(12.))
-                                    .child(self.input.clone())
-                                    .when(!placeholder.is_empty(), |field| {
-                                        field.child(
-                                            div()
-                                                .absolute()
-                                                .inset_0()
-                                                .pl(px(10.))
-                                                .pr(px(8.))
-                                                .flex()
-                                                .items_center()
-                                                .overflow_hidden()
-                                                .whitespace_nowrap()
-                                                .text_color(theme.fg2)
-                                                .child(placeholder.clone()),
-                                        )
-                                    }),
+                                    .gap(px(2.))
+                                    .pl(px(7.))
+                                    .pr(px(2.))
+                                    .rounded(px(5.))
+                                    .bg(theme.bg3)
+                                    .text_size(px(11.))
+                                    .text_color(theme.fg1)
+                                    .child(SharedString::from(i18n::t!(
+                                        "searchpanel.scope",
+                                        "path" => label
+                                    )))
+                                    .child(
+                                        div()
+                                            .id("search-scope-clear")
+                                            .px(px(4.))
+                                            .rounded(px(4.))
+                                            .text_color(theme.fg2)
+                                            .cursor_pointer()
+                                            .hover(|style| style.text_color(theme.fg0))
+                                            .child("×")
+                                            .tooltip(Tooltip::text(
+                                                i18n::t!("searchpanel.scope_clear", "key" => keymap_core::keystroke_label("backspace")),
+                                                theme.clone(),
+                                            ))
+                                            .on_mouse_down(
+                                                MouseButton::Left,
+                                                cx.listener(|this, _, _window, cx| {
+                                                    cx.stop_propagation();
+                                                    this.set_scope(None, cx);
+                                                }),
+                                            ),
+                                    )
                             )
-                            .child(
-                                toggle(
-                                    "search-case",
-                                    "Aa",
-                                    self.case_sensitive,
-                                    i18n::t!("searchpanel.case_tip"),
-                                )
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _window, cx| {
-                                        cx.stop_propagation();
-                                        this.toggle_case(cx);
-                                    }),
-                                ),
-                            )
-                            .child(
-                                toggle(
-                                    "search-regex",
-                                    ".*",
-                                    self.is_regex,
-                                    i18n::t!("searchpanel.regex_tip"),
-                                )
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(|this, _, _window, cx| {
-                                        cx.stop_propagation();
-                                        this.toggle_regex(cx);
-                                    }),
-                                ),
-                            ),
+                        },
                     )
+                    // Real single-line input (IME, caret, paste and selection work here).
                     .child(
                         div()
-                            .px_3()
-                            .py(px(4.))
-                            .text_size(px(11.))
-                            .text_color(summary_color)
-                            .child(summary),
-                    )
-                    .child(
-                        div()
+                            .id("search-query")
+                            .relative()
                             .flex()
-                            .flex_col()
-                            .max_h(px(440.))
-                            .overflow_hidden()
-                            .pb_1()
-                            .children(rows),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(12.))
-                            .px_3()
-                            .py(px(5.))
-                            .border_t_1()
+                            .items_center()
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(24.))
+                            .px(px(8.))
+                            .rounded(px(6.))
+                            .bg(theme.bg1)
+                            .border_1()
                             .border_color(theme.border)
-                            .text_size(px(10.5))
-                            .text_color(theme.fg2)
-                            .child(SharedString::from(i18n::t!("searchpanel.hint_search")))
-                            .child(SharedString::from(i18n::t!("searchpanel.hint_select")))
-                            .child(SharedString::from(i18n::t!("searchpanel.hint_close"))),
+                            .overflow_hidden()
+                            .cursor(gpui::CursorStyle::IBeam)
+                            .text_size(px(12.))
+                            .child(self.input.clone())
+                            .when(!placeholder.is_empty(), |field| {
+                                field.child(
+                                    div()
+                                        .absolute()
+                                        .inset_0()
+                                        .pl(px(10.))
+                                        .pr(px(8.))
+                                        .flex()
+                                        .items_center()
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_color(theme.fg2)
+                                        .child(placeholder.clone()),
+                                )
+                            }),
+                    )
+                    .child(
+                        toggle(
+                            "search-case",
+                            "Aa",
+                            self.case_sensitive,
+                            i18n::t!("searchpanel.case_tip"),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _window, cx| {
+                                cx.stop_propagation();
+                                this.toggle_case(cx);
+                            }),
+                        ),
+                    )
+                    .child(
+                        toggle(
+                            "search-regex",
+                            ".*",
+                            self.is_regex,
+                            i18n::t!("searchpanel.regex_tip"),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _window, cx| {
+                                cx.stop_propagation();
+                                this.toggle_regex(cx);
+                            }),
+                        ),
                     ),
+            )
+            // Summary line (live while searching, then the final count plus notices).
+            .child(
+                div()
+                    .flex_none()
+                    .px_3()
+                    .py(px(4.))
+                    .text_size(px(11.))
+                    .text_color(summary_color)
+                    .child(summary),
+            )
+            // Results fill the rest of the tab (virtualized in the next phase; the render
+            // cap keeps one frame's work bounded until then).
+            .child(
+                div()
+                    .id("search-results")
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .pb_1()
+                    .children(rows),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .gap(px(12.))
+                    .px_3()
+                    .py(px(5.))
+                    .border_t_1()
+                    .border_color(theme.border)
+                    .text_size(px(10.5))
+                    .text_color(theme.fg2)
+                    .child(SharedString::from(i18n::t!("searchpanel.hint_search")))
+                    .child(SharedString::from(i18n::t!("searchpanel.hint_select")))
+                    .child(SharedString::from(i18n::t!("searchpanel.hint_close"))),
             )
     }
 }

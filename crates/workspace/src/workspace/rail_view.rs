@@ -362,7 +362,7 @@ impl Workspace {
                         "rail-search",
                         "icons/search.svg",
                         i18n::t!("rail.search", "key" => keymap_core::keystroke_label("ctrl-shift-f")),
-                        if self.active_session().search_panel.is_some() {
+                        if self.search_tab_active() {
                             accent
                         } else {
                             theme.fg2

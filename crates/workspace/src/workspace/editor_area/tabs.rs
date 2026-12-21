@@ -512,6 +512,11 @@ impl Workspace {
             self.close_hover(cx);
         }
         let tab = self.active_session_mut().editor_area.tabs.remove(index);
+        // Closing the search tab cancels a running search; the panel entity stays on the
+        // session, so its state survives reopening.
+        if let TabContent::Search(panel) = &tab.content {
+            panel.update(cx, |panel, cx| panel.cancel_search(cx));
+        }
         // Change reviews remain in session (shared with Fleet's Changes tab). Stop loading when closed (R02).
         if let TabContent::Review(review) = &tab.content {
             self.review_tab_closed(review, cx);

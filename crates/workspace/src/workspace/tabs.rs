@@ -35,6 +35,15 @@ pub(crate) enum TabContent {
     /// Permanent Agents tab. Hosts the session's `AgentPanel` as-is.
     /// Not part of `self.tabs`; drawn alone at the head of the tab bar (cannot be closed).
     Agent(Entity<AgentPanel>),
+    /// Project search tab (Ctrl+Shift+F). One per project session; the `SearchPanel` entity
+    /// lives on the session, so query, flags, results and selection survive closing the tab.
+    /// A transient tab (not kept in the window session), keyed by `search_tab_key`.
+    Search(Entity<search_ui::SearchPanel>),
+}
+
+/// Key for the search tab (tab identity). Never collides with a file path.
+pub(crate) fn search_tab_key() -> PathBuf {
+    PathBuf::from("mycoder-search://panel")
 }
 
 /// One tab on a pane (M10 multi-tab). `path` is the key for tab identity and persistence.
@@ -60,6 +69,19 @@ impl EditorTab {
             TabContent::Image(_)
             | TabContent::Review(_)
             | TabContent::Terminal { .. }
+            | TabContent::Search(_)
+            | TabContent::Agent(_) => None,
+        }
+    }
+
+    /// The [`SearchPanel`] if this is the search tab.
+    pub(crate) fn search_panel(&self) -> Option<&Entity<search_ui::SearchPanel>> {
+        match &self.content {
+            TabContent::Search(panel) => Some(panel),
+            TabContent::Editor { .. }
+            | TabContent::Image(_)
+            | TabContent::Review(_)
+            | TabContent::Terminal { .. }
             | TabContent::Agent(_) => None,
         }
     }
@@ -71,6 +93,7 @@ impl EditorTab {
             TabContent::Editor { .. }
             | TabContent::Image(_)
             | TabContent::Review(_)
+            | TabContent::Search(_)
             | TabContent::Agent(_) => None,
         }
     }
@@ -101,6 +124,7 @@ impl EditorTab {
             TabContent::Review(view) => view.read(cx).focus_handle(cx),
             TabContent::Terminal { view, .. } => view.read(cx).focus_handle(),
             TabContent::Agent(panel) => panel.read(cx).focus_handle(cx),
+            TabContent::Search(panel) => panel.read(cx).focus_handle(),
         }
     }
 
@@ -138,6 +162,10 @@ impl EditorTab {
             TabContent::Agent(panel) => panel
                 .clone()
                 .cached(StyleRefinement::default().flex().flex_col().size_full())
+                .into_any_element(),
+            TabContent::Search(panel) => panel
+                .clone()
+                .cached(StyleRefinement::default().size_full())
                 .into_any_element(),
         }
     }

@@ -60,6 +60,14 @@ pub(crate) enum ShellEffect {
         line: usize,
         column: usize,
     },
+    /// A search-result click: open the file (preview tab when enabled) and reveal the hit.
+    OpenSearchMatch {
+        path: PathBuf,
+        line: usize,
+        column: usize,
+    },
+    /// Esc in the search panel: leave the search tab for the nearest other one.
+    LeaveSearchTab,
     CloseCleanTabs {
         target: SessionTarget,
     },
@@ -174,6 +182,20 @@ impl ShellEffect {
                 workspace.open_file_then(path, window, cx, move |editor, cx| {
                     editor.reveal_position(line, column, cx);
                 });
+            }
+            ShellEffect::OpenSearchMatch {
+                path, line, column, ..
+            } => {
+                workspace.record_nav_position(cx);
+                workspace.open_file_then(path.clone(), window, cx, move |editor, cx| {
+                    editor.reveal_position(line, column, cx);
+                });
+                // Mark the tab preview (replaced by the next search-result click) when it
+                // already exists; a tab still loading opens normal and is kept.
+                workspace.settle_preview_tab(&path, window, cx);
+            }
+            ShellEffect::LeaveSearchTab => {
+                workspace.return_from_search_tab(window, cx);
             }
             ShellEffect::CloseCleanTabs { .. } => {
                 // Chat: the viewed chat changed. Close the previous chat's artifacts (keep unsaved edits and pinned tabs).

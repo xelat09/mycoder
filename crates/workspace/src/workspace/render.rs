@@ -385,7 +385,6 @@ impl Render for Workspace {
             .when_some(self.overlays.picker.clone(), |this, picker| {
                 this.child(self.render_picker(picker, cx))
             })
-            .children(self.render_search_panel(cx))
             .children(self.render_completion(cx))
             .children(self.render_hover(cx))
             .children(self.render_goto_line(cx))

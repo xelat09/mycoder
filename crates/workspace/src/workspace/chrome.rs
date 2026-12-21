@@ -885,6 +885,8 @@ impl Workspace {
                     i18n::t!("review.tab_title")
                 } else if tab.is_terminal() {
                     self.terminal_tab_label(index, cx)
+                } else if tab.search_panel().is_some() {
+                    i18n::t!("searchpanel.tab_title")
                 } else {
                     tab.path
                         .file_name()

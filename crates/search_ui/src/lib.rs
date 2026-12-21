@@ -317,6 +317,16 @@ impl SearchPanel {
         self.run_search(cx);
     }
 
+    /// Cancel an in-flight search, keeping the current results (the search tab was closed).
+    pub fn cancel_search(&mut self, cx: &mut Context<Self>) {
+        if let Some(cancel) = self.cancel.take() {
+            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.running = false;
+        self.active_search = None;
+        cx.notify();
+    }
+
     /// Whether dot-directories are searched. Off by default (like ripgrep); the toolbar
     /// toggle (Phase 4) flips it and re-runs.
     pub fn include_hidden(&self) -> bool {

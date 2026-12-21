@@ -1,13 +1,10 @@
 //! scan_links — runs link detection over real agent output so you can eyeball what gets picked up.
 //!
 //! Judging by shape alone causes false positives (`0.5` / `v0.1.17` / `Apache-2.0`), so when you change the rules,
-//! check them against a **real transcript**. mycoder's real threads live in
-//! the `turns` table of `~/Library/Application Support/mycoder/mycoder.db`, so
-//! for example, extract them like this and feed them in:
+//! check them against a **real transcript**. mycoder's real threads live in the local redb store, so
+//! export or copy the agent turn text from a transcript into a text file and feed it in:
 //!
 //! ```sh
-//! sqlite3 ~/Library/Application\ Support/mycoder/mycoder.db \
-//!   "select content from turns where role='agent'" > /tmp/agent_turns.txt
 //! cargo run -p ui --example scan_links -- /tmp/agent_turns.txt
 //! ```
 //!

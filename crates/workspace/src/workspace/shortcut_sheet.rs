@@ -2,8 +2,8 @@
 //!
 //! The **keymap (`keymap_core`) is the single source of truth**. Enumerate all effective
 //! `(context, key, action)` rows (the platform defaults with the user's keymap.json laid over
-//! them); format keys with `pretty_keystroke_for` (mac symbols / Windows spellings) and look up
-//! display names via `COMMAND_REGISTRY` plus `ACTION_LABELS` (both in `commands.rs`).
+//! them); format keys with `keystroke_label` and look up display names via `COMMAND_REGISTRY` plus
+//! `ACTION_LABELS` (both in `commands.rs`).
 //! Adding a key means editing the keymap, so the **list follows automatically** (no duplicate management).
 //!
 //! Nothing is executed here. The Command palette is command-first and executable; this is key-first and exhaustive.
@@ -28,11 +28,7 @@ pub(crate) struct ShortcutFilter {
 /// Rows matching every whitespace-separated term of `query` (case-insensitive) in the action
 /// name, its display label, the context (raw or heading) or a bound key (raw or pretty). An empty
 /// query keeps everything, and the order (therefore the context grouping) is preserved.
-pub(crate) fn filter_binding_rows(
-    rows: &[ActionBinding],
-    query: &str,
-    platform: keymap_core::KeymapPlatform,
-) -> Vec<ActionBinding> {
+pub(crate) fn filter_binding_rows(rows: &[ActionBinding], query: &str) -> Vec<ActionBinding> {
     let terms: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
     if terms.is_empty() {
         return rows.to_vec();
@@ -47,7 +43,7 @@ pub(crate) fn filter_binding_rows(
             ];
             for key in &row.keys {
                 haystack.push(key.to_lowercase());
-                haystack.push(keymap_core::pretty_keystroke_for(platform, key).to_lowercase());
+                haystack.push(keymap_core::keystroke_label(key).to_lowercase());
             }
             terms
                 .iter()
@@ -130,11 +126,7 @@ impl Workspace {
             .as_ref()
             .map(|filter| filter.query.as_str())
             .unwrap_or("");
-        filter_binding_rows(
-            &self.keymap_rows(),
-            query,
-            keymap_core::KeymapPlatform::current(),
-        )
+        filter_binding_rows(&self.keymap_rows(), query)
     }
 
     pub(crate) fn on_shortcut_sheet_key_down(
@@ -152,10 +144,7 @@ impl Workspace {
     /// Hard-coding keys in help text would silently drift from the keymap, so text should fetch them here.
     pub(crate) fn shortcut_label_for(action_name: &str, cx: &App) -> Option<String> {
         let key = display_key_for_action(&effective_binding_rows(cx), action_name)?;
-        Some(keymap_core::pretty_keystroke_for(
-            keymap_core::KeymapPlatform::current(),
-            &key,
-        ))
+        Some(keymap_core::keystroke_label(&key))
     }
 
     /// Draw the shortcut list (only when open): the effective keymap as tables grouped by section.
@@ -163,8 +152,6 @@ impl Workspace {
         let focus = self.overlays.shortcut_sheet.as_ref()?;
         let theme = self.theme.clone();
         let accent = self.accent();
-        let platform = keymap_core::KeymapPlatform::current();
-        let os = keymap_core::os_shortcuts::Os::current();
         // Default + user's keymap.json (O27, currently effective bindings), narrowed by the filter.
         let rows = self.shortcut_sheet_rows();
         let editing = self.overlays.keymap_editing.as_ref();
@@ -221,7 +208,7 @@ impl Workspace {
                     } else {
                         row.keys
                             .iter()
-                            .map(|key| keymap_core::pretty_keystroke_for(platform, key))
+                            .map(|key| keymap_core::keystroke_label(key))
                             .collect::<Vec<_>>()
                             .join("  ·  ")
                     };
@@ -282,7 +269,7 @@ impl Workspace {
                 let os_conflict = row
                     .keys
                     .iter()
-                    .find_map(|keys| keymap_core::os_shortcuts::os_shortcut(os, keys));
+                    .find_map(|keys| keymap_core::os_shortcuts::os_shortcut(keys));
                 if let Some(name) = os_conflict {
                     let feature = i18n::t!(&format!("key.os.{name}"));
                     line = line.child(
@@ -339,7 +326,7 @@ impl Workspace {
                     .collect();
                 let text = i18n::t!(
                     "key.conflict",
-                    "keys" => keymap_core::pretty_keystroke_for(platform, &pending.keystroke),
+                    "keys" => keymap_core::keystroke_label(&pending.keystroke),
                     "actions" => taken.join(", ")
                 );
                 let button = |id: &'static str, label: String, primary: bool| {
@@ -671,10 +658,8 @@ mod tests {
     /// What the sheet shows comes from the effective keymap (defaults + the user's keymap.json).
     #[gpui::test]
     fn user_keymap_override_changes_the_displayed_binding(cx: &mut gpui::TestAppContext) {
-        let sections = keymap_core::parse(&keymap_core::default_keymap_json(
-            keymap_core::KeymapPlatform::current(),
-        ))
-        .expect("default keymap");
+        let sections =
+            keymap_core::parse(&keymap_core::default_keymap_json()).expect("default keymap");
         let default_key = sections
             .iter()
             .flat_map(|section| section.bindings.iter())
@@ -727,7 +712,6 @@ mod tests {
             .iter()
             .any(|row| row.action == "workspace::ToggleFleet"));
         assert!(narrowed.iter().any(|row| row.context == "FleetControl"));
-        let platform = keymap_core::KeymapPlatform::current();
         for row in &narrowed {
             let mut haystack = format!(
                 "{} {} {} {}",
@@ -739,7 +723,7 @@ mod tests {
             .to_lowercase();
             for key in &row.keys {
                 haystack.push_str(&key.to_lowercase());
-                haystack.push_str(&keymap_core::pretty_keystroke_for(platform, key).to_lowercase());
+                haystack.push_str(&keymap_core::keystroke_label(key).to_lowercase());
             }
             assert!(haystack.contains("fleet"), "{row:?} matches the filter");
         }

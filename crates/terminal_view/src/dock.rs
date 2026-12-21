@@ -1217,10 +1217,7 @@ impl Render for TerminalDock {
                         .tooltip(Tooltip::text(
                             i18n::t!(
                                 "terminal.split_tip",
-                                "key" => keymap_core::keystroke_label_in(
-                                    keymap_core::TERMINAL_CONTEXT,
-                                    "cmd-\\"
-                                )
+                                "key" => keymap_core::keystroke_label("ctrl-shift-\\")
                             ),
                             theme.clone(),
                         ))
@@ -1252,10 +1249,7 @@ impl Render for TerminalDock {
                         .tooltip(Tooltip::text(
                             i18n::t!(
                                 "terminal.split_down_tip",
-                                "key" => keymap_core::keystroke_label_in(
-                                    keymap_core::TERMINAL_CONTEXT,
-                                    "cmd-shift-\\"
-                                )
+                                "key" => keymap_core::keystroke_label("ctrl-alt-shift-\\")
                             ),
                             theme.clone(),
                         ))
@@ -1396,7 +1390,7 @@ impl Render for TerminalDock {
                     .tooltip(Tooltip::text(
                         self.close_tip
                             .clone()
-                            .unwrap_or_else(|| i18n::t!("terminal.close_dock_tip", "key" => keymap_core::keystroke_label("cmd-j")).into()),
+                            .unwrap_or_else(|| i18n::t!("terminal.close_dock_tip", "key" => keymap_core::keystroke_label("ctrl-j")).into()),
                         theme.clone(),
                     ))
                     .on_mouse_down(

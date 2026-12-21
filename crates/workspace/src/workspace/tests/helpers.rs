@@ -225,11 +225,10 @@ impl Host for BlockingIoAuditHost {
     }
 }
 
-/// For verifying terminal key delivery: installs the default keymap (`platform` version) and focuses
+/// For verifying terminal key delivery: installs the default keymap and focuses
 /// one bottom-dock terminal. The terminal does not start a PTY (it records written bytes).
 pub(super) fn terminal_key_fixture(
     cx: &mut gpui::TestAppContext,
-    platform: keymap_core::KeymapPlatform,
 ) -> (
     Entity<Workspace>,
     Entity<terminal_view::TerminalView>,
@@ -249,7 +248,7 @@ pub(super) fn terminal_key_fixture(
     std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
     cx.update(|cx| {
         settings::init(Some(settings_path), None, cx);
-        let bindings = keymap_core::load_bindings(&keymap_core::default_keymap_json(platform), cx)
+        let bindings = keymap_core::load_bindings(&keymap_core::default_keymap_json(), cx)
             .expect("Could load the default keymap");
         cx.bind_keys(bindings);
     });

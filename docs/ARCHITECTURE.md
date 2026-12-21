@@ -9,7 +9,6 @@ The build is Linux-only: Wayland/X11 through `gpui-fast` 0.1.23 (`gpui`, `gpui-f
 Not available on this build:
 
 - **Native WebView / PDF child views.** Removed outright: the `webview_view` crate never had a native backend (`is_supported()` was `const false` on every platform), so it and its consumers — Web tabs, the PDF tab, the editor HTML preview, Design Mode and the Web Inspector — are deleted. Opening an `.html` or `.pdf` file hands it to the system handler (`project::open_with_default_app_local`, i.e. `xdg-open`); every http(s) link opens in the default browser (`crash::open_url`). The GPUI Markdown rendered preview is unaffected.
-- **Dock badge, keep-awake.** They count state but have no OS target (`crates/workspace/src/workspace/dock_badge.rs:9-11`, `crates/workspace/src/workspace/keep_awake.rs:23-25`).
 - **SSH / remote hosts.** `LocalHost` is the only production implementation of `Host` (`crates/host/src/host.rs:627-635`); tests use counting/audit hosts. There is no daemon, wire protocol, reconnection, or askpass code.
 
 ## Crate map
@@ -87,7 +86,7 @@ The Threads tab is permanent: it lives outside `self.tabs`, is drawn alone at th
 
 ## Persistence
 
-`storage` is redb, a pure-Rust embedded key-value store, and it is the only crate that depends on it (`crates/storage/Cargo.toml:11`). The app's DB path is `storage::default_db_path()` = `paths::db_file()` = `data_dir()/mycoder.db`, i.e. `$XDG_DATA_HOME/mycoder/mycoder.db` by default (`crates/paths/src/paths.rs:158-159`), and `Storage::open` starts one worker thread (`mycoder-storage`) that owns the `Database` and serializes jobs over a channel; callers get a blocking API and must call it from a background executor, never the UI thread (`crates/storage/src/worker.rs:129-157`). A file that is a legacy SQLite database is not migrated: on open it is renamed once to `*.unused-sqlite` and a fresh store is created (`:96-126`). Files remain the human-readable truth: `settings.json`, `keymap.json`, theme JSON, `.mycoder/todos.md`. There is no search index: thread search scans the turn rows in Rust (`crates/storage/src/search.rs` `Storage::search_thread_turns`).
+`storage` is redb, a pure-Rust embedded key-value store, and it is the only crate that depends on it (`crates/storage/Cargo.toml:11`). The app's DB path is `storage::default_db_path()` = `paths::db_file()` = `data_dir()/mycoder.db`, i.e. `$XDG_DATA_HOME/mycoder/mycoder.db` by default (`crates/paths/src/paths.rs:158-159`), and `Storage::open` starts one worker thread (`mycoder-storage`) that owns the `Database` and serializes jobs over a channel; callers get a blocking API and must call it from a background executor, never the UI thread (`crates/storage/src/worker.rs:107-134`). Files remain the human-readable truth: `settings.json`, `keymap.json`, theme JSON, `.mycoder/todos.md`. There is no search index: thread search scans the turn rows in Rust (`crates/storage/src/search.rs` `Storage::search_thread_turns`).
 
 Tables by purpose (`crates/storage/src/schema.rs:478-521`) — keys are `\0`-joined strings or `u64`, values are JSON:
 

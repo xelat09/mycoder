@@ -287,8 +287,8 @@ pub(super) fn patch_body(
     let selected_count = selection
         .map(|(anchor, cursor)| (anchor as isize - cursor as isize).unsigned_abs() + 1)
         .unwrap_or(0);
-    let copy_key = keymap_core::keystroke_label("cmd-c");
-    let find_key = keymap_core::keystroke_label("cmd-f");
+    let copy_key = keymap_core::keystroke_label("ctrl-c");
+    let find_key = keymap_core::keystroke_label("ctrl-f");
     let mod_key = if cfg!(target_os = "macos") {
         "⌘"
     } else {

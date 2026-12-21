@@ -41,10 +41,7 @@ fn load_user_keymap(path: &Path, cx: &mut App) {
 
 /// Bind the default keymap (at startup and when re-reading keymap.json).
 fn bind_default_keymap(cx: &mut App) {
-    match keymap_core::load_bindings(
-        &keymap_core::default_keymap_json(keymap_core::KeymapPlatform::current()),
-        cx,
-    ) {
+    match keymap_core::load_bindings(&keymap_core::default_keymap_json(), cx) {
         Ok(bindings) => cx.bind_keys(bindings),
         Err(error) => eprintln!("failed to load keymap: {error:#}"),
     }
@@ -287,15 +284,13 @@ fn install_settings(cx: &mut App, sources: &[ProjectSource], screenshot_mode: bo
     }
 }
 
-/// App identity and the services that hang off it (notifications, keep-awake, terminal/font settings).
+/// App identity and the services that hang off it (notifications, terminal/font settings).
 fn install_app_services(cx: &mut App) {
     // Identity for OS notifications (O12). Windows notifications need an AppUserModelID (mac uses the bundle ID,
     // so no action there; Linux uses only the display name). Match the CFBundleIdentifier in bundle-mac.sh.
     cx.set_app_identity("dev.mycoder.editor", "mycoder");
-    // Where a clicked notification goes, and recounting the Dock's needs-attention badge (O12).
+    // Where a clicked notification goes (O12).
     workspace::install_agent_notifications(cx);
-    // Keep the machine awake while agents are working (O13, setting `keep_awake`).
-    workspace::install_keep_awake(cx);
     // Terminal font size, font, scrollback, cursor, and shell (O25, settings `terminal_*`).
     workspace::install_terminal_settings(cx);
     // UI and code typefaces (O27, settings `ui_font_family` / `code_font_family`).

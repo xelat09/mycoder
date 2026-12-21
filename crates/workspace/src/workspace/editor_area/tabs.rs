@@ -474,7 +474,8 @@ impl Workspace {
         if tab.pinned {
             let color = self.accent();
             self.push_toast(
-                i18n::t!("tabs.pinned_kept", "key" => keymap_core::keystroke_label("cmd-w")).into(),
+                i18n::t!("tabs.pinned_kept", "key" => keymap_core::keystroke_label("ctrl-w"))
+                    .into(),
                 color,
                 cx,
             );

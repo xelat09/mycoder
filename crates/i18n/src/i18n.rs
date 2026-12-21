@@ -134,9 +134,9 @@ mod tests {
         }
     }
 
-    /// Do not write mac key symbols directly into locale. It will appear on Windows/Linux as is, so
-    /// After receiving `%{key}`, the caller inserts `keymap_core::keystroke_label("cmd-w")`
-    /// (WINDOWS-PORT.md "mac symbol buried in locale", 2026-10-19).
+    /// Do not write key symbols directly into locale. They would not follow a rebind, and the UI
+    /// shows the key actually bound; after receiving `%{key}`, the caller inserts
+    /// `keymap_core::keystroke_label("ctrl-w")` (2026-10-19).
     #[test]
     fn no_mac_key_symbols_in_the_locale() {
         let map = parse_locale(include_str!("../../../locales/en.toml")).expect("Can be analyzed");

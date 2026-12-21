@@ -35,9 +35,8 @@ impl Storage {
     /// Filter by `scope` = `threads.project` (`None` = all of Editor / Fleet / Chat).
     /// `include_archived` = include closed threads (the history view does, the Chat list does not).
     ///
-    /// Same scan semantics as the SQL `LIKE`: ASCII-case-insensitive substring match over the
-    /// transcript (no index, was accepted at these text sizes). The scan runs in Rust instead of
-    /// SQLite; hit count and excerpt caps are identical.
+    /// Same scan semantics as the old SQL `LIKE`: ASCII-case-insensitive substring match over the
+    /// transcript (no index, was accepted at these text sizes). Hit count and excerpt caps apply.
     ///
     /// **Limits**: hit count is `limit` (max [`SEARCH_MAX_HITS`]), each hit is capped at
     /// [`SEARCH_EXCERPT_CHARS`] characters (the full text is not returned), and the query is
@@ -59,7 +58,7 @@ impl Storage {
             let txn = db.begin_read().context("search read")?;
             let turns = txn.open_table(TURNS).context("turns table")?;
             let threads = txn.open_table(THREADS).context("threads table")?;
-            // As with SQLite `lower()`, fold ASCII only (non-ASCII compares as-is).
+            // Fold ASCII only (non-ASCII compares as-is).
             let needle = ascii_lower(&query);
             // Latest matching turn id per thread, plus each thread's last user-input time.
             let mut latest_match: std::collections::HashMap<String, u64> =
@@ -159,13 +158,13 @@ impl Storage {
     }
 }
 
-/// ASCII-case-insensitive fold (SQLite `lower()` folds ASCII only; non-ASCII compares as-is).
+/// ASCII-case-insensitive fold (non-ASCII compares as-is).
 fn ascii_lower(text: &str) -> String {
     text.chars().map(|c| c.to_ascii_lowercase()).collect()
 }
 
-/// The `substr(turns.content, max(1, instr - 80), 400)` excerpt with `…` markers on clipped sides.
-/// All positions are character-based, exactly as in the SQL backend.
+/// The bounded excerpt with `…` markers on clipped sides.
+/// All positions are character-based.
 fn search_excerpt(content: &str, query: &str) -> String {
     let total = content.chars().count() as i64;
     let needle = ascii_lower(query);

@@ -812,7 +812,7 @@ impl Workspace {
                     .child(div().flex_1().min_w_0().text_color(theme.fg1).child(
                         SharedString::from(i18n::t!(
                             "conflict.view_result",
-                            "key" => keymap_core::keystroke_label("cmd-enter")
+                            "key" => keymap_core::keystroke_label("ctrl-enter")
                         )),
                     ))
                     .child(fill(
@@ -1378,7 +1378,7 @@ mod tests {
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.simulate_input(" // manual");
-        cx.simulate_keystrokes("cmd-enter");
+        cx.simulate_keystrokes("ctrl-enter");
         cx.run_until_parked();
         workspace.update_in(cx, |workspace, window, cx| {
             let editor = workspace.active_editor().expect("editor");

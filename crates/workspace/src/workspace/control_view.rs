@@ -486,11 +486,6 @@ impl Workspace {
         queue
     }
 
-    /// Number of items waiting on you (the Dock badge sums across all windows, UI-SPEC §8). Counting lives only in `attention_totals`.
-    pub(crate) fn attention_badge_count(&self, cx: &App) -> usize {
-        self.attention_totals(cx).waiting
-    }
-
     /// If a task is stopped by a **question only**, use that question thread (if even one approval is pending, return `None`
     /// so the task card's Next stays Allow). Used to turn Next into Answer (O12).
     pub(super) fn question_only_thread(
@@ -1131,7 +1126,7 @@ impl Workspace {
 mod tests {
     use super::*;
 
-    /// A thread stopped by an elicitation question is caught by the same net as pending approvals (O12): ◐N (= Dock badge),
+    /// A thread stopped by an elicitation question is caught by the same net as pending approvals (O12): ◐N,
     /// the top of the needs-attention queue, the status bar waiting indicator, and an actionable toast. Previously it only made a sound and appeared nowhere.
     #[gpui::test]
     fn a_question_is_treated_like_a_permission_wait(cx: &mut gpui::TestAppContext) {
@@ -1148,7 +1143,7 @@ mod tests {
         });
         cx.run_until_parked();
         assert_eq!(
-            workspace.read_with(cx, |workspace, cx| workspace.attention_badge_count(cx)),
+            workspace.read_with(cx, |workspace, cx| workspace.attention_totals(cx).waiting),
             0
         );
 
@@ -1163,9 +1158,9 @@ mod tests {
 
         workspace.read_with(cx, |workspace, cx| {
             assert_eq!(
-                workspace.attention_badge_count(cx),
+                workspace.attention_totals(cx).waiting,
                 1,
-                "pending questions count toward ◐N and the Dock badge"
+                "pending questions count toward ◐N"
             );
             let queue = workspace.control_attention_queue(cx);
             assert!(

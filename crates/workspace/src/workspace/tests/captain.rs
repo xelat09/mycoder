@@ -329,9 +329,9 @@ fn approving_a_proposal_creates_only_the_chosen_rows_as_marked_tasks(
             cx,
         );
         assert_eq!(
-            workspace.attention_badge_count(cx),
+            workspace.attention_totals(cx).waiting,
             1,
-            "Also counted in the Editor screen's badge"
+            "Counted on the Editor screen too"
         );
         assert!(workspace
             .control_attention_queue(cx)

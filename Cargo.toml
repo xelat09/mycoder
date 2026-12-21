@@ -8,14 +8,11 @@ edition = "2021"
 rust-version = "1.100"
 
 [workspace.dependencies]
-# GPUI comes from longbridge/gpui-fast (a fork of Zed GPUI with retained rendering) on crates.io, pinned.
-# Swapped in on 2026-11-20 to replace the zed git dependency (rev b2d9c2e122fbc408d42276b4456243ba4f90f181). Experimental adoption;
-# verification followed later. Upstream base is zed-industries/gpui b0c463b (fork tracks the standalone upstream repo since 0.1.23).
 # Rendering differences can be reverted to upstream-like behavior with GPUI_VIEW_RETENTION=0.
-gpui = { package = "gpui-fast", version = "=0.1.23" }
+gpui = { package = "gpui-fast", version = "=0.1.24" }
 # wayland / x11 must be enabled explicitly as gpui_platform features. Always go through gpui_platform.
 # Without them, gpui_linux hits an unreachable! on Linux startup.
-gpui_platform = { package = "gpui-fast-platform", version = "=0.1.23", features = ["wayland", "x11"] }
+gpui_platform = { package = "gpui-fast-platform", version = "=0.1.24", features = ["wayland", "x11"] }
 # Share the versions already in Cargo.lock to avoid duplicate builds
 anyhow = "1.0.86"
 ropey = { version = "=2.0.0-beta.1", features = ["metric_lines_lf", "metric_utf16"] }
@@ -129,11 +126,9 @@ polling = "3"
 libc = "0.2"
 # M10 file watching (inotify on Linux). notify 9 requires Rust 1.91; the toolchain is pinned to 1.100.
 notify = "9"
-# Local persistence DB (hot exit / threads / ledger. DECISIONS log 2026-07-16). Was pure-Rust SQLite
-# (turso) — replaced 2026-11-30 by redb (pure-Rust embedded KV store, smaller binary): the DB is
-# key-value shaped and small, and search was already a LIKE scan. `storage` rewrites records behind
-# the same blocking API; a legacy turso/SQLite file is renamed to *.unused-sqlite on open (not
-# migrated). The fts/tantivy note below is historical.
+# Local persistence DB (hot exit / threads / ledger). redb is a pure-Rust embedded KV store:
+# the DB is key-value shaped and small, and search is a plain scan. `storage` keeps the same
+# blocking API for callers.
 redb = "5.0"
 # Our own crates (build order: docs/ARCHITECTURE.md §2).
 # paths is the bottom layer with zero dependencies (WINDOWS-PORT.md §D1). The single place that decides where configs, DB, and logs live.

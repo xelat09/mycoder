@@ -2278,9 +2278,12 @@ impl TerminalView {
                         .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
                 })
                 .child(label)
-                .child(div().text_size(px(11.)).text_color(theme.fg2).child(
-                    keymap_core::keystroke_label_in(keymap_core::TERMINAL_CONTEXT, key),
-                ))
+                .child(
+                    div()
+                        .text_size(px(11.))
+                        .text_color(theme.fg2)
+                        .child(keymap_core::keystroke_label(key)),
+                )
         };
         let separator = || div().h(px(1.)).bg(theme.border).my(px(3.));
         let has_link = self.hovered_link.is_some();
@@ -2325,7 +2328,7 @@ impl TerminalView {
                 item(
                     "terminal-menu-copy",
                     i18n::t!("terminal.menu_copy"),
-                    "cmd-c",
+                    "ctrl-shift-c",
                     has_selection,
                 )
                 .when(has_selection, |element| {
@@ -2344,7 +2347,7 @@ impl TerminalView {
                 item(
                     "terminal-menu-paste",
                     i18n::t!("terminal.menu_paste"),
-                    "cmd-v",
+                    "ctrl-shift-v",
                     true,
                 )
                 .on_mouse_down(
@@ -2363,7 +2366,7 @@ impl TerminalView {
                 item(
                     "terminal-menu-select-all",
                     i18n::t!("terminal.menu_select_all"),
-                    "cmd-a",
+                    "ctrl-shift-a",
                     true,
                 )
                 .on_mouse_down(
@@ -2380,7 +2383,7 @@ impl TerminalView {
                 item(
                     "terminal-menu-clear",
                     i18n::t!("terminal.menu_clear"),
-                    "cmd-k",
+                    "ctrl-shift-k",
                     true,
                 )
                 .on_mouse_down(
@@ -2397,7 +2400,7 @@ impl TerminalView {
                 item(
                     "terminal-menu-find",
                     i18n::t!("terminal.menu_find"),
-                    "cmd-f",
+                    "ctrl-shift-f",
                     true,
                 )
                 .on_mouse_down(
@@ -2414,7 +2417,7 @@ impl TerminalView {
                 item(
                     "terminal-menu-zoom-in",
                     i18n::t!("terminal.menu_zoom_in"),
-                    "cmd-=",
+                    "ctrl-=",
                     true,
                 )
                 .on_mouse_down(
@@ -2431,7 +2434,7 @@ impl TerminalView {
                 item(
                     "terminal-menu-zoom-out",
                     i18n::t!("terminal.menu_zoom_out"),
-                    "cmd--",
+                    "ctrl--",
                     true,
                 )
                 .on_mouse_down(
@@ -2448,7 +2451,7 @@ impl TerminalView {
                 item(
                     "terminal-menu-zoom-reset",
                     i18n::t!("terminal.menu_zoom_reset"),
-                    "cmd-0",
+                    "ctrl-0",
                     true,
                 )
                 .on_mouse_down(

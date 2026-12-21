@@ -93,42 +93,17 @@ fn initialize_schema(db: &Database) -> Result<()> {
     txn.commit().context("schema init commit")
 }
 
-/// Open the redb store, creating it if absent. A legacy SQLite database (pre-redb builds wrote
-/// turso/SQLite files, see DECISIONS 2026-07-16) cannot be opened here: it is renamed to
-/// `*.unused-sqlite` once and a fresh store starts — the old file stays on disk untouched.
+/// Open the redb store, creating it if absent.
 fn open_or_create(path: &Path) -> Result<Database> {
     if !path.exists() {
         return Database::create(path)
             .with_context(|| format!("could not create DB: {}", path.display()));
     }
-    match Database::open(path) {
-        Ok(db) => Ok(db),
-        Err(open_error) => {
-            // Only step aside for files that are clearly not redb stores (legacy SQLite).
-            let header = std::fs::read(path).unwrap_or_default();
-            if !header.starts_with(b"SQLite format 3\x00") {
-                return Err(open_error)
-                    .with_context(|| format!("could not open DB: {}", path.display()));
-            }
-            let mut renamed = path.as_os_str().to_os_string();
-            renamed.push(".unused-sqlite");
-            let renamed = PathBuf::from(renamed);
-            std::fs::rename(path, &renamed).with_context(|| {
-                format!(
-                    "legacy SQLite DB found but could not move it aside: {}",
-                    path.display()
-                )
-            })?;
-            Database::create(path)
-                .with_context(|| format!("could not create DB: {}", path.display()))
-        }
-    }
+    Database::open(path).with_context(|| format!("could not open DB: {}", path.display()))
 }
 
 impl Storage {
     /// Open the DB (creating it and initializing the schema if absent). Starts one worker thread.
-    /// A legacy turso/SQLite file at `path` is not migrated: it is renamed to `*.unused-sqlite`
-    /// and a fresh redb store is created.
     pub fn open(path: &Path) -> Result<Storage> {
         debug_assert_not_ui_thread();
         if let Some(parent) = path.parent() {

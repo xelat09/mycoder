@@ -727,7 +727,7 @@ impl Workspace {
                         format!(
                             "{}  {}",
                             i18n::t!("chat.peek_close"),
-                            keymap_core::keystroke_label("cmd-w")
+                            keymap_core::keystroke_label("ctrl-w")
                         ),
                         theme.clone(),
                     ))
@@ -1094,7 +1094,7 @@ impl Workspace {
                 div()
                     .text_size(px(10.5))
                     .text_color(theme.fg2)
-                    .child(SharedString::from(keymap_core::keystroke_label("cmd-n"))),
+                    .child(SharedString::from(keymap_core::keystroke_label("ctrl-n"))),
             )
             .on_mouse_down(
                 MouseButton::Left,

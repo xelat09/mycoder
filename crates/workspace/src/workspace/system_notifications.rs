@@ -89,12 +89,9 @@ struct SystemNotificationTargets(HashMap<SharedString, NotificationTarget>);
 
 impl gpui::Global for SystemNotificationTargets {}
 
-/// Wire up app-wide notification handling once at startup (called from main): the destination when a notification is clicked, and
-/// recounting the Dock badge (whenever the thread state ledger changes).
+/// Wire up app-wide notification handling once at startup (called from main): the destination when a notification is clicked.
 pub fn install_agent_notifications(cx: &mut App) {
     cx.on_system_notification_response(|response, cx| open_notified_thread(&response.tag, cx));
-    cx.observe_global::<agent_panel::RunningRegistry>(super::dock_badge::refresh_dock_badge)
-        .detach();
 }
 
 /// A notification was clicked: bring the app forward and jump to that thread in that window. If the window or thread no longer exists,

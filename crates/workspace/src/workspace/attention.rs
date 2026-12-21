@@ -1,6 +1,6 @@
 //! Waiting for confirmation (UI-SPEC §8): How to count the number of cases and tally the red circles, white dots, and statusbar.
 //!
-//! Badges, totals, and Dock are derived using the same counting method from the thread state (`AgentPanel::attention_counts`).
+//! Badges and totals are derived using the same counting method from the thread state (`AgentPanel::attention_counts`).
 //! Both Editor and Fleet produce the same thing.
 
 use crate::workspace::*;
@@ -266,11 +266,6 @@ mod tests {
             panel.update(cx, |panel, cx| panel.debug_ask_question(cx));
             let editor = workspace.attention_totals(cx);
             assert_eq!(editor.waiting, 1);
-            assert_eq!(
-                workspace.attention_badge_count(cx),
-                1,
-                "same count in the dock"
-            );
             let repository = workspace.project_sessions.projects[0]
                 .repository_key()
                 .to_string();

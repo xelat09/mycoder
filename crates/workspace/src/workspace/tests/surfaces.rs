@@ -109,7 +109,7 @@ fn agent_full_screen_keeps_thread_tab_keys(cx: &mut gpui::TestAppContext) {
     workspace.update_in(cx, |workspace, _window, _cx| {
         workspace.select_surface(SurfaceSelection::Editor);
     });
-    cx.simulate_keystrokes("cmd-w");
+    cx.simulate_keystrokes("ctrl-w");
     let after = workspace.read_with(cx, |workspace, cx| {
         workspace
             .active_session()
@@ -178,7 +178,7 @@ fn cmd_t_in_the_agent_composer_opens_a_new_thread(cx: &mut gpui::TestAppContext)
     };
     let before = threads(&workspace, cx);
 
-    cx.simulate_keystrokes("cmd-t");
+    cx.simulate_keystrokes("ctrl-t");
     assert_eq!(
         threads(&workspace, cx),
         before + 1,
@@ -366,18 +366,18 @@ fn open_settings_shortcut_toggles_settings(cx: &mut gpui::TestAppContext) {
     workspace.update_in(cx, |workspace, window, cx| {
         window.focus(&workspace.focus_handle, cx);
     });
-    cx.simulate_keystrokes("cmd-,");
+    cx.simulate_keystrokes("ctrl-,");
     assert!(
         workspace.read_with(cx, |workspace, _| workspace.chrome.show_settings),
         "⌘, opens Settings"
     );
-    cx.simulate_keystrokes("cmd-,");
+    cx.simulate_keystrokes("ctrl-,");
     assert!(
         !workspace.read_with(cx, |workspace, _| workspace.chrome.show_settings),
         "⌘, again closes it"
     );
     // Esc on the Settings surface closes it too (the view emits Close to the shell).
-    cx.simulate_keystrokes("cmd-,");
+    cx.simulate_keystrokes("ctrl-,");
     assert!(workspace.read_with(cx, |workspace, _| workspace.chrome.show_settings));
     cx.update(|window, cx| window.draw(cx).clear(cx));
     cx.simulate_keystrokes("escape");

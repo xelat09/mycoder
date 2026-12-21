@@ -604,7 +604,7 @@ impl AgentPanel {
         let color = self.active_color();
         let Some(thread) = self.threads.get(self.active) else {
             let empty =
-                i18n::t!("agent.empty", "key" => keymap_core::keystroke_label("cmd-shift-a"));
+                i18n::t!("agent.empty", "key" => keymap_core::keystroke_label("ctrl-shift-a"));
             return div()
                 .id(("transcript-empty", index))
                 .role(Role::ListItem)

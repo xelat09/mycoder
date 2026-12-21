@@ -6,8 +6,9 @@
 //! `SearchPanel` methods wire it to the DB and the query field.
 
 use crate::SearchPanel;
-use gpui::Context;
+use gpui::{div, prelude::*, px, svg, Context, IntoElement, MouseButton, Role};
 use storage::{SearchHistoryEntry, SEARCH_HISTORY_LIMIT};
+use ui::Tooltip;
 
 /// The panel's copy of the project's recent searches, newest first.
 #[derive(Default)]
@@ -91,7 +92,17 @@ impl SearchPanel {
                 Vec::new()
             });
             let _ = panel.update(cx, |panel, cx| {
-                panel.history.entries = entries;
+                // Merge instead of replacing: a search recorded (or a probe seeded) while
+                // the read was in flight is newer than the DB snapshot.
+                let mut merged = entries;
+                for current in panel.history.entries.drain(..) {
+                    if !merged.iter().any(|entry| entry.same_identity(&current)) {
+                        merged.push(current);
+                    }
+                }
+                merged.sort_by_key(|entry| std::cmp::Reverse(entry.last_used));
+                merged.truncate(SEARCH_HISTORY_LIMIT);
+                panel.history.entries = merged;
                 panel.history.loaded = true;
                 if std::mem::take(&mut panel.history.restore_pending) {
                     panel.restore_recent(cx);
@@ -225,6 +236,149 @@ impl SearchPanel {
         cx.notify();
     }
 
+    /// The recent-searches list shown while the query is empty: a header with Clear,
+    /// then one row per remembered search (query, case / regex badges, scope, remove).
+    pub(crate) fn render_history(&mut self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let theme = self.theme.clone();
+        let accent = self.accent;
+        let selected = self.history.selected;
+        let rows: Vec<gpui::AnyElement> = self
+            .history
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| {
+                let is_selected = index == selected;
+                let query = entry.query.clone();
+                let mut row = div()
+                    .id(("search-history-row", index))
+                    .role(Role::ListBoxOption)
+                    .aria_label(query.clone())
+                    .aria_selected(is_selected)
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .h(ui::row_height(cx, 22.))
+                    .mx_1()
+                    .px_2()
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .when(is_selected, |element| element.bg(accent.alpha(0.16)))
+                    .hover(|style| style.bg(theme.bg3))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _window, cx| this.apply_history(index, cx)),
+                    )
+                    .child(
+                        svg()
+                            .path("icons/search.svg")
+                            .size(px(12.))
+                            .flex_none()
+                            .text_color(theme.fg2),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .whitespace_nowrap()
+                            .text_size(px(12.))
+                            .text_color(theme.fg1)
+                            .child(query),
+                    );
+                for (flag, label) in [(entry.case_sensitive, "Aa"), (entry.is_regex, ".*")] {
+                    if flag {
+                        row = row.child(
+                            div()
+                                .flex_none()
+                                .px(px(4.))
+                                .rounded(px(3.))
+                                .bg(theme.bg3)
+                                .text_size(px(9.5))
+                                .text_color(theme.fg2)
+                                .child(label),
+                        );
+                    }
+                }
+                if let Some(scope) = &entry.scope {
+                    row = row.child(
+                        div()
+                            .flex_none()
+                            .text_size(px(10.5))
+                            .text_color(theme.fg2)
+                            .child(format!("{scope}/")),
+                    );
+                }
+                row.child(
+                    div()
+                        .id(("search-history-remove", index))
+                        .flex_none()
+                        .px(px(5.))
+                        .rounded(px(4.))
+                        .text_color(theme.fg2)
+                        .hover(|style| style.text_color(theme.fg0).bg(theme.bg2))
+                        .tooltip(Tooltip::text(
+                            i18n::t!("searchpanel.history_remove"),
+                            theme.clone(),
+                        ))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _window, cx| {
+                                cx.stop_propagation();
+                                this.forget_history(index, cx);
+                            }),
+                        )
+                        .child("×"),
+                )
+                .into_any_element()
+            })
+            .collect();
+        div()
+            .id("search-history")
+            .flex()
+            .flex_col()
+            .size_full()
+            .py(px(4.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px_3()
+                    .pb(px(4.))
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(theme.fg2)
+                            .child(i18n::t!("searchpanel.history_title")),
+                    )
+                    .child(
+                        div()
+                            .id("search-history-clear")
+                            .px(px(4.))
+                            .rounded(px(4.))
+                            .text_size(px(10.5))
+                            .text_color(theme.fg2)
+                            .cursor_pointer()
+                            .hover(|style| style.text_color(theme.fg0).bg(theme.bg3))
+                            .tooltip(Tooltip::text(
+                                i18n::t!("searchpanel.history_clear"),
+                                theme.clone(),
+                            ))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(|this, _, _window, cx| {
+                                    cx.stop_propagation();
+                                    this.clear_history(cx);
+                                }),
+                            )
+                            .child(i18n::t!("searchpanel.history_clear")),
+                    ),
+            )
+            .children(rows)
+            .into_any_element()
+    }
     /// Step the history selection (↑ / ↓ while the list is shown).
     pub(crate) fn step_history(&mut self, delta: isize, cx: &mut Context<Self>) {
         self.history.step(delta);

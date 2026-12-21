@@ -454,8 +454,8 @@ impl SearchPanel {
     }
 
     fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // A dismissed overlay must not keep scanning in the background (Phase 2 keeps the
-        // panel entity and only closes the surface; the search still stops).
+        // Leaving the tab must not keep scanning in the background: the panel entity
+        // stays (query and results are kept), the search stops.
         if let Some(cancel) = self.cancel.take() {
             cancel.store(true, Ordering::Relaxed);
         }
@@ -550,8 +550,8 @@ impl SearchPanel {
         cx.notify();
     }
 
-    /// Whether dot-directories are searched. Off by default (like ripgrep); the toolbar
-    /// toggle (Phase 4) flips it and re-runs.
+    /// Whether dot-directories are searched. Off by default (like ripgrep); the toolbar's
+    /// eye toggle flips it and re-runs.
     pub fn include_hidden(&self) -> bool {
         self.include_hidden
     }

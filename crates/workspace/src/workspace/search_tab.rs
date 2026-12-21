@@ -209,6 +209,31 @@ impl Workspace {
         self.push_toast(i18n::t!("searchpanel.no_results_to_step").into(), color, cx);
     }
 
+    /// Dev probe (`MYCODER_SEARCH_PANEL`), debug builds only: open the Search tab through
+    /// the real `Ctrl+Shift+F` path, then set the query (empty = the history view).
+    #[cfg(debug_assertions)]
+    pub(crate) fn probe_search_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(query) = std::env::var("MYCODER_SEARCH_PANEL") else {
+            return;
+        };
+        let query = match query.as_str() {
+            "1" => "fn".to_string(),
+            "history" => String::new(),
+            other => other.to_string(),
+        };
+        let seed_history = std::env::var_os("MYCODER_SEARCH_HISTORY").is_some();
+        self.open_project_search(&ProjectSearch, window, cx);
+        let Some(panel) = self.active_session().search_panel.clone() else {
+            return;
+        };
+        if seed_history {
+            panel.update(cx, |panel, cx| panel.seed_history_probe(cx));
+        }
+        if !query.is_empty() {
+            panel.update(cx, |panel, cx| panel.set_query(query, cx));
+        }
+    }
+
     pub(crate) fn on_search_panel_event(
         &mut self,
         _panel: Entity<SearchPanel>,

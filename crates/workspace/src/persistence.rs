@@ -93,6 +93,9 @@ pub struct WindowPersistence {
     /// None outside `Option<WindowPersistence>` is compatible with the old API and means "open it yourself if necessary."
     pub storage: Option<storage::Storage>,
     pub window_id: Option<String>,
+    /// `project_colors` rows already read before the UI thread was registered. `None` = read them
+    /// when the window is built (fine off the UI thread, e.g. tests).
+    pub project_colors: Option<std::collections::HashMap<(String, String), u32>>,
 }
 
 /// ID of the new window. There should be no collision across processes (time + intra-process random number).
@@ -120,6 +123,25 @@ pub fn open_default_storage() -> Option<storage::Storage> {
             eprintln!("Unable to open local DB (hot exit/window session invalid): {error:#}");
             None
         }
+    }
+}
+
+/// Split a window persistence handle into the DB, the window row id, and the project-color rows
+/// (preloaded before the UI thread was registered, or None to read them on demand).
+pub(crate) fn window_storage(
+    window_persistence: Option<WindowPersistence>,
+) -> (
+    Option<storage::Storage>,
+    Option<String>,
+    Option<std::collections::HashMap<(String, String), u32>>,
+) {
+    match window_persistence {
+        Some(WindowPersistence {
+            storage,
+            window_id,
+            project_colors,
+        }) => (storage, window_id, project_colors),
+        None => (open_default_storage(), None, None),
     }
 }
 
@@ -242,6 +264,8 @@ impl WindowSessionWriter {
     /// Detached background tasks cannot be guaranteed to complete before the process ends. Set up `closed` first,
     /// By writing the latest value last after merging with the current write at the gate, it also prevents overtaking of the old payload.
     pub(crate) fn flush_for_quit(&self, payload: String) {
+        // Must be durable before the process exits: blocking on the DB is intended (§9 exception).
+        let _blocking = storage::AllowBlockingStorage::new();
         self.closed.store(true, Ordering::SeqCst);
         lock_mailbox(&self.mailbox).take();
         let _write_guard = self
@@ -263,6 +287,9 @@ impl WindowSessionWriter {
     /// The complete payload created by Workspace (if None, the latest one in your mailbox). If I leave this place
     /// "Close the tab and immediately close the window" means that the last tab operation was not performed, and it will be restored on the next startup.
     pub(crate) fn close(&self, final_payload: Option<String>) {
+        // The last state and the closed mark must be durable before the window goes away:
+        // blocking on the DB is intended (§9 exception).
+        let _blocking = storage::AllowBlockingStorage::new();
         if self.closed.swap(true, Ordering::SeqCst) {
             return;
         }

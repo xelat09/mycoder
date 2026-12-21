@@ -639,10 +639,8 @@ impl Workspace {
         }
         // Local persistence DB (hot exit, window sessions, project colors). Share the one passed from main and
         // open our own if absent (path overridden by MYCODER_DB; startup continues even if opening fails).
-        let (storage_handle, window_id) = match window_persistence {
-            Some(WindowPersistence { storage, window_id }) => (storage, window_id),
-            None => (crate::persistence::open_default_storage(), None),
-        };
+        let (storage_handle, window_id, preloaded_colors) =
+            crate::persistence::window_storage(window_persistence);
         // Finalize project colors with `.mycoder` > DB > unused palette. Sessions (TodoPanel etc.
         // accents) are built from the color, so do this first.
         let mut colors: Vec<Hsla> = opened
@@ -650,11 +648,13 @@ impl Workspace {
             .enumerate()
             .map(|(index, (_, identity))| identity.color.unwrap_or_else(|| project_color(index)))
             .collect();
-        if let Some(storage) = &storage_handle {
-            if let Some(resolved) = resolve_project_colors(&opened, storage) {
-                colors = resolved;
-            }
-        }
+        resolve_slot_colors(
+            &opened,
+            storage_handle.as_ref(),
+            preloaded_colors.as_ref(),
+            &mut colors,
+            cx,
+        );
         let focus_handle = cx.focus_handle();
         let explorer_view = match std::env::var("MYCODER_EXPLORER_VIEW").as_deref() {
             Ok("icons") => ExplorerView::Icons,
@@ -937,6 +937,7 @@ impl Workspace {
             persistence: WorkspacePersistence {
                 session_writer: None,
                 storage: None,
+                project_colors: preloaded_colors,
             },
             window_active: true,
             visual_tick: 0,
@@ -1049,34 +1050,7 @@ impl Workspace {
         workspace.schedule_agent_registry_refresh(cx); // ACP registry refresh (in the background after 12s)
         workspace.check_crash_notice(cx); // notice about a previous crash (M13, consumes the pending marker once)
         workspace.check_update_notice(cx); // "What's new" on first launch after an update (O45, H17, once)
-        if let Some(handle) = storage_handle {
-            // Pass the same handle to the Agent panel too (thread persistence, M12-1; share one worker).
-            for (index, session) in workspace.project_sessions.sessions().enumerate() {
-                if let Some(slot) = workspace.project_sessions.projects.get(index) {
-                    let scope = slot.task_space.id.0.clone();
-                    let legacy = slot.name.to_string();
-                    session.agent_panel.update(cx, |panel, cx| {
-                        panel.set_storage_for_scope(handle.clone(), scope, &legacy, cx)
-                    });
-                } else {
-                    session
-                        .agent_panel
-                        .update(cx, |panel, cx| panel.set_storage(handle.clone(), cx));
-                }
-            }
-            workspace.persistence.session_writer =
-                window_id.map(|id| WindowSessionWriter::new(handle.clone(), id));
-            workspace.persistence.storage = Some(handle);
-            workspace.restore_task_spaces(cx);
-            if let Some(storage) = &workspace.persistence.storage {
-                for slot in &workspace.project_sessions.projects {
-                    let _ = storage.record_local_project(
-                        &slot.worktree.root().to_string_lossy(),
-                        slot.name.as_ref(),
-                    );
-                }
-            }
-        }
+        session_storage::install_db_handles(&mut workspace, storage_handle, window_id, cx);
         // When settings change, redistribute effective values to all editors and repaint (live font_size/tab_size/soft_wrap).
         // Theme follows too (hand-edited settings.json, CLI or another window all propagate via ~1.2s poll; chips/
         // selectors have already applied the theme and the name matches, so it is a no-op — no double application).

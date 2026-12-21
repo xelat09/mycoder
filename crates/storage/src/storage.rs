@@ -33,7 +33,9 @@ mod worker;
 
 pub use checkpoints::sha256_hex;
 pub use schema::*;
-pub use worker::{default_blobs_dir, default_db_path, set_ui_thread, Storage};
+pub use worker::{
+    default_blobs_dir, default_db_path, is_ui_thread, set_ui_thread, AllowBlockingStorage, Storage,
+};
 
 #[cfg(test)]
 mod tests;

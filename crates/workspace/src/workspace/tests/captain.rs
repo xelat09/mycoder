@@ -108,6 +108,7 @@ fn captain_wakes_deliver_the_unread_ledger_and_keep_the_cursor_until_the_turn_en
     let persistence = WindowPersistence {
         storage: Some(storage.clone()),
         window_id: Some("w1".to_string()),
+        project_colors: None,
     };
     let (workspace, cx) = cx.add_window_view(|_window, cx| {
         Workspace::new(vec![project.clone()], Theme::dark(), Some(persistence), cx)
@@ -280,6 +281,7 @@ fn approving_a_proposal_creates_only_the_chosen_rows_as_marked_tasks(
     let persistence = WindowPersistence {
         storage: Some(storage.clone()),
         window_id: Some("w1".to_string()),
+        project_colors: None,
     };
     let (workspace, cx) = cx.add_window_view(|_window, cx| {
         Workspace::new(vec![project.clone()], Theme::dark(), Some(persistence), cx)

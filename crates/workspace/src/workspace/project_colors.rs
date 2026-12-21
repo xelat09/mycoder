@@ -48,24 +48,19 @@ pub(crate) fn assign_free_colors(pinned: &[Option<Hsla>]) -> Vec<Hsla> {
         .collect()
 }
 
-/// Resolve colors for all opened projects when building a window and bake the decided colors into
-/// the DB (once before creating the sessions; accent colors of things like TodoPanel are initialized
-/// from the slot color, so they must be settled first). The DB is read in one batch and only rows
-/// whose values changed are written. `None` when the DB read failed (keep the tentative colors).
+/// Colors decided for the opened projects, plus the color rows that still have to be written.
+pub(crate) struct ResolvedProjectColors {
+    pub(crate) colors: Vec<Hsla>,
+    pub(crate) writes: Vec<((String, String), u32)>,
+}
+
+/// Resolve colors for all opened projects from already-loaded `project_colors` rows (once before
+/// creating the sessions; accent colors of things like TodoPanel are initialized from the slot
+/// color, so they must be settled first). Only rows whose values changed are returned as writes.
 pub(crate) fn resolve_project_colors(
     projects: &[(Rc<Worktree>, ProjectIdentity)],
-    storage: &storage::Storage,
-) -> Option<Vec<Hsla>> {
-    let stored: HashMap<(String, String), u32> = match storage.load_project_colors() {
-        Ok(rows) => rows
-            .into_iter()
-            .map(|(scope, path, color)| ((scope, path), color))
-            .collect(),
-        Err(error) => {
-            eprintln!("could not read project colors (assigning by order this time): {error:#}");
-            return None;
-        }
-    };
+    stored: &HashMap<(String, String), u32>,
+) -> ResolvedProjectColors {
     let keys: Vec<(String, String)> = projects
         .iter()
         .map(|(worktree, _)| project_color_key(worktree))
@@ -82,22 +77,84 @@ pub(crate) fn resolve_project_colors(
         })
         .collect();
     let colors = assign_free_colors(&pinned);
-    for (key, color) in keys.iter().zip(&colors) {
+    let mut writes = Vec::new();
+    for (key, color) in keys.into_iter().zip(&colors) {
         let value = theme_core::hex_from_color(*color);
-        if stored.get(key) != Some(&value) {
-            if let Err(error) = storage.set_project_color(&key.0, &key.1, value) {
-                eprintln!("could not save project color: {error:#}");
-            }
+        if stored.get(&key) != Some(&value) {
+            writes.push((key, value));
         }
     }
-    Some(colors)
+    ResolvedProjectColors { colors, writes }
+}
+
+/// Resolve the color of every opened slot and queue changed rows for writing.
+///
+/// Uses the rows preloaded before the UI thread was registered when available; otherwise reads them
+/// here (only safe off the UI thread, e.g. tests).
+pub(crate) fn resolve_slot_colors(
+    opened: &[(Rc<Worktree>, ProjectIdentity)],
+    storage: Option<&storage::Storage>,
+    preloaded: Option<&HashMap<(String, String), u32>>,
+    colors: &mut Vec<Hsla>,
+    cx: &mut Context<Workspace>,
+) {
+    let Some(storage) = storage else {
+        return;
+    };
+    let resolved = match preloaded {
+        Some(stored) => Some(resolve_project_colors(opened, stored)),
+        None => resolve_project_colors_from_db(opened, storage),
+    };
+    let Some(resolved) = resolved else {
+        return;
+    };
+    *colors = resolved.colors;
+    if resolved.writes.is_empty() {
+        return;
+    }
+    // Bake the decided colors without blocking the UI thread.
+    let storage = storage.clone();
+    cx.background_executor()
+        .spawn(async move {
+            for ((scope, path), value) in resolved.writes {
+                if let Err(error) = storage.set_project_color(&scope, &path, value) {
+                    eprintln!("could not save project color: {error:#}");
+                }
+            }
+        })
+        .detach();
+}
+
+/// Read the color rows and resolve them. For callers with no preloaded rows (tests and other
+/// non-UI contexts); window construction passes rows read before the UI thread was registered.
+pub(crate) fn resolve_project_colors_from_db(
+    projects: &[(Rc<Worktree>, ProjectIdentity)],
+    storage: &storage::Storage,
+) -> Option<ResolvedProjectColors> {
+    let stored: HashMap<(String, String), u32> = match storage.load_project_colors() {
+        Ok(rows) => rows
+            .into_iter()
+            .map(|(scope, path, color)| ((scope, path), color))
+            .collect(),
+        Err(error) => {
+            eprintln!("could not read project colors (assigning by order this time): {error:#}");
+            return None;
+        }
+    };
+    Some(resolve_project_colors(projects, &stored))
 }
 
 impl Workspace {
     /// Color baked into the DB (the next candidate from `.mycoder` when adding to the rail).
     pub(crate) fn stored_project_color(&self, worktree: &Worktree) -> Option<Hsla> {
-        let storage = self.persistence.storage.as_ref()?;
         let (scope, path) = project_color_key(worktree);
+        if let Some(colors) = &self.persistence.project_colors {
+            return colors
+                .get(&(scope, path))
+                .map(|&value| theme_core::color_from_hex(value));
+        }
+        // No preloaded rows (tests): reading is fine off the UI thread.
+        let storage = self.persistence.storage.as_ref()?;
         match storage.project_color(&scope, &path) {
             Ok(value) => value.map(theme_core::color_from_hex),
             Err(error) => {
@@ -108,15 +165,28 @@ impl Workspace {
     }
 
     /// Bake a slot's current color into the DB (manual choice or addition to the rail).
-    pub(crate) fn persist_project_color(&self, project_index: usize) {
+    pub(crate) fn persist_project_color(&mut self, project_index: usize, cx: &mut Context<Self>) {
         let (Some(storage), Some(slot)) = (
-            self.persistence.storage.as_ref(),
+            self.persistence.storage.clone(),
             self.project_sessions.projects.get(project_index),
         ) else {
             return;
         };
         let (scope, path) = project_color_key(&slot.worktree);
         let value = theme_core::hex_from_color(slot.color);
+        if let Some(colors) = &mut self.persistence.project_colors {
+            colors.insert((scope.clone(), path.clone()), value);
+        }
+        if storage::is_ui_thread() {
+            cx.background_executor()
+                .spawn(async move {
+                    if let Err(error) = storage.set_project_color(&scope, &path, value) {
+                        eprintln!("could not save project color: {error:#}");
+                    }
+                })
+                .detach();
+            return;
+        }
         if let Err(error) = storage.set_project_color(&scope, &path, value) {
             eprintln!("could not save project color: {error:#}");
         }
@@ -190,6 +260,7 @@ mod tests {
         let persistence = WindowPersistence {
             storage: Some(storage.clone()),
             window_id: None,
+            project_colors: None,
         };
         let (workspace, cx) = cx.add_window_view(|_window, cx| {
             Workspace::new(roots, Theme::dark(), Some(persistence), cx)

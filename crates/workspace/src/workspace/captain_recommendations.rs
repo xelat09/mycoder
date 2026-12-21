@@ -621,6 +621,7 @@ mod tests {
         let persistence = WindowPersistence {
             storage: Some(storage.clone()),
             window_id: Some("w1".to_string()),
+            project_colors: None,
         };
         let projects = vec![root.join("repo"), root.join("task")];
         let (workspace, cx) = cx.add_window_view(|_window, cx| {
@@ -643,7 +644,6 @@ mod tests {
         });
         (workspace, storage, repository, cx)
     }
-
     /// Deliver one approval request to a task's assignee (via the real `PermissionRequest` path).
     /// Returns (request id, answer receiver).
     fn request_permission(

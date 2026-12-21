@@ -33,6 +33,7 @@ mod attention;
 mod auto_prompt;
 mod cards;
 mod chat;
+mod chat_list;
 mod checkpoint_card;
 mod completions;
 mod composer;
@@ -51,7 +52,9 @@ mod link_menu;
 mod live;
 mod mascot;
 mod panel_core;
+mod panel_storage;
 mod panel_threads;
+mod persist;
 mod pills;
 mod recipes;
 mod search;
@@ -59,10 +62,14 @@ mod seat;
 mod session;
 mod shell;
 mod thread;
+mod thread_restore;
 mod transcript_model;
 mod transcript_select;
 mod transcript_view;
 pub mod usage;
+mod usage_baseline;
+
+pub(crate) use thread_restore::{apply_thread_details, load_thread_details, ThreadDetails};
 
 #[cfg(test)]
 mod tests;
@@ -322,6 +329,9 @@ pub struct AgentPanel {
     /// Whether the token count-up interpolation task is running (prevents duplicate starts; returns false when caught up, idle 0%).
     /// Local persistence DB (M12-1; provided by workspace at startup; None = run without persistence).
     storage: Option<storage::Storage>,
+    /// Serialized background writes for `storage` (None in tests and other non-UI contexts,
+    /// where writes stay synchronous).
+    persist_queue: Option<persist::PersistQueue>,
     /// In Fleet, the stable ID that assigns a thread/AgentRun to a TaskSpace. Separate from the display name and rail order.
     storage_scope: Option<String>,
     /// Post-turn checkpoint cards by checkpoint id (lazily loaded file rows, kept/review flags).
@@ -393,6 +403,13 @@ pub struct AgentPanel {
     chat_rows: Vec<chat::ChatRow>,
     /// Filter word for the list (full-text search over title + body).
     chat_search: String,
+    /// Last rows loaded from the DB for the chat list; filtering and sorting are in memory.
+    chat_thread_records: Vec<storage::ThreadChatRecord>,
+    chat_stored_threads: Vec<thread::StoredThreadRow>,
+    /// Full-text hits for the current chat search (loaded together with the list).
+    chat_search_hits: Vec<(String, String)>,
+    /// Generation of the latest background list load (a stale result is discarded).
+    chat_load_gen: u64,
     /// Artifacts of the currently viewed chat (newest first). Reloaded at the same boundaries as the list, not on every render.
     chat_artifacts: Vec<PathBuf>,
     /// Search within the transcript (⌘F, `search.rs`). `None` = closed.

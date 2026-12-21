@@ -1015,7 +1015,7 @@ impl Workspace {
             self.forget_session(&SessionTarget::Standalone);
         }
         // Bake the chosen color into the DB (so it stays the same on reopen and does not depend on ordering).
-        self.persist_project_color(index);
+        self.persist_project_color(index, cx);
         if adopted.is_some() {
             // Keep it in the ledger as a Task (so a restart does not misidentify it by branch name and fold it back into the integration target).
             self.make_task_space(index, cx);
@@ -1289,6 +1289,7 @@ impl Workspace {
                         .as_ref()
                         .map(|_| crate::persistence::new_window_session_id()),
                     storage,
+                    project_colors: None,
                 });
                 if let Some(persistence) = &persistence {
                     crate::persistence::install_window_close_hook(window, cx, persistence);
@@ -1307,7 +1308,6 @@ impl Workspace {
         })
         .detach();
     }
-
     /// Copy a path to the clipboard. Since nothing appears to happen, echo the copied value in a toast.
     pub(crate) fn copy_path(&mut self, path: &Path, cx: &mut Context<Self>) {
         let text = path.display().to_string();

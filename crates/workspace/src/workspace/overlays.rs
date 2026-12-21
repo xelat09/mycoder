@@ -448,63 +448,29 @@ impl Workspace {
     }
 
     pub(crate) fn open_launcher(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mut rows: Vec<OpenRow> = vec![OpenRow::OpenFolder, OpenRow::OpenFile];
-        let mut items = vec![
-            PickerItem::new(0, i18n::t!("launcher.open_folder")),
-            PickerItem::new(1, i18n::t!("launcher.open_file")),
-        ];
-
-        // Recent items (local, descending opened_at, up to LAUNCHER_RECENT_LIMIT).
-        let mut recents: Vec<(PathBuf, String, i64)> = Vec::new();
-        if let Some(storage) = self.persistence.storage.as_ref() {
-            for (path, name, at) in storage.recent_local_projects().unwrap_or_default() {
-                recents.push((PathBuf::from(path), name, at));
-            }
-        }
-        recents.sort_by_key(|a| std::cmp::Reverse(a.2));
-        recents.truncate(LAUNCHER_RECENT_LIMIT);
-
-        let registry = cx.try_global::<agent_panel::RunningRegistry>();
-        let running_dots = |root: &Path| -> Vec<Hsla> {
-            registry
-                .and_then(|registry| registry.0.get(root))
-                .map(|threads| {
-                    threads
-                        .iter()
-                        .filter(|(_, _, activity)| activity.is_signal())
-                        .map(|(_, color, _)| *color)
-                        .collect()
-                })
-                .unwrap_or_default()
+        // The Recent rows come from the DB: read them off the UI thread, then open the picker.
+        let Some(storage) = self.persistence.storage.clone() else {
+            self.show_launcher(Vec::new(), window, cx);
+            return;
         };
-
-        for (path, name, _) in recents {
-            let id = rows.len();
-            let accent = self.recent_accent(Some(&path), &path.to_string_lossy());
-            let dots = running_dots(&path);
-            items.push(
-                PickerItem::new(id, name)
-                    .with_detail(path.display().to_string())
-                    .with_match_detail()
-                    .with_accent(accent)
-                    .with_dots(dots),
-            );
-            rows.push(OpenRow::RecentLocal(path));
-        }
-
-        self.active_session_mut().picker_open_rows = rows;
-        self.open_picker(
-            PickerMode::OpenLauncher,
-            i18n::t!("launcher.placeholder"),
-            items,
-            window,
-            cx,
-        );
+        let recents = cx
+            .background_executor()
+            .spawn(async move { storage.recent_local_projects().unwrap_or_default() });
+        cx.spawn_in(window, async move |workspace, cx| {
+            let recents = recents.await;
+            let shown = workspace.update_in(cx, |workspace, window, cx| {
+                workspace.show_launcher(recents, window, cx)
+            });
+            if let Err(error) = shown {
+                eprintln!("Unable to open the launcher (window no longer exists): {error:#}");
+            }
+        })
+        .detach();
     }
 
     /// The ● color of a "Recent" row. If it is open on the rail, use that slot's color (continuous orientation); otherwise derive a stable palette color from the key
     /// (path/uri) and bake it in (unchanged on reopen; never reads the disk).
-    fn recent_accent(&self, open_root: Option<&Path>, key: &str) -> Hsla {
+    pub(crate) fn recent_accent(&self, open_root: Option<&Path>, key: &str) -> Hsla {
         if let Some(root) = open_root {
             if let Some(slot) = self
                 .project_sessions
@@ -1643,7 +1609,7 @@ pub(crate) const PALETTE_CUSTOM_AGENT_ROW: usize = 100_000;
 const PICKER_INPUT_FONT_SIZE: f32 = 13.0;
 
 /// Number of recent items shown in the "+" launcher. Since typing filters by name and path, keep a generous count.
-const LAUNCHER_RECENT_LIMIT: usize = 100;
+pub(crate) const LAUNCHER_RECENT_LIMIT: usize = 100;
 
 const FINDER_RECENT_BOOST: i32 = 10_000;
 const FINDER_IGNORED_BOOST: i32 = -10_000;

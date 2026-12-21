@@ -566,8 +566,8 @@ impl Workspace {
         };
         let panel = cx.new(|cx| AgentPanel::new_task(self.theme.clone(), cx));
         if let Some(storage) = self.persistence.storage.clone() {
-            panel.update(cx, |panel, _| {
-                panel.set_storage_for_new_pane(storage, space.0.clone())
+            panel.update(cx, |panel, cx| {
+                panel.set_storage_for_new_pane(storage, space.0.clone(), cx)
             });
         }
         cx.subscribe(&panel, Workspace::on_panel_event).detach();

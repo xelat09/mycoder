@@ -101,7 +101,7 @@ impl Workspace {
             eprintln!("Failed to save color to .mycoder: {error:#}");
         }
         self.report_settings_save(result, cx);
-        self.persist_project_color(project_index);
+        self.persist_project_color(project_index, cx);
         // The frame and caret in the search field of the terminal are also the same color (only for the terminal of that project).
         if let Some(session) = self.project_sessions.session(project_index) {
             for dock in [session.terminal_dock.clone(), session.tests_dock.clone()] {

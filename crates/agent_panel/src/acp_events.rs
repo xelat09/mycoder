@@ -108,21 +108,7 @@ impl AgentPanel {
                 if !resumed {
                     thread.usage.start_fresh();
                 } else if thread.usage.needs_stored_total() {
-                    let stored = match self
-                        .storage
-                        .as_ref()
-                        .map(|storage| storage.last_session_cost(&thread.id))
-                    {
-                        Some(Ok(total)) => total,
-                        Some(Err(error)) => {
-                            eprintln!(
-                                "Could not read the conversation's cumulative cost: {error:#}"
-                            );
-                            None
-                        }
-                        None => None,
-                    };
-                    thread.usage.resume_from(stored);
+                    usage_baseline::resume_cost_baseline(thread, self.storage.clone(), cx);
                 }
                 // The goal is agent-side conversation state. It clears for a new conversation; for a continued one the agent
                 // re-sends it (keep showing the previous value until then).

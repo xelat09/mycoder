@@ -70,9 +70,12 @@ impl AgentPanel {
     /// Receives the persistence DB. **Past chats are not restored as threads** — however many there are, startup only
     /// reads list rows; bodies (the latest 200 turns) are read when opened.
     pub fn set_storage_for_chat(&mut self, storage: storage::Storage, cx: &mut Context<Self>) {
+        if storage::is_ui_thread() {
+            self.ensure_persist_queue(&storage, cx);
+        }
         self.storage = Some(storage);
         self.storage_scope = Some(chat_core::STORAGE_SCOPE.to_string());
-        self.sweep_empty_chat_dirs();
+        self.sweep_empty_chat_dirs(cx);
         self.refresh_chat_rows(cx);
     }
 
@@ -91,92 +94,6 @@ impl AgentPanel {
             self.chat_search = query;
             self.refresh_chat_rows(cx);
         }
-    }
-
-    pub(crate) fn refresh_chat_rows(&mut self, cx: &mut Context<Self>) {
-        if !self.chat_mode {
-            return;
-        }
-        let records = self
-            .storage
-            .as_ref()
-            .and_then(|storage| storage.load_thread_chats().ok())
-            .unwrap_or_default();
-        let stored = self
-            .storage
-            .as_ref()
-            .and_then(|storage| storage.load_threads().ok())
-            .unwrap_or_default();
-        let mut rows: Vec<ChatRow> = Vec::new();
-        for (index, thread) in self.threads.iter().enumerate() {
-            let chat = thread.chat.clone().unwrap_or_default();
-            rows.push(ChatRow {
-                id: thread.id.clone(),
-                name: thread.name.clone(),
-                color: thread.color,
-                // Only **chats with a running agent** have state. An open chat that has not sent anything or was stopped has
-                // just an outline ● (the list's "n running" counts these too).
-                activity: (thread.command_tx.is_some() || thread.running)
-                    .then(|| thread.activity()),
-                active: index == self.active,
-                pinned: chat.pinned,
-                sort_at_ms: thread.last_input_at_ms.unwrap_or(thread.created_at_ms),
-                artifacts: chat
-                    .dir
-                    .as_deref()
-                    .map(|dir| chat_core::folder::list_artifacts(dir).len())
-                    .unwrap_or(0),
-                snippet: None,
-            });
-        }
-        for (id, name, color_index, project, _, _, _, _, _, created_at, last_input_at) in stored {
-            if project != chat_core::STORAGE_SCOPE || rows.iter().any(|row| row.id == id) {
-                continue;
-            }
-            let record = records.iter().find(|record| record.thread_id == id);
-            rows.push(ChatRow {
-                id,
-                name: SharedString::from(name),
-                color: thread_color(color_index.max(0) as usize),
-                activity: None,
-                active: false,
-                pinned: record.is_some_and(|record| record.pinned),
-                sort_at_ms: last_input_at.unwrap_or(created_at),
-                artifacts: record
-                    .and_then(|record| record.dir.as_deref())
-                    .map(|dir| chat_core::folder::list_artifacts(Path::new(dir)).len())
-                    .unwrap_or(0),
-                snippet: None,
-            });
-        }
-
-        let query = self.chat_search.trim().to_lowercase();
-        if !query.is_empty() {
-            let hits = self
-                .storage
-                .as_ref()
-                .and_then(|storage| {
-                    storage
-                        .search_turns(chat_core::STORAGE_SCOPE, self.chat_search.trim(), 200)
-                        .ok()
-                })
-                .unwrap_or_default();
-            rows.retain_mut(|row| {
-                let hit = hits.iter().find(|(thread_id, _)| *thread_id == row.id);
-                row.snippet = hit.map(|(_, content)| snippet_around(content, &query));
-                row.name.to_lowercase().contains(&query) || hit.is_some()
-            });
-        }
-        rows.sort_by(|left, right| {
-            right
-                .pinned
-                .cmp(&left.pinned)
-                .then(right.sort_at_ms.cmp(&left.sort_at_ms))
-        });
-        self.chat_rows = rows;
-        self.chat_artifacts = self.active_chat_artifacts();
-        cx.emit(PanelEvent::ChatRowsChanged);
-        cx.notify();
     }
 
     /// Open a new chat. **If an empty chat with nothing sent already exists, move to it** —
@@ -222,45 +139,32 @@ impl AgentPanel {
             let color_index = (0..12)
                 .find(|index| thread_color(*index) == row.color)
                 .unwrap_or(0);
-            let mut thread =
-                thread_from_storage(&storage, id, &row.name, color_index, RESTORED_TURNS, cx);
-            thread.agent = storage
-                .load_threads()
-                .unwrap_or_default()
-                .into_iter()
-                .find(|row| row.0 == id)
-                .and_then(|row| row.5)
-                .unwrap_or_else(|| "Claude Code".into())
-                .into();
-            apply_agent_sticky(&mut thread, cx);
-            thread.permission_mode = chat_start_mode(&thread.agent, cx);
+            let mut thread = Thread::empty(row.name.to_string(), color_index);
+            apply_thread_defaults(&mut thread, cx);
+            thread.id = id.to_string();
             thread.last_input_at_ms = Some(row.sort_at_ms);
             thread.name_is_custom = true; // already named, so do not overwrite with an auto-name
-            let record = storage
-                .load_thread_chats()
-                .unwrap_or_default()
-                .into_iter()
-                .find(|record| record.thread_id == id);
-            if let Some(record) = &record {
-                thread.context = record
-                    .attachments
-                    .iter()
-                    .map(|path| SharedString::from(path.clone()))
-                    .collect();
-            }
-            thread.chat = Some(ChatThreadState {
-                dir: record
-                    .as_ref()
-                    .and_then(|record| record.dir.clone())
-                    .map(PathBuf::from),
-                write_grants: record
-                    .as_ref()
-                    .map(|record| record.write_grants.iter().map(PathBuf::from).collect())
-                    .unwrap_or_default(),
-                pinned: record.is_some_and(|record| record.pinned),
-            });
             self.save_active_draft(cx);
             self.threads.push(thread);
+            // Read the body and chat state off the UI thread, then fill the tab.
+            let thread_id = id.to_string();
+            if storage::is_ui_thread() {
+                cx.spawn(async move |panel, cx| {
+                    let id = thread_id.clone();
+                    let loaded = cx
+                        .background_executor()
+                        .spawn(async move { chat_list::load_chat_thread(&storage, &id) })
+                        .await;
+                    let _ = panel.update(cx, |panel, cx| {
+                        panel.apply_loaded_chat(&thread_id, loaded, cx)
+                    });
+                })
+                .detach();
+            } else {
+                // Tests and other non-UI callers: blocking is fine.
+                let loaded = chat_list::load_chat_thread(&storage, id);
+                self.apply_loaded_chat(id, loaded, cx);
+            }
         }
         if let Some(index) = self.threads.iter().position(|thread| thread.id == id) {
             self.switch_thread(index, cx);
@@ -283,7 +187,12 @@ impl AgentPanel {
         {
             chat.pinned = pinned;
         }
-        if let Some(storage) = &self.storage {
+        if let Some(queue) = &self.persist_queue {
+            queue.send(persist::PersistJob::ChatPinned {
+                thread_id: id.to_string(),
+                pinned,
+            });
+        } else if let Some(storage) = &self.storage {
             if let Err(error) = storage.set_thread_chat_pinned(id, pinned) {
                 eprintln!("Failed to save pin: {error:#}");
             }
@@ -296,13 +205,12 @@ impl AgentPanel {
         if let Some(thread) = self.threads.iter().find(|thread| thread.id == id) {
             return thread.chat.as_ref().and_then(|chat| chat.dir.clone());
         }
-        self.storage
-            .as_ref()?
-            .load_thread_chats()
-            .ok()?
-            .into_iter()
+        // Unopened chat: the list rows are cached (see `refresh_chat_rows`), so this is safe in paint.
+        self.chat_thread_records
+            .iter()
             .find(|record| record.thread_id == id)?
             .dir
+            .clone()
             .map(PathBuf::from)
     }
 
@@ -455,6 +363,21 @@ impl AgentPanel {
             .dir
             .as_ref()
             .map(|dir| dir.to_string_lossy().to_string());
+        if let Some(queue) = &self.persist_queue {
+            queue.send(persist::PersistJob::ChatState {
+                thread_id: thread.id.clone(),
+                dir,
+                attachments,
+                grants,
+            });
+            if chat.pinned {
+                queue.send(persist::PersistJob::ChatPinned {
+                    thread_id: thread.id.clone(),
+                    pinned: true,
+                });
+            }
+            return;
+        }
         if let Err(error) =
             storage.set_thread_chat(&thread.id, dir.as_deref(), &attachments, &grants)
         {
@@ -574,10 +497,23 @@ impl AgentPanel {
 
     /// Startup cleanup: remove empty folders of chats that ended after just a conversation (keep the recorded path so
     /// it can be recreated at the same path on resume). Do not touch a folder with even one file.
-    fn sweep_empty_chat_dirs(&self) {
-        let Some(storage) = &self.storage else {
+    fn sweep_empty_chat_dirs(&self, cx: &mut Context<Self>) {
+        let Some(storage) = self.storage.clone() else {
             return;
         };
+        if storage::is_ui_thread() {
+            // Reading the rows and touching folders must not block the UI.
+            cx.background_executor()
+                .spawn(async move {
+                    for record in storage.load_thread_chats().unwrap_or_default() {
+                        if let Some(dir) = record.dir {
+                            chat_core::folder::remove_if_empty(Path::new(&dir));
+                        }
+                    }
+                })
+                .detach();
+            return;
+        }
         for record in storage.load_thread_chats().unwrap_or_default() {
             if let Some(dir) = record.dir {
                 chat_core::folder::remove_if_empty(Path::new(&dir));
@@ -969,8 +905,32 @@ impl AgentPanel {
             "Pricing comparison chart",
             "English translation of the release notes",
         ];
+        let queue = self.persist_queue.clone();
         for (index, name) in names.iter().enumerate() {
             let id = format!("probe-chat-{index}");
+            if let Some(queue) = &queue {
+                queue.send(persist::PersistJob::ThreadMeta {
+                    id: id.clone(),
+                    name: name.to_string(),
+                    color_index: (index + 1) as i64,
+                    project: chat_core::STORAGE_SCOPE.to_string(),
+                    branch: None,
+                    agent: Some("Claude Code".to_string()),
+                    model: None,
+                    tokens_used: 0,
+                    tokens_max: 200_000,
+                });
+                queue.send(persist::PersistJob::Turns {
+                    thread_id: id,
+                    turns: vec![persist::PersistTurn {
+                        entry_index: 0,
+                        role: "user".to_string(),
+                        content: name.to_string(),
+                        shell_run_id: None,
+                    }],
+                });
+                continue;
+            }
             if let Err(error) = storage.upsert_thread(
                 &id,
                 name,
@@ -987,6 +947,19 @@ impl AgentPanel {
             if let Err(error) = storage.insert_turn(&id, "user", name) {
                 eprintln!("CHAT_PROBE: could not add a turn: {error:#}");
             }
+        }
+        if let Some(queue) = &queue {
+            queue.send(persist::PersistJob::ChatPinned {
+                thread_id: "probe-chat-3".to_string(),
+                pinned: true,
+            });
+            let barrier = queue.barrier();
+            cx.spawn(async move |panel, cx| {
+                let _ = barrier.await;
+                let _ = panel.update(cx, |panel, cx| panel.refresh_chat_rows(cx));
+            })
+            .detach();
+            return;
         }
         if let Err(error) = storage.set_thread_chat_pinned("probe-chat-3", true) {
             eprintln!("CHAT_PROBE: failed to pin: {error:#}");
@@ -1069,7 +1042,7 @@ fn chat_agent_label(chosen: &str, cx: &App) -> &'static str {
 }
 
 /// Permission mode for starting a chat (chosen in Chat's input; the editor's memory is not inherited).
-pub(super) fn chat_start_mode(agent: &str, cx: &App) -> SharedString {
+pub(crate) fn chat_start_mode(agent: &str, cx: &App) -> SharedString {
     let chat = settings::get(cx).chat;
     let profile = acp_client::chat_profile(agent);
     let mut remembered = chat.permission_modes.get(profile.permission_key).cloned();

@@ -156,6 +156,12 @@ fn ui_thread() -> &'static std::sync::Mutex<Option<std::thread::ThreadId>> {
     UI_THREAD.get_or_init(|| std::sync::Mutex::new(None))
 }
 
+/// Whether the current thread is the registered UI thread (the debug guard's notion).
+/// UI code uses this to hand blocking storage work to the background executor.
+pub fn is_ui_thread() -> bool {
+    ui_thread().lock().ok().and_then(|slot| *slot) == Some(std::thread::current().id())
+}
+
 /// Register the UI thread id so debug builds can catch a blocking storage call made from it.
 ///
 /// The API blocks on the worker thread, so callers must run it on a background executor, never
@@ -166,11 +172,61 @@ pub fn set_ui_thread(thread_id: std::thread::ThreadId) {
     }
 }
 
+/// Marks a short, documented exception where blocking on storage from the UI thread is intended
+/// (window close and quit flush: the session must be durable before the process exits).
+/// Debug builds only; a no-op in release.
+pub struct AllowBlockingStorage {
+    #[cfg(debug_assertions)]
+    previous: u32,
+}
+
+impl AllowBlockingStorage {
+    pub fn new() -> Self {
+        #[cfg(debug_assertions)]
+        {
+            let previous =
+                BLOCKING_STORAGE_ALLOWED.with(|depth| depth.replace(depth.get().saturating_add(1)));
+            Self { previous }
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            Self {}
+        }
+    }
+}
+
+impl Default for AllowBlockingStorage {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for AllowBlockingStorage {
+    fn drop(&mut self) {
+        #[cfg(debug_assertions)]
+        BLOCKING_STORAGE_ALLOWED.with(|depth| depth.set(self.previous));
+    }
+}
+
+#[cfg(debug_assertions)]
+thread_local! {
+    /// Nesting depth of [`AllowBlockingStorage`] scopes on this thread.
+    static BLOCKING_STORAGE_ALLOWED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 /// Debug-only guard: a blocking call on the registered UI thread is a deadlock risk.
-/// Uses `debug_assert` only, so release builds never panic.
+/// Uses `debug_assert` only, so release builds never panic. Calls inside an
+/// [`AllowBlockingStorage`] scope are the documented exceptions.
+#[cfg(debug_assertions)]
 fn debug_assert_not_ui_thread() {
+    if BLOCKING_STORAGE_ALLOWED.with(|depth| depth.get() > 0) {
+        return;
+    }
     debug_assert!(
         ui_thread().lock().ok().and_then(|slot| *slot) != Some(std::thread::current().id()),
         "blocking storage call on the UI thread: call it from a background executor"
     );
 }
+
+#[cfg(not(debug_assertions))]
+fn debug_assert_not_ui_thread() {}

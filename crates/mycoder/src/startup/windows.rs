@@ -228,6 +228,7 @@ fn default_window_size() -> gpui::Size<gpui::Pixels> {
 pub(crate) fn open_planned_windows(
     plans: Vec<WindowPlan>,
     storage: Option<storage::Storage>,
+    project_colors: Option<std::collections::HashMap<(String, String), u32>>,
     theme: theme_core::Theme,
     on_primary: Option<Box<dyn FnOnce(gpui::WindowHandle<Workspace>, &mut App)>>,
     cx: &mut App,
@@ -248,6 +249,7 @@ pub(crate) fn open_planned_windows(
         let persistence = Some(WindowPersistence {
             window_id: storage.as_ref().and(plan.window_id.clone()),
             storage: storage.clone(),
+            project_colors: project_colors.clone(),
         });
         let build_theme = theme.clone();
         let build_sources = plan.sources;
@@ -342,14 +344,39 @@ pub(crate) fn reopen_windows(cx: &mut App) {
     let storage = cx
         .try_global::<workspace::AppStorage>()
         .and_then(|global| global.0.clone());
-    let mut plans = storage
-        .as_ref()
-        .map(restored_window_plans)
-        .unwrap_or_default();
-    if plans.is_empty() {
-        plans.push(current_directory_plan());
-    }
-    let theme = resolve_theme(cx);
-    open_planned_windows(plans, storage, theme, None, cx);
-    cx.activate(true);
+    let Some(storage) = storage else {
+        let theme = resolve_theme(cx);
+        open_planned_windows(vec![current_directory_plan()], None, None, theme, None, cx);
+        cx.activate(true);
+        return;
+    };
+    // Reading the window sessions blocks on the storage worker: do it off the UI thread.
+    cx.spawn(async move |cx| {
+        let storage_for_load = storage.clone();
+        let (plans, colors) = cx
+            .background_executor()
+            .spawn(async move {
+                let mut plans = restored_window_plans(&storage_for_load);
+                if plans.is_empty() {
+                    plans.push(current_directory_plan());
+                }
+                let colors = storage_for_load
+                    .load_project_colors()
+                    .map(|rows| {
+                        rows.into_iter()
+                            .map(|(scope, path, color)| ((scope, path), color))
+                            .collect()
+                    })
+                    .map_err(|error| eprintln!("could not read project colors: {error:#}"))
+                    .ok();
+                (plans, colors)
+            })
+            .await;
+        cx.update(|cx| {
+            let theme = resolve_theme(cx);
+            open_planned_windows(plans, Some(storage), colors, theme, None, cx);
+            cx.activate(true);
+        });
+    })
+    .detach();
 }

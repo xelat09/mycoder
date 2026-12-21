@@ -28,6 +28,7 @@ fn closed_tabs_do_not_come_back_after_restart(cx: &mut gpui::TestAppContext) {
     let persistence = WindowPersistence {
         storage: Some(storage.clone()),
         window_id: Some("w1".to_string()),
+        project_colors: None,
     };
     let (workspace, cx) = cx.add_window_view(|_window, cx| {
         Workspace::new(
@@ -197,6 +198,7 @@ fn closing_the_window_does_not_drop_the_pending_tab_save(cx: &mut gpui::TestAppC
     let persistence = WindowPersistence {
         storage: Some(storage.clone()),
         window_id: Some("w1".to_string()),
+        project_colors: None,
     };
     let (workspace, cx) = cx.add_window_view(|_window, cx| {
         Workspace::new(

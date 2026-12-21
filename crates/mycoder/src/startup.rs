@@ -266,6 +266,56 @@ fn plan_windows(
     plans
 }
 
+/// What `main` resolves before GPUI starts: the shared DB, the windows to open, and whether this
+/// is an offscreen capture.
+pub(crate) struct PreparedStartup {
+    pub(crate) storage: Option<storage::Storage>,
+    pub(crate) plans: Vec<windows::WindowPlan>,
+    pub(crate) screenshot_mode: bool,
+    /// `project_colors` rows, read once here so window construction never blocks on the DB.
+    pub(crate) project_colors: Option<std::collections::HashMap<(String, String), u32>>,
+}
+
+/// Open the local DB and plan the startup windows. Blocking storage work belongs here, before
+/// [`run_gpui`] registers the UI thread: the storage API waits on its worker thread and must never
+/// run on the UI thread (`crates/storage/src/worker.rs`).
+pub(crate) fn prepare(startup: &Instant) -> PreparedStartup {
+    // Offscreen QA does not touch the user's normal session: it neither reads nor writes window sessions.
+    let screenshot_mode =
+        cfg!(feature = "screenshot") && std::env::var_os("MYCODER_SCREENSHOT").is_some();
+    // The local DB (window sessions, hot exit, threads). One DB shared by all windows.
+    // Capture does not open the DB itself, so it does not compete with the dogfood app for the database's process-exclusive lock.
+    // However, capture isolated by `MYCODER_HOME` sees a different DB, so it may open it (allowing offscreen verification of
+    // persistence features such as Chat listing and resume).
+    let storage = if screenshot_mode && std::env::var_os("MYCODER_HOME").is_none() {
+        None
+    } else {
+        workspace::open_default_storage()
+    };
+    stage(startup, "storage_opened");
+    let plans = plan_windows(storage.as_ref(), screenshot_mode);
+    stage(startup, "projects_resolved");
+    // One bulk read, before the UI thread exists: project colors are needed while the first
+    // window is constructed, and writing them back there would block the UI thread.
+    let project_colors = storage.as_ref().and_then(|storage| {
+        storage
+            .load_project_colors()
+            .map(|rows| {
+                rows.into_iter()
+                    .map(|(scope, path, color)| ((scope, path), color))
+                    .collect()
+            })
+            .map_err(|error| eprintln!("could not read project colors: {error:#}"))
+            .ok()
+    });
+    PreparedStartup {
+        storage,
+        plans,
+        screenshot_mode,
+        project_colors,
+    }
+}
+
 /// Put settings (default → user → project) into the reactive global and start file watching.
 fn install_settings(cx: &mut App, sources: &[ProjectSource], screenshot_mode: bool) {
     // Put settings (default → user → project) into a **reactive global** and start file watching.
@@ -390,28 +440,22 @@ fn forward_open_urls(
 pub(crate) fn run_gpui(
     cx: &mut App,
     startup: Instant,
+    prepared: PreparedStartup,
     open_urls_rx: futures::channel::mpsc::UnboundedReceiver<Vec<String>>,
 ) {
     // Register the UI thread so debug builds catch blocking storage calls made from it.
+    // Startup storage work already ran in `prepare`, before this registration.
     storage::set_ui_thread(std::thread::current().id());
     stage(&startup, "app_run_entered");
     load_fonts(cx);
     stage(&startup, "fonts_loaded");
 
-    // Offscreen QA does not touch the user's normal session: it neither reads nor writes window sessions.
-    let screenshot_mode =
-        cfg!(feature = "screenshot") && std::env::var_os("MYCODER_SCREENSHOT").is_some();
-    // The local DB (window sessions, hot exit, threads). One DB shared by all windows.
-    // Capture does not open the DB itself, so it does not compete with the dogfood app for the database's process-exclusive lock.
-    // However, capture isolated by `MYCODER_HOME` sees a different DB, so it may open it (allowing offscreen verification of
-    // persistence features such as Chat listing and resume).
-    let storage = if screenshot_mode && std::env::var_os("MYCODER_HOME").is_none() {
-        None
-    } else {
-        workspace::open_default_storage()
-    };
-    stage(&startup, "storage_opened");
-    let plans = plan_windows(storage.as_ref(), screenshot_mode);
+    let PreparedStartup {
+        storage,
+        plans,
+        screenshot_mode,
+        project_colors,
+    } = prepared;
     // The main window = the last entry (most recently touched). Open it last and bring it forward; it is the target for project settings and dev probes.
     let sources = plans
         .last()
@@ -444,7 +488,14 @@ pub(crate) fn run_gpui(
 
     stage(&startup, "before_open_window");
     let on_primary = primary_window_on_open(&sources, active_project);
-    windows::open_planned_windows(plans, storage.clone(), theme, on_primary, cx);
+    windows::open_planned_windows(
+        plans,
+        storage.clone(),
+        project_colors,
+        theme,
+        on_primary,
+        cx,
+    );
     // ⌘Q / the menu's "Quit". Confirm if agents or terminals are running; otherwise quit immediately
     // (`workspace::request_quit`). Cleanup on exit (discarding hot exit, tidying window sessions) is handled by
     // `workspace::quit_now`.

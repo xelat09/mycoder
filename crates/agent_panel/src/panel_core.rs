@@ -505,6 +505,11 @@ PYEOF"#;
             chat_mode: false,
             chat_rows: Vec::new(),
             chat_search: String::new(),
+            persist_queue: None,
+            chat_thread_records: Vec::new(),
+            chat_stored_threads: Vec::new(),
+            chat_search_hits: Vec::new(),
+            chat_load_gen: 0,
             chat_artifacts: Vec::new(),
             transcript_search: None,
             preview_exists: RefCell::new(HashMap::new()),
@@ -576,153 +581,32 @@ PYEOF"#;
 
     /// An independent ACP added at the same work location. Does not restore existing panels' conversations; saves only new ones.
     /// Since the scope is shared, history after restart contains conversations from all panes.
-    pub fn set_storage_for_new_pane(&mut self, storage: storage::Storage, scope: String) {
+    pub fn set_storage_for_new_pane(
+        &mut self,
+        storage: storage::Storage,
+        scope: String,
+        cx: &mut Context<Self>,
+    ) {
+        if storage::is_ui_thread() {
+            self.ensure_persist_queue(&storage, cx);
+        }
         self.storage = Some(storage);
         self.storage_scope = Some(scope);
         self.persist_thread(self.active);
     }
 
-    pub(crate) fn set_storage_inner(
-        &mut self,
-        storage: storage::Storage,
-        scope: Option<String>,
-        legacy_project: Option<&str>,
-        cx: &mut Context<Self>,
-    ) {
-        let restored = storage
-            .load_threads()
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|row| {
-                scope.as_ref().is_none_or(|scope| {
-                    row.3 == *scope || legacy_project.is_some_and(|legacy| row.3 == legacy)
-                })
-            })
-            .collect::<Vec<_>>();
-        // Clean up remnants of demo threads that older versions seeded into new projects (2026-08-17).
-        // Only threads with the exact seed name and zero conversations are targeted; threads ever sent to or renamed are kept.
-        let (seed_leftovers, restored): (Vec<_>, Vec<_>) = restored.into_iter().partition(|row| {
-            matches!(
-                row.1.as_str(),
-                "rope design" | "tab color coding" | "gpui startup"
-            ) && storage
-                .load_recent_turns(&row.0, 1)
-                .is_ok_and(|turns| turns.is_empty())
-        });
-        for row in &seed_leftovers {
-            if let Err(error) = storage.delete_thread(&row.0) {
-                eprintln!("Failed to clean up demo threads (will retry next startup): {error:#}");
-            }
-        }
-        if !restored.is_empty() {
-            let mut threads = Vec::new();
-            for (
-                id,
-                name,
-                color_index,
-                _project,
-                _branch,
-                agent,
-                // The source of truth for selection is sticky. This is used for **display and initial-launch preference** when sticky is empty.
-                last_used_model,
-                tokens_used,
-                tokens_limit,
-                created_at_ms,
-                last_input_at_ms,
-            ) in restored
-            {
-                let mut thread = Thread::empty(name, color_index as usize);
-                thread.id = id.clone();
-                thread.created_at_ms = created_at_ms;
-                thread.last_input_at_ms = last_input_at_ms;
-                // Old DB rows (agent=NULL) cannot know the agent at save time, so use the current explicit default.
-                // New rows restore the thread's own agent and do not silently revert to Claude Code.
-                // Added agents (H1) are looked up in the current settings list (matched by id even if renamed).
-                let recorded_agent = agent
-                    .and_then(|agent| settings::agent_by_label(cx, &agent))
-                    .map(|agent| SharedString::from(agent.label().to_string()));
-                thread.agent = recorded_agent
-                    .clone()
-                    .unwrap_or_else(|| default_agent_name(cx));
-                // Restored threads also open with **that agent's sticky**. The DB's `threads.model` is
-                // a record of "what that thread used", not the source of truth for what to select next
-                // (Zed also applies default config on resume). Taking the DB value here would let
-                // stale vocabulary in old rows override sticky, falling back to the agent default every time.
-                apply_agent_sticky(&mut thread, cx);
-                // However, if sticky is **empty** (the pill was never used), use the model that row last used.
-                // The session does not start until the first send, so no advertisement has arrived; if we left it
-                // empty here, the pill would show "—" until then (a real 0.1.14 issue). Since we do not overwrite sticky,
-                // the "stale vocabulary overrides sticky" problem does not occur; a spelling absent from the advertisement
-                // is reset to the advertised current by `AgentEvent::Configs`. Old rows without a recorded agent
-                // are excluded because they might introduce another vendor's spelling.
-                if thread.model.is_empty() && recorded_agent.is_some() {
-                    if let Some(model) = last_used_model.filter(|model| !model.is_empty()) {
-                        thread.model = model.into();
-                    }
-                }
-                thread.tokens_used = tokens_used.max(0) as u32;
-                thread.tokens_shown = thread.tokens_used as f32;
-                if tokens_limit > 0 {
-                    thread.tokens_max = tokens_limit as u32;
-                }
-                let turns = storage
-                    .load_recent_turns(&id, RESTORED_TURNS)
-                    .unwrap_or_default();
-                thread.entries = turns.into_iter().map(entry_from_turn).collect();
-                thread.persisted_entries = thread.entries.len();
-                threads.push(thread);
-            }
-            // Previous agent-side session id. Key for continuing the conversation on relaunch; none means a new one.
-            let sessions = storage.load_thread_sessions().unwrap_or_default();
-            // Mark of a human-given name (do not overwrite with the agent's conversation title, O2).
-            let custom_names = storage.load_custom_named_threads().unwrap_or_default();
-            let muted = muted_thread_ids(&storage);
-            let unseen = unseen_thread_marks(&storage);
-            for thread in &mut threads {
-                if let Some((_, session_id)) = sessions.iter().find(|(id, _)| *id == thread.id) {
-                    thread.acp_session_id = Some(session_id.clone());
-                }
-                thread.name_is_custom = custom_names.contains(&thread.id);
-                thread.muted = muted.contains(&thread.id);
-                restore_unseen_mark(thread, &unseen);
-            }
-            self.threads = threads;
-            self.active = 0;
-        } else {
-            // First launch: register only metadata for the current (seed) thread (do not write mock conversation bodies).
-            for (index, thread) in self.threads.iter_mut().enumerate() {
-                thread.persisted_entries = thread.entries.len();
-                let _ = storage.upsert_thread(
-                    &thread.id,
-                    thread.name.as_ref(),
-                    index as i64,
-                    scope.as_deref().unwrap_or(""),
-                    None,
-                    Some(thread.agent.as_ref()),
-                    Some(thread.model.as_ref()),
-                    thread.tokens_used as i64,
-                    thread.tokens_max as i64,
-                );
-            }
-        }
-        self.storage = Some(storage);
-        self.storage_scope = scope;
-        if std::env::var_os("MYCODER_SCROLL_TOP").is_none() {
-            self.reset_transcript_list(true); // show the tail (latest) right after restore too
-        }
-        // Model/mode lists are needed right at startup, so connect first here (fixes 0.1.14's "pill stuck at —").
-        self.schedule_prewarm(cx);
-        cx.notify();
-    }
-
+    /// Start the serialized background write queue (UI thread only). After this, DB writes from the
+    /// panel are enqueued instead of blocking the UI thread.
     /// Append unpersisted entries to the DB and upsert thread metadata (on TurnEnded / send, M12-1).
     pub(crate) fn persist_thread(&mut self, thread_index: usize) {
         let Some(storage) = self.storage.clone() else {
             return;
         };
+        let queue = self.persist_queue.clone();
         let Some(thread) = self.threads.get_mut(thread_index) else {
             return;
         };
+        let mut queued = Vec::new();
         for index in thread.persisted_entries..thread.entries.len() {
             let (role, content) = match &thread.entries[index] {
                 Entry::User(text) => ("user", text.to_string()),
@@ -734,6 +618,19 @@ PYEOF"#;
                 Entry::Notice(text) => ("notice", text.to_string()),
                 Entry::Shell(run) => ("shell", run.stored_content()),
             };
+            if queue.is_some() {
+                let shell_run_id = match &thread.entries[index] {
+                    Entry::Shell(run) => Some(run.id),
+                    _ => None,
+                };
+                queued.push(persist::PersistTurn {
+                    entry_index: index,
+                    role: role.to_string(),
+                    content,
+                    shell_run_id,
+                });
+                continue;
+            }
             match storage.insert_turn(&thread.id, role, &content) {
                 Ok(turn_id) => {
                     thread.persisted_entries = index + 1;
@@ -746,6 +643,17 @@ PYEOF"#;
                     eprintln!("Failed to persist the turn: {error:#}");
                     return; // do not advance persisted_entries past here = retry next time
                 }
+            }
+        }
+        if let Some(queue) = queue {
+            if !queued.is_empty() {
+                // Queued writes are applied in order by one worker; the saved turn ids come back
+                // asynchronously for running `!` rows.
+                thread.persisted_entries = thread.entries.len();
+                queue.send(persist::PersistJob::Turns {
+                    thread_id: thread.id.clone(),
+                    turns: queued,
+                });
             }
         }
         self.persist_thread_meta(thread_index);
@@ -768,6 +676,20 @@ PYEOF"#;
         // Color index is a reverse lookup in the cyclic palette (0 if not found).
         let color = thread.color;
         let color_index = (0..12).find(|i| thread_color(*i) == color).unwrap_or(0) as i64;
+        if let Some(queue) = &self.persist_queue {
+            queue.send(persist::PersistJob::ThreadMeta {
+                id: thread.id.clone(),
+                name: thread.name.to_string(),
+                color_index,
+                project,
+                branch: branch.map(|branch| branch.to_string()),
+                agent: Some(thread.agent.to_string()),
+                model: Some(thread.model.to_string()),
+                tokens_used: thread.tokens_used as i64,
+                tokens_max: thread.tokens_max as i64,
+            });
+            return;
+        }
         if let Err(error) = storage.upsert_thread(
             &thread.id,
             thread.name.as_ref(),
@@ -811,14 +733,19 @@ PYEOF"#;
             session_cost_usd: spend.session_total_usd,
         };
         // Since this is append-only, do not block the UI thread on DB (R11; do not delay the end-of-turn response).
-        let storage = storage.clone();
-        cx.background_executor()
-            .spawn(async move {
-                if let Err(error) = storage.record_turn_usage(&record) {
-                    eprintln!("Could not record turn usage: {error:#}");
-                }
-            })
-            .detach();
+        if storage::is_ui_thread() {
+            let storage = storage.clone();
+            cx.background_executor()
+                .spawn(async move {
+                    if let Err(error) = storage.record_turn_usage(&record) {
+                        eprintln!("Could not record turn usage: {error:#}");
+                    }
+                })
+                .detach();
+        } else if let Err(error) = storage.record_turn_usage(&record) {
+            // Non-UI callers (tests): write now so a later read sees it.
+            eprintln!("Could not record turn usage: {error:#}");
+        }
     }
 
     /// After the first turn, if the name is still the default, ask the AI for a title from the conversation opening (#6, async).
@@ -1162,7 +1089,12 @@ PYEOF"#;
             return;
         };
         thread.muted = !thread.muted;
-        if let Some(storage) = &self.storage {
+        if let Some(queue) = &self.persist_queue {
+            queue.send(persist::PersistJob::Muted {
+                thread_id: thread.id.clone(),
+                muted: thread.muted,
+            });
+        } else if let Some(storage) = &self.storage {
             if let Err(error) = storage.set_thread_muted(&thread.id, thread.muted) {
                 eprintln!("Could not save thread mute (will revert on restart): {error:#}");
             }
@@ -1225,7 +1157,12 @@ impl AgentPanel {
             }
             thread.persisted_unseen = thread.done;
             let interrupted = thread.done.map(|reason| reason == TurnEnd::Interrupted);
-            if let Err(error) = storage.set_thread_unseen(&thread.id, interrupted) {
+            if let Some(queue) = &self.persist_queue {
+                queue.send(persist::PersistJob::Unseen {
+                    thread_id: thread.id.clone(),
+                    interrupted,
+                });
+            } else if let Err(error) = storage.set_thread_unseen(&thread.id, interrupted) {
                 eprintln!("Could not save unread marks (they will be lost on restart): {error:#}");
             }
         }

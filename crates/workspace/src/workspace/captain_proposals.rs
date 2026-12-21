@@ -2284,6 +2284,7 @@ mod tests {
         let persistence = WindowPersistence {
             storage: Some(scratch.storage.clone()),
             window_id: Some(window_id.to_string()),
+            project_colors: None,
         };
         let repo = scratch.repo.clone();
         let (workspace, cx) = cx.add_window_view(|_window, cx| {
@@ -2298,7 +2299,6 @@ mod tests {
         });
         (workspace, cx)
     }
-
     fn proposed(title: &str) -> ProposedTask {
         ProposedTask {
             title: title.to_string(),

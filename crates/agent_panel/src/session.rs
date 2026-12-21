@@ -381,6 +381,13 @@ impl AgentPanel {
         let Some(session_id) = thread.acp_session_id.as_deref() else {
             return;
         };
+        if let Some(queue) = &self.persist_queue {
+            queue.send(persist::PersistJob::Session {
+                thread_id: thread.id.clone(),
+                session_id: session_id.to_string(),
+            });
+            return;
+        }
         if let Err(error) = storage.set_thread_session(&thread.id, session_id) {
             eprintln!("Failed to persist the ACP session id: {error:#}");
         }

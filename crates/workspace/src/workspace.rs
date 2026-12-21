@@ -51,6 +51,7 @@ mod commands;
 mod control_ipc;
 mod control_transport;
 mod control_view;
+mod dev_probe_usage;
 mod dev_probes;
 mod explorer_controller;
 mod explorer_view;
@@ -71,6 +72,7 @@ mod herd_view;
 mod history_view;
 mod inbox;
 mod keymap_editing;
+mod launcher;
 mod notifications;
 mod overlays;
 mod ports;
@@ -151,6 +153,7 @@ mod quick_actions;
 mod rail_state;
 mod render;
 mod search_results;
+mod session_storage;
 mod surface;
 mod tabs;
 mod task_space;
@@ -549,6 +552,9 @@ struct WorkspacePersistence {
     /// Writer of the window session. None = this window is not persisted (offscreen capture / tests).
     session_writer: Option<WindowSessionWriter>,
     storage: Option<storage::Storage>,
+    /// `project_colors` rows preloaded before the UI thread was registered (None = read on demand,
+    /// which is only safe off the UI thread).
+    project_colors: Option<std::collections::HashMap<(String, String), u32>>,
 }
 
 pub struct Workspace {

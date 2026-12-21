@@ -123,6 +123,9 @@ pub fn request_quit(cx: &mut App) {
 /// "alive", treat other alive rows (old windows left from a command-line launch) as closed, then
 /// ask the OS to quit = the next restore uses "the set of windows at the last quit".
 pub fn quit_now(cx: &mut App) {
+    // Quitting flushes the window session and discards hot exit: blocking writes are the point,
+    // so allow them on the UI thread for this scope (§9 exception).
+    let _blocking = storage::AllowBlockingStorage::new();
     mark_quitting();
     let mut live_ids = Vec::new();
     for handle in workspace_windows(cx) {

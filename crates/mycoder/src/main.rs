@@ -146,6 +146,9 @@ fn main() {
         return;
     }
     let startup = Instant::now();
+    // Open the DB and decide the startup windows before GPUI runs: storage blocks on its worker
+    // thread, and the app callback registers the UI thread where that is forbidden.
+    let prepared = startup::prepare(&startup);
     // file:// URLs arriving via Finder/Dock "Open With" (on mac, application:openURLs:).
     // The callback only exists on Application and has no cx, so register it before run and
     // deliver it to a window via a channel (M13).
@@ -156,7 +159,7 @@ fn main() {
     });
     // The Dock icon (when no window is visible): reopen a window / restore a hidden one.
     app.on_reopen(startup::reopen_windows);
-    app.run(move |cx: &mut App| startup::run_gpui(cx, startup, open_urls_rx));
+    app.run(move |cx: &mut App| startup::run_gpui(cx, startup, prepared, open_urls_rx));
 }
 #[cfg(test)]
 mod tests {

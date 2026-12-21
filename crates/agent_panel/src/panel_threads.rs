@@ -32,8 +32,15 @@ impl AgentPanel {
         // Closing removes it from the list. Unless the ledger (threads.archived) is also cleared, the next startup restore
         // (`load_threads` opens all rows with archived = 0) would bring back the tab we meant to close.
         // × and ⌘W only passed through here and never went via `close_thread` (2026-09-11).
+        let queue = self.persist_queue.clone();
         if let (Some(storage), Some(thread)) = (self.storage.clone(), self.threads.get(index)) {
-            if let Err(error) = storage.archive_thread(&thread.id) {
+            let thread_id = thread.id.clone();
+            if let Some(queue) = &queue {
+                queue.send(persist::PersistJob::Archive {
+                    thread_id,
+                    archived: true,
+                });
+            } else if let Err(error) = storage.archive_thread(&thread_id) {
                 eprintln!(
                     "Failed to archive the thread (it will reappear next startup): {error:#}"
                 );
@@ -113,7 +120,12 @@ impl AgentPanel {
     /// Put a reopened thread back in the list (clear the ledger's archive mark). Forgetting to clear it makes the open tab
     /// get omitted from the next startup restore and silently disappear.
     pub(crate) fn unarchive(&self, thread_id: &str) {
-        if let Some(storage) = self.storage.as_ref() {
+        if let Some(queue) = &self.persist_queue {
+            queue.send(persist::PersistJob::Archive {
+                thread_id: thread_id.to_string(),
+                archived: false,
+            });
+        } else if let Some(storage) = self.storage.as_ref() {
             if let Err(error) = storage.unarchive_thread(thread_id) {
                 eprintln!(
                     "Failed to unarchive the thread (it will disappear next startup): {error:#}"
@@ -163,7 +175,9 @@ impl AgentPanel {
         let storage = self.storage.clone()?;
         self.save_active_draft(cx);
         self.unarchive(id);
-        let mut thread = thread_from_storage(&storage, id, name, color_index, turn_limit, cx);
+        let mut thread = Thread::empty(name.to_string(), color_index);
+        apply_thread_defaults(&mut thread, cx);
+        thread.id = id.to_string();
         thread.created_at_ms = created_at_ms;
         thread.last_input_at_ms = last_input_at_ms;
         self.threads.push(thread);
@@ -176,7 +190,44 @@ impl AgentPanel {
         });
         self.reset_transcript_list(true);
         cx.notify();
+        // Read the transcript and marks off the UI thread, then fill the tab.
+        if storage::is_ui_thread() {
+            let thread_id = id.to_string();
+            cx.spawn(async move |panel, cx| {
+                let id = thread_id.clone();
+                let loaded = cx
+                    .background_executor()
+                    .spawn(async move { load_thread_details(&storage, &id, turn_limit) })
+                    .await;
+                let _ = panel.update(cx, |panel, cx| {
+                    panel.apply_loaded_thread(&thread_id, loaded, cx)
+                });
+            })
+            .detach();
+        } else {
+            // Tests and other non-UI callers: blocking is fine.
+            let loaded = load_thread_details(&storage, id, turn_limit);
+            self.apply_loaded_thread(id, loaded, cx);
+        }
         Some(self.active)
+    }
+
+    /// Install the rows read by [`load_thread_details`] into the open tab.
+    fn apply_loaded_thread(
+        &mut self,
+        thread_id: &str,
+        details: ThreadDetails,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(thread) = self
+            .threads
+            .iter_mut()
+            .find(|thread| thread.id == thread_id)
+        {
+            apply_thread_details(thread, details);
+            self.reset_transcript_list(true);
+            cx.notify();
+        }
     }
 
     /// Move keyboard focus to the composer (input field). Called after tab operations to establish "in Agent" state.
@@ -349,6 +400,12 @@ impl AgentPanel {
         else {
             return;
         };
+        if let Some(queue) = &self.persist_queue {
+            queue.send(persist::PersistJob::CustomName {
+                thread_id: thread.id.clone(),
+            });
+            return;
+        }
         if let Err(error) = storage.set_thread_name_custom(&thread.id, true) {
             eprintln!(
                 "Could not save the manual thread-name mark (the agent's title may overwrite it after restart): {error:#}"

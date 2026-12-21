@@ -663,29 +663,24 @@ pub(crate) fn thread_from_storage(
     // Restored threads also open with the last selected model/thinking effort (not always reverting to fable-5/high).
     apply_thread_defaults(&mut thread, cx);
     thread.id = id.to_string();
-    let turns = storage
-        .load_recent_turns(id, turn_limit)
-        .unwrap_or_default();
-    thread.entries = turns.into_iter().map(entry_from_turn).collect();
-    thread.persisted_entries = thread.entries.len();
-    // "What was asked" is re-derived from the last user turn in `turns` on restore (no new DB column).
-    thread.last_prompt = last_prompt_from_entries(&thread.entries);
-    thread.acp_session_id = storage
-        .load_thread_sessions()
-        .unwrap_or_default()
-        .into_iter()
-        .find(|(thread_id, _)| thread_id == id)
-        .map(|(_, session_id)| session_id);
-    // Human-given names are not overwritten by the agent's title even when reopened from history (O2).
-    thread.name_is_custom = storage
-        .load_custom_named_threads()
-        .unwrap_or_default()
-        .iter()
-        .any(|thread_id| thread_id == id);
-    thread.muted = muted_thread_ids(storage).iter().any(|muted| muted == id);
-    restore_unseen_mark(&mut thread, &unseen_thread_marks(storage));
+    apply_thread_details(&mut thread, load_thread_details(storage, id, turn_limit));
     thread
 }
+
+/// Metadata row returned by `Storage::load_threads`.
+pub(crate) type StoredThreadRow = (
+    String,
+    String,
+    i64,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    i64,
+    i64,
+    i64,
+    Option<i64>,
+);
 
 /// Unseen marks (thread id and whether it ended interrupted/failed). If unreadable, start with no marks.
 pub(crate) fn unseen_thread_marks(storage: &storage::Storage) -> Vec<(String, bool)> {

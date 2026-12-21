@@ -16,5 +16,8 @@ search.workspace = true
 theme_core.workspace = true
 ui.workspace = true
 
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
 [lints]
 workspace = true

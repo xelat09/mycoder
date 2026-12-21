@@ -11,6 +11,12 @@ use std::collections::HashSet;
 /// Distinct lines shown per file before a "+N more" row collapses the rest.
 pub(crate) const MAX_LINES_PER_FILE: usize = 50;
 
+/// Preview characters drawn per match row; longer lines are windowed around the first hit.
+pub(crate) const MAX_EXCERPT: usize = 200;
+
+/// Characters of context kept before the first hit when a line is windowed.
+const EXCERPT_CONTEXT_BEFORE: usize = 40;
+
 /// One row of the results list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Row {
@@ -96,6 +102,96 @@ pub(crate) fn step_selection(rows: &[Row], from: usize, delta: isize) -> Option<
 /// First selectable row (initial selection after new results).
 pub(crate) fn first_selection(rows: &[Row]) -> Option<usize> {
     rows.iter().position(|row| row.selectable())
+}
+
+/// Keep `selected` on a selectable row after the row list changed (results, collapse or
+/// expand). Stays put when possible, else steps forward, then backward, then gives up on 0.
+pub(crate) fn clamp_selection(rows: &[Row], selected: usize) -> usize {
+    if rows.get(selected).is_some_and(|row| row.selectable()) {
+        return selected;
+    }
+    step_selection(rows, selected, 1)
+        .or_else(|| step_selection(rows, selected, -1))
+        .unwrap_or(0)
+}
+
+/// Byte index of the `index`-th char of `text` (`text.len()` past the end).
+fn char_to_byte(text: &str, index: usize) -> usize {
+    text.char_indices()
+        .nth(index)
+        .map_or(text.len(), |(byte, _)| byte)
+}
+
+/// Merge the hit ranges of one line into sorted, non-overlapping byte runs.
+fn hit_runs(hits: &[&search::Match], line_len: usize) -> Vec<(usize, usize)> {
+    let mut runs: Vec<(usize, usize)> = hits
+        .iter()
+        .map(|found| {
+            let start = found.column.min(line_len);
+            let end = (found.column + found.byte_range.len()).clamp(start, line_len);
+            (start, end)
+        })
+        .filter(|(start, end)| end > start)
+        .collect();
+    runs.sort();
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for (start, end) in runs {
+        match merged.last_mut() {
+            Some(last) if start <= last.1 => last.1 = last.1.max(end),
+            _ => merged.push((start, end)),
+        }
+    }
+    merged
+}
+
+/// The preview of one match row: at most [`MAX_EXCERPT`] chars of `line_text`, windowed
+/// around the first hit and cut at char boundaries, as (is_match, text) segments. A cut
+/// edge is marked with `…`.
+pub(crate) fn preview_segments(line_text: &str, hits: &[&search::Match]) -> Vec<(bool, String)> {
+    let runs = hit_runs(hits, line_text.len());
+    let total = line_text.chars().count();
+    let (start, end) = if total <= MAX_EXCERPT {
+        (0, total)
+    } else {
+        let first_hit = runs.first().map_or(0, |(start, _)| *start);
+        let hit_char = line_text[..first_hit].chars().count();
+        let mut start = hit_char.saturating_sub(EXCERPT_CONTEXT_BEFORE);
+        let mut end = (start + MAX_EXCERPT).min(total);
+        // Keep a full window when the hit sits near the end of the line.
+        if end == total {
+            start = end.saturating_sub(MAX_EXCERPT);
+        }
+        end = end.max(start);
+        (start, end)
+    };
+    let start_byte = char_to_byte(line_text, start);
+    let end_byte = char_to_byte(line_text, end);
+    let window = &line_text[start_byte..end_byte];
+
+    let mut segments: Vec<(bool, String)> = Vec::new();
+    if start_byte > 0 {
+        segments.push((false, "…".to_string()));
+    }
+    let mut cursor = 0;
+    for (run_start, run_end) in runs {
+        let run_start = run_start.clamp(start_byte, end_byte) - start_byte;
+        let run_end = run_end.clamp(start_byte, end_byte) - start_byte;
+        if run_end <= run_start {
+            continue;
+        }
+        if run_start > cursor {
+            segments.push((false, window[cursor..run_start].to_string()));
+        }
+        segments.push((true, window[run_start..run_end].to_string()));
+        cursor = run_end;
+    }
+    if cursor < window.len() {
+        segments.push((false, window[cursor..].to_string()));
+    }
+    if end_byte < line_text.len() {
+        segments.push((false, "…".to_string()));
+    }
+    segments
 }
 
 #[cfg(test)]
@@ -187,5 +283,130 @@ mod tests {
         assert_eq!(step_selection(&rows, 0, 1), Some(1), "skips the header");
         assert_eq!(first_selection(&rows), Some(1));
         assert_eq!(step_selection(&[], 0, 1), None);
+    }
+
+    #[test]
+    fn collapsing_a_group_moves_the_selection_off_its_hidden_rows() {
+        // Two files of two lines each: rows are header, match, match, header, match, match.
+        let results = [file(&[0, 1]), file(&[0, 1])];
+        let rows = build_rows(&results, &HashSet::new(), &HashSet::new());
+        assert_eq!(
+            clamp_selection(&rows, 2),
+            2,
+            "a visible match row stays put"
+        );
+
+        // Collapsing the first file removes its two match rows: header, header, match, match.
+        let mut collapsed = HashSet::new();
+        collapsed.insert(0);
+        let rows = build_rows(&results, &collapsed, &HashSet::new());
+        assert_eq!(
+            clamp_selection(&rows, 1),
+            2,
+            "steps forward onto a match row"
+        );
+
+        // With every group collapsed nothing is selectable: fall back to the top.
+        let all: HashSet<usize> = (0..results.len()).collect();
+        let rows = build_rows(&results, &all, &HashSet::new());
+        assert_eq!(clamp_selection(&rows, 3), 0);
+    }
+
+    /// Concatenated segment text, for excerpt assertions.
+    fn joined(segments: &[(bool, String)]) -> String {
+        segments.iter().map(|(_, text)| text.as_str()).collect()
+    }
+
+    fn hit_at(column: usize, len: usize) -> Match {
+        Match {
+            line: 0,
+            column,
+            byte_range: 0..len,
+            line_text: String::new(),
+            line_text_offset: 0,
+        }
+    }
+
+    #[test]
+    fn short_lines_keep_every_hit() {
+        let line = "aaa bbb ccc";
+        let (a, b) = (hit_at(0, 3), hit_at(4, 3));
+        let segments = preview_segments(line, &[&a, &b]);
+        assert_eq!(
+            segments,
+            vec![
+                (true, "aaa".to_string()),
+                (false, " ".to_string()),
+                (true, "bbb".to_string()),
+                (false, " ccc".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn long_lines_are_windowed_around_the_first_hit() {
+        let line = "x".repeat(500);
+        let found = hit_at(400, 5);
+        let segments = preview_segments(&line, &[&found]);
+        // 360..560 clamped to the line, then shifted back to keep a full window: 300..500.
+        assert_eq!(
+            segments.first(),
+            Some(&(false, "…".to_string())),
+            "cut head"
+        );
+        assert_eq!(segments.last().map(|(is_match, _)| *is_match), Some(false));
+        assert_eq!(joined(&segments).chars().count(), MAX_EXCERPT + 1);
+        assert_eq!(
+            segments
+                .iter()
+                .filter(|(is_match, _)| *is_match)
+                .map(|(_, text)| text.as_str())
+                .collect::<String>(),
+            "xxxxx",
+            "the hit is inside the window"
+        );
+    }
+
+    #[test]
+    fn long_lines_cut_at_char_boundaries() {
+        // Multibyte line, hit near the end: cutting at a byte offset would panic.
+        let line = "あ".repeat(400);
+        let found = hit_at(380 * 3, 3);
+        let segments = preview_segments(&line, &[&found]);
+        assert_eq!(segments.first(), Some(&(false, "…".to_string())));
+        assert_eq!(joined(&segments).chars().count(), MAX_EXCERPT + 1);
+        assert!(
+            segments.iter().any(|(is_match, _)| *is_match),
+            "the hit survives the window"
+        );
+    }
+
+    #[test]
+    fn a_hit_near_the_start_keeps_the_head() {
+        let line = "y".repeat(500);
+        let found = hit_at(10, 4);
+        let segments = preview_segments(&line, &[&found]);
+        assert_eq!(segments.first().map(|(is_match, _)| *is_match), Some(false));
+        assert_ne!(
+            segments.first(),
+            Some(&(false, "…".to_string())),
+            "no head cut"
+        );
+        assert_eq!(segments.last(), Some(&(false, "…".to_string())), "cut tail");
+    }
+
+    #[test]
+    fn overlapping_hits_merge_into_one_run() {
+        let line = "abcdef";
+        let (a, b) = (hit_at(1, 3), hit_at(3, 2));
+        let segments = preview_segments(line, &[&a, &b]);
+        assert_eq!(
+            segments,
+            vec![
+                (false, "a".to_string()),
+                (true, "bcde".to_string()),
+                (false, "f".to_string()),
+            ]
+        );
     }
 }

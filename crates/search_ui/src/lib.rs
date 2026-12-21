@@ -24,7 +24,7 @@ mod rows;
 mod stream;
 mod view;
 
-pub(crate) use rows::{Row, MAX_LINES_PER_FILE};
+pub(crate) use rows::{preview_segments, Row};
 
 /// Keep typing responsive: coalesce a burst of keystrokes into one search.
 pub(crate) const SEARCH_DEBOUNCE: Duration = Duration::from_millis(150);
@@ -164,6 +164,7 @@ impl SearchPanel {
         panel.query = query;
         panel.case_sensitive = true;
         panel.results = results;
+        panel.rebuild_rows(cx);
         panel
     }
 
@@ -227,15 +228,7 @@ impl SearchPanel {
     /// selection onto a match row (scrolls it into view).
     fn rebuild_rows(&mut self, cx: &mut Context<Self>) {
         self.rows = rows::build_rows(&self.results, &self.collapsed, &self.expanded);
-        if !self
-            .rows
-            .get(self.selected)
-            .is_some_and(|row| row.selectable())
-        {
-            self.selected = rows::step_selection(&self.rows, self.selected, 1)
-                .or_else(|| rows::step_selection(&self.rows, self.selected, -1))
-                .unwrap_or(0);
-        }
+        self.selected = rows::clamp_selection(&self.rows, self.selected);
         self.list_scroll
             .scroll_to_item(self.selected, gpui::ScrollStrategy::Nearest);
         cx.notify();
@@ -443,27 +436,4 @@ fn scope_label(root: &Path, scope: Option<&Path>) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn scope_label_is_relative_to_the_project() {
-        let root = Path::new("/p");
-        assert_eq!(
-            scope_label(root, Some(Path::new("/p/src/ui"))),
-            Some("src/ui/".to_string())
-        );
-        assert_eq!(scope_label(root, None), None);
-    }
-
-    #[test]
-    fn total_and_flat_indices_follow_file_order() {
-        let results = [2usize, 0, 3];
-        let flat: Vec<_> = results
-            .iter()
-            .enumerate()
-            .flat_map(|(file, count)| (0..*count).map(move |item| (file, item)))
-            .collect();
-        assert_eq!(flat, vec![(0, 0), (0, 1), (2, 0), (2, 1), (2, 2)]);
-    }
-}
+mod tests;

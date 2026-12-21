@@ -3,12 +3,12 @@
 //! fills the tab body (no backdrop, no floating card); state and the search lifecycle live
 //! in `lib.rs` and `stream.rs`, the row model in `rows.rs`.
 
-use crate::{scope_label, Row, SearchPanel, MAX_LINES_PER_FILE};
+use crate::{preview_segments, scope_label, Row, SearchPanel};
 use editor_view::{
     Backspace, Cancel, InsertNewline, MoveDown, MoveUp, Newline, Outdent, Paste, TabIndent,
 };
 use gpui::{
-    div, prelude::*, px, Context, FontWeight, IntoElement, MouseButton, Render, SharedString,
+    div, prelude::*, px, Context, FontWeight, IntoElement, MouseButton, Render, Role, SharedString,
     Window,
 };
 use std::ops::Range;
@@ -97,6 +97,8 @@ impl Render for SearchPanel {
         let focus = self.focus.clone();
         div()
             .id("search-tab")
+            .role(Role::Region)
+            .aria_label(i18n::t!("searchpanel.tab_title"))
             .relative()
             .size_full()
             .flex()
@@ -223,6 +225,8 @@ impl Render for SearchPanel {
                     .child(
                         div()
                             .id("search-query")
+                            .role(Role::SearchInput)
+                            .aria_label(i18n::t!("searchpanel.tab_title"))
                             .relative()
                             .flex()
                             .items_center()
@@ -300,6 +304,8 @@ impl Render for SearchPanel {
             .child(
                 div()
                     .id("search-results-area")
+                    .role(Role::ListBox)
+                    .aria_label(i18n::t!("searchpanel.tab_title"))
                     .flex_1()
                     .min_h_0()
                     .relative()
@@ -422,10 +428,13 @@ impl SearchPanel {
                     return div().into_any_element();
                 };
                 let line_text = first.line_text.trim_end();
-                let runs = hit_runs(anchors.iter().copied(), line_text.len());
+                let segments = preview_segments(line_text, &anchors);
                 let selected = index == self.selected;
                 let mut row = div()
                     .id(("search-hit", index))
+                    .role(Role::ListBoxOption)
+                    .aria_label(SharedString::from(line_text.to_string()))
+                    .aria_selected(selected)
                     .flex()
                     .items_center()
                     .gap(px(8.))
@@ -453,14 +462,14 @@ impl SearchPanel {
                             .text_size(px(12.))
                             .text_color(theme.fg1),
                     );
-                for (is_match, text) in line_segments(line_text, &runs) {
+                for (is_match, text) in segments {
                     let segment = if is_match {
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(accent)
-                            .child(SharedString::from(text.to_string()))
+                            .child(SharedString::from(text))
                     } else {
-                        div().child(SharedString::from(text.to_string()))
+                        div().child(SharedString::from(text))
                     };
                     row = row.child(segment);
                 }
@@ -495,52 +504,10 @@ impl SearchPanel {
                     )
                     .child(SharedString::from(i18n::t!(
                         "searchpanel.more_in_file",
-                        "n" => hidden,
-                        "cap" => MAX_LINES_PER_FILE
+                        "n" => hidden
                     )))
                     .into_any_element()
             }
         }
     }
-}
-
-/// Merge the (clipped) hit ranges of one line into sorted, non-overlapping runs.
-fn hit_runs<'a>(
-    hits: impl Iterator<Item = &'a search::Match> + 'a,
-    excerpt_len: usize,
-) -> Vec<(usize, usize)> {
-    let mut runs: Vec<(usize, usize)> = hits
-        .map(|found| {
-            let start = found.column.min(excerpt_len);
-            let end = (found.column + found.byte_range.len()).clamp(start, excerpt_len);
-            (start, end)
-        })
-        .filter(|(start, end)| end > start)
-        .collect();
-    runs.sort();
-    let mut merged: Vec<(usize, usize)> = Vec::new();
-    for (start, end) in runs {
-        match merged.last_mut() {
-            Some(last) if start <= last.1 => last.1 = last.1.max(end),
-            _ => merged.push((start, end)),
-        }
-    }
-    merged
-}
-
-/// Split `line_text` into (is_match, text) segments along the merged hit runs.
-fn line_segments<'a>(line_text: &'a str, runs: &[(usize, usize)]) -> Vec<(bool, &'a str)> {
-    let mut segments = Vec::new();
-    let mut cursor = 0;
-    for (start, end) in runs {
-        if *start > cursor {
-            segments.push((false, &line_text[cursor..*start]));
-        }
-        segments.push((true, &line_text[*start..*end]));
-        cursor = *end;
-    }
-    if cursor < line_text.len() {
-        segments.push((false, &line_text[cursor..]));
-    }
-    segments
 }

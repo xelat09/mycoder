@@ -1,4 +1,4 @@
-//! markdown — a shared parser that reduces CommonMark (+ part of GFM) to a GPUI-independent **block model** ([model] layer).
+//! markdown — a shared parser that reduces CommonMark (+ part of GFM) to a GPUI-independent **block model** (model layer).
 //!
 //! Two consumers. Rendering (into GPUI elements) is each view's job; keep this parser theme-independent and GPUI-independent
 //! (the layer where unit tests run fastest):
@@ -7,13 +7,13 @@
 //!
 //! The parser borrows permissive **pulldown-cmark** (MIT, CommonMark+GFM). It does not include code from Zed's `markdown`
 //! crate and is implemented independently from the CommonMark spec and pulldown-cmark's public API.
-//! （DECISIONS §5）。
+//! (DECISIONS §5).
 //!
 //! v1 scope: headings / paragraphs / bullet, numbered and task lists (nesting preserved) / fenced code /
 //! rules / images (as blocks) / GFM tables / inline (**strong**, *emphasis*, ~~strike~~, `code`, links).
 //! Quote decoration comes later.
 
-use std::ops::Range;
+use std::{iter, mem, ops::Range};
 
 /// Inline decoration kinds (concrete colors are applied from the theme by the renderer; the parser stays theme-independent).
 ///
@@ -103,7 +103,7 @@ pub enum Block {
     },
 }
 
-/// Kind of the leaf block currently being assembled (what `buffer` will become).
+/// Kind of the leaf block currently being assembled (what `text`/`spans` will become).
 #[derive(Clone, Copy)]
 enum Pending {
     Paragraph,
@@ -123,17 +123,14 @@ struct TableState {
     rows: Vec<Vec<TableCell>>,
     /// Line being assembled (used as a header row inside TableHead).
     row: Vec<TableCell>,
-    in_head: bool,
 }
 
 /// Parse markdown into a sequence of Blocks (GPUI-independent, so unit-testable).
 pub fn parse(source: &str) -> Vec<Block> {
     use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
-    let mut options = Options::empty();
-    options.insert(Options::ENABLE_STRIKETHROUGH);
-    options.insert(Options::ENABLE_TASKLISTS);
-    options.insert(Options::ENABLE_TABLES);
+    let options =
+        Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
 
     let mut blocks: Vec<Block> = Vec::new();
     // Leaf block currently being assembled.
@@ -142,11 +139,11 @@ pub fn parse(source: &str) -> Vec<Block> {
     let mut pending: Option<Pending> = None;
     // Open inline decorations (kind and start byte). Closed ones become confirmed Spans.
     let mut inline: Vec<(SpanKind, usize)> = Vec::new();
-    // List nesting (push on Start(List), pop on End(List)).
+    // List nesting (innermost last).
     let mut lists: Vec<ListLevel> = Vec::new();
     // Current item's marker (decided on Start(Item), overwritten by TaskListMarker).
     let mut item_marker = ListMarker::Bullet;
-    // Language and text inside a code block (Some = inside a code block).
+    // Code block being collected: (language, body).
     let mut code: Option<(Option<String>, String)> = None;
     // While collecting an image (Some = inside `![alt](url)`). Divert body events into alt.
     let mut image: Option<(String, String)> = None;
@@ -155,19 +152,19 @@ pub fn parse(source: &str) -> Vec<Block> {
     // GFM table being assembled (while Some, text/spans are reused per cell).
     let mut table: Option<TableState> = None;
 
-    // Confirm `buffer` with the pending kind and push it into blocks (drop empty text).
+    // Push the pending text/spans into blocks as their pending kind (drop empty text).
     let flush = |blocks: &mut Vec<Block>,
                  text: &mut String,
                  spans: &mut Vec<Span>,
                  pending: &mut Option<Pending>| {
-        let taken = std::mem::take(text);
-        let taken_spans = std::mem::take(spans);
+        let mut taken = mem::take(text);
+        let taken_spans = mem::take(spans);
         let kind = pending.take();
-        let trimmed = taken.trim_end();
-        if trimmed.is_empty() {
+        let trimmed_length = taken.trim_end().len();
+        taken.truncate(trimmed_length);
+        if taken.is_empty() {
             return;
         }
-        let taken = trimmed.to_string();
         match kind {
             Some(Pending::Heading(level)) => blocks.push(Block::Heading {
                 level,
@@ -188,6 +185,13 @@ pub fn parse(source: &str) -> Vec<Block> {
     };
 
     let in_item = |pending: &Option<Pending>| matches!(pending, Some(Pending::Item { .. }));
+
+    // The pending item's marker is decided after Start(Item) (ordered number) or by TaskListMarker, so sync it back.
+    let sync_item_marker = |pending: &mut Option<Pending>, item_marker: ListMarker| {
+        if let Some(Pending::Item { marker, .. }) = pending {
+            *marker = item_marker;
+        }
+    };
 
     for event in Parser::new_ext(source, options) {
         match event {
@@ -243,16 +247,12 @@ pub fn parse(source: &str) -> Vec<Block> {
             }
             Event::End(TagEnd::Item) => {
                 // The marker may have been switched to Task, so update pending before confirming.
-                if let Some(Pending::Item { marker, .. }) = &mut pending {
-                    *marker = item_marker;
-                }
+                sync_item_marker(&mut pending, item_marker);
                 flush(&mut blocks, &mut text, &mut spans, &mut pending);
             }
             Event::TaskListMarker(checked) => {
                 item_marker = ListMarker::Task(checked);
-                if let Some(Pending::Item { marker, .. }) = &mut pending {
-                    *marker = item_marker;
-                }
+                sync_item_marker(&mut pending, item_marker);
             }
             Event::Start(Tag::CodeBlock(kind)) => {
                 flush(&mut blocks, &mut text, &mut spans, &mut pending);
@@ -267,8 +267,10 @@ pub fn parse(source: &str) -> Vec<Block> {
                 code = Some((lang, String::new()));
             }
             Event::End(TagEnd::CodeBlock) => {
-                if let Some((lang, body)) = code.take() {
-                    let body = body.strip_suffix('\n').map(str::to_string).unwrap_or(body);
+                if let Some((lang, mut body)) = code.take() {
+                    if body.ends_with('\n') {
+                        body.pop();
+                    }
                     blocks.push(Block::Code { lang, text: body });
                 }
             }
@@ -342,7 +344,6 @@ pub fn parse(source: &str) -> Vec<Block> {
                     head: Vec::new(),
                     rows: Vec::new(),
                     row: Vec::new(),
-                    in_head: false,
                 });
             }
             Event::End(TagEnd::Table) => {
@@ -356,21 +357,15 @@ pub fn parse(source: &str) -> Vec<Block> {
                     }
                 }
             }
-            Event::Start(Tag::TableHead) => {
-                if let Some(state) = &mut table {
-                    state.in_head = true;
-                }
-            }
             // TableHead has TableCells directly, with no TableRow between them (pulldown-cmark's order).
             Event::End(TagEnd::TableHead) => {
                 if let Some(state) = &mut table {
-                    state.head = std::mem::take(&mut state.row);
-                    state.in_head = false;
+                    state.head = mem::take(&mut state.row);
                 }
             }
             Event::End(TagEnd::TableRow) => {
                 if let Some(state) = &mut table {
-                    let row = std::mem::take(&mut state.row);
+                    let row = mem::take(&mut state.row);
                     state.rows.push(row);
                 }
             }
@@ -390,11 +385,13 @@ pub fn parse(source: &str) -> Vec<Block> {
                     alt.push_str(&chunk);
                 } else if let Some((_, body)) = &mut code {
                     body.push_str(&chunk);
-                } else if strip_leading && text.is_empty() {
-                    text.push_str(chunk.trim_start());
-                    strip_leading = false;
                 } else {
-                    text.push_str(&chunk);
+                    let chunk: &str = if strip_leading && text.is_empty() {
+                        chunk.trim_start()
+                    } else {
+                        &chunk
+                    };
+                    text.push_str(chunk);
                     strip_leading = false;
                 }
             }
@@ -434,8 +431,8 @@ pub fn parse(source: &str) -> Vec<Block> {
 /// Confirm a cell's text/spans buffer into a TableCell. Trim trailing whitespace and clamp spans to the new length
 /// so no out-of-range span (= renderer layout_line abort) can survive.
 fn finish_table_cell(text: &mut String, spans: &mut Vec<Span>) -> TableCell {
-    let mut cell_text = std::mem::take(text);
-    let taken_spans = std::mem::take(spans);
+    let mut cell_text = mem::take(text);
+    let taken_spans = mem::take(spans);
     let trimmed_length = cell_text.trim_end().len();
     cell_text.truncate(trimmed_length);
     let spans = taken_spans
@@ -583,7 +580,7 @@ pub fn table_columns(head: &[TableCell], rows: &[Vec<TableCell>]) -> Vec<TableCo
         .fold(head.len(), usize::max)
         .max(1);
     let mut widths = vec![0.0f32; columns];
-    for row in std::iter::once(head).chain(rows.iter().map(Vec::as_slice)) {
+    for row in iter::once(head).chain(rows.iter().map(Vec::as_slice)) {
         for (index, cell) in row.iter().enumerate() {
             widths[index] = widths[index].max(display_width(&cell.text));
         }
@@ -601,19 +598,19 @@ pub fn table_columns(head: &[TableCell], rows: &[Vec<TableCell>]) -> Vec<TableCo
         .collect()
 }
 
-/// Close the innermost open inline decoration of a matching kind to confirm a Span (assumes proper nesting).
-/// Close an open inline decoration. `kind` is used **only to match types**; what is actually pushed is the value
-/// recorded when it opened (so a `Link`'s destination is not lost).
+/// Close the innermost open inline decoration of a matching kind, confirming it as a Span (assumes proper nesting).
+/// `kind` is used **only to match types**; what is actually pushed is the value recorded when it opened
+/// (so a `Link`'s destination is not lost).
 fn close_span(
     inline: &mut Vec<(SpanKind, usize)>,
     spans: &mut Vec<Span>,
     kind: SpanKind,
     end: usize,
 ) {
-    let wanted = std::mem::discriminant(&kind);
+    let wanted = mem::discriminant(&kind);
     if let Some(position) = inline
         .iter()
-        .rposition(|(open_kind, _)| std::mem::discriminant(open_kind) == wanted)
+        .rposition(|(open_kind, _)| mem::discriminant(open_kind) == wanted)
     {
         let (open_kind, start) = inline.remove(position);
         if start < end {

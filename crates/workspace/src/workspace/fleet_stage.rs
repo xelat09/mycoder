@@ -501,7 +501,7 @@ impl Workspace {
         // Bridge (integration): Captain is "the thread living in main", so seat it at the head of the thread tabs with ⚑.
         // If no Captain is appointed, that same spot becomes the appointment entry (click shows the appointment panel in the conversation pane).
         let bridge = self.is_bridge(session_index);
-        let captain_agent = settings::get(cx).captain_agent.clone();
+        let captain_agent = settings::get(cx).captain_agent;
         let appointing = bridge && self.chrome.captain_appointing && captain_agent.is_none();
         if bridge {
             let main_panel = session.fleet_agents[0].clone();
@@ -1385,8 +1385,7 @@ impl Workspace {
                                     panel.update(cx, |panel, cx| panel.respond_permission(thread, option, cx));
                                     this.transition_task_space(index, TaskPhase::Working, "permission_resolved", None, cx);
                                 } else if let Some((panel, thread)) = this.question_only_thread(index, cx) {
-                                    this.project_sessions.projects[index].session.agent_panel = panel.clone();
-                                    panel.update(cx, |panel, cx| panel.focus_thread(thread, cx));
+                                    this.open_question_thread(index, panel, thread, cx);
                                 }
                             },
                             _ => this.review_task_for_merge(space, cx),

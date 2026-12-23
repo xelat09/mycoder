@@ -2,7 +2,8 @@
 //! turn rows, and thread deletion.
 
 use anyhow::{Context as _, Result};
-use redb::{ReadableDatabase as _, ReadableTable as _};
+use redb::{ReadableDatabase as _, ReadableTable};
+use std::collections::HashMap;
 use std::ops::Bound;
 
 use crate::schema::{
@@ -10,7 +11,9 @@ use crate::schema::{
     THREAD_CUSTOM_NAMES, THREAD_MUTES, THREAD_PAST_SESSIONS, THREAD_SESSIONS, THREAD_UNSEEN, TURNS,
     TURNS_BY_THREAD,
 };
-use crate::util::{de, dedupe_preserving_order, json, key2_num, next_id, prefix_upper, unix_ms};
+use crate::util::{
+    de, dedupe_preserving_order, json, keep_max, key2_num, next_id, prefix_upper, unix_ms,
+};
 use crate::worker::Storage;
 
 impl Storage {
@@ -143,14 +146,14 @@ impl Storage {
                 let mut past = txn
                     .open_table(THREAD_PAST_SESSIONS)
                     .context("thread_past_sessions table")?;
-                // Archive a differing previous id (INSERT OR IGNORE kept the first archive per session id).
+                // Archive a differing previous id.
                 let previous = current
                     .get(thread_id.as_str())
                     .context("failed to read thread_sessions")?
                     .map(|old| old.value().to_string());
                 if let Some(old) = previous {
-                    if old != acp_session && past.get(old.as_str())?.is_none() {
-                        past.insert(old.as_str(), thread_id.as_str())?;
+                    if old != acp_session {
+                        archive_past_session(&mut past, &old, &thread_id)?;
                     }
                 }
                 current
@@ -182,9 +185,7 @@ impl Storage {
                     .context("failed to delete thread_sessions")?
                     .map(|old| old.value().to_string());
                 if let Some(old) = previous {
-                    if past.get(old.as_str())?.is_none() {
-                        past.insert(old.as_str(), thread_id.as_str())?;
-                    }
+                    archive_past_session(&mut past, &old, &thread_id)?;
                 }
             }
             txn.commit().context("thread_sessions commit")
@@ -392,12 +393,7 @@ impl Storage {
             let txn = db.begin_write().context("thread_chats write")?;
             {
                 let mut table = txn.open_table(THREAD_CHATS).context("thread_chats table")?;
-                let mut row: ThreadChatRow = table
-                    .get(thread_id.as_str())
-                    .context("failed to read thread_chats")?
-                    .map(|value| de(value.value()))
-                    .transpose()?
-                    .unwrap_or_default();
+                let mut row = thread_chat_row(&table, &thread_id)?;
                 // ON CONFLICT updates dir + updated_at only (pinned survives).
                 row.dir = dir;
                 row.updated_at = unix_ms();
@@ -419,12 +415,7 @@ impl Storage {
             let txn = db.begin_write().context("thread_chats write")?;
             {
                 let mut table = txn.open_table(THREAD_CHATS).context("thread_chats table")?;
-                let mut row: ThreadChatRow = table
-                    .get(thread_id.as_str())
-                    .context("failed to read thread_chats")?
-                    .map(|value| de(value.value()))
-                    .transpose()?
-                    .unwrap_or_default();
+                let mut row = thread_chat_row(&table, &thread_id)?;
                 // ON CONFLICT updates pinned + updated_at only (dir and paths survive).
                 row.pinned = pinned;
                 row.updated_at = unix_ms();
@@ -478,12 +469,7 @@ impl Storage {
                     .range(range)
                     .context("failed to scan turns index")?
                     .filter_map(|row| row.ok())
-                    .map(|(key, _)| {
-                        let mut turn_id = [0u8; 8];
-                        let bytes = key.value();
-                        turn_id.copy_from_slice(&bytes[bytes.len() - 8..]);
-                        u64::from_be_bytes(turn_id)
-                    })
+                    .map(|(key, _)| turn_id_from_key(key.value()))
                     .collect();
                 for turn_id in turn_ids {
                     index
@@ -543,7 +529,7 @@ impl Storage {
 
     /// Metadata for all threads (updated_at descending).
     /// Returns (id, name, color_index, project, branch, agent, model, tokens_used, tokens_limit,
-    ///          created_at, last_input_at)。
+    ///          created_at, last_input_at).
     /// last_input_at = time of the last user turn (unix ms, `None` if none). Derived from turns without
     /// changing the schema (for showing when it started and when the user last typed, M14).
     #[allow(clippy::type_complexity)]
@@ -654,10 +640,9 @@ impl Storage {
                     break;
                 }
                 let (key, _) = row.context("failed to get turns row")?;
-                let mut turn_id = [0u8; 8];
-                turn_id.copy_from_slice(&key.value()[key.value().len() - 8..]);
+                let turn_id = turn_id_from_key(key.value());
                 let turn = turns
-                    .get(u64::from_be_bytes(turn_id))
+                    .get(turn_id)
                     .context("failed to read turns")?
                     .context("turn index points at a missing turn")?;
                 let turn: TurnRow = de(turn.value())?;
@@ -719,18 +704,47 @@ pub(crate) fn thread_rows(txn: &redb::ReadTransaction) -> Result<Vec<(String, Th
 /// Time of the last user turn per thread id (the SQL `(SELECT MAX(created_at) … role = 'user')`).
 pub(crate) fn last_user_input_by_thread(
     txn: &redb::ReadTransaction,
-) -> Result<std::collections::HashMap<String, i64>> {
+) -> Result<HashMap<String, i64>> {
     let turns = txn.open_table(TURNS).context("turns table")?;
-    let mut last_input: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    let mut last_input: HashMap<String, i64> = HashMap::new();
     for row in turns.iter().context("failed to read turns")? {
         let (_, value) = row.context("failed to get turns row")?;
         let turn: TurnRow = de(value.value())?;
         if turn.role == "user" {
-            last_input
-                .entry(turn.thread_id)
-                .and_modify(|latest| *latest = (*latest).max(turn.created_at))
-                .or_insert(turn.created_at);
+            keep_max(&mut last_input, turn.thread_id, turn.created_at);
         }
     }
     Ok(last_input)
+}
+
+/// Turn id from a `turns_by_thread` key (`thread id \0 u64be(turn id)`).
+fn turn_id_from_key(key: &[u8]) -> u64 {
+    let mut turn_id = [0u8; 8];
+    turn_id.copy_from_slice(&key[key.len() - 8..]);
+    u64::from_be_bytes(turn_id)
+}
+
+/// Keep `session` as a past conversation of `thread_id` (the first archive of a session id wins).
+fn archive_past_session(
+    past: &mut redb::Table<'_, &'static str, &'static str>,
+    session: &str,
+    thread_id: &str,
+) -> Result<()> {
+    if past.get(session)?.is_none() {
+        past.insert(session, thread_id)?;
+    }
+    Ok(())
+}
+
+/// Chat extras of one thread, or the default row when it has none yet.
+fn thread_chat_row(
+    table: &impl ReadableTable<&'static str, &'static str>,
+    thread_id: &str,
+) -> Result<ThreadChatRow> {
+    Ok(table
+        .get(thread_id)
+        .context("failed to read thread_chats")?
+        .map(|value| de(value.value()))
+        .transpose()?
+        .unwrap_or_default())
 }

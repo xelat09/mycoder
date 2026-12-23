@@ -82,7 +82,7 @@ fn explorer_cmd_z_undoes_file_operations_only_with_explorer_focus(cx: &mut gpui:
     name_it(
         &workspace,
         NamingKind::NewFile,
-        canonical_root.clone(),
+        canonical_root,
         true,
         "c.txt",
         cx,

@@ -58,19 +58,16 @@ max_lines = 813
 
 [[rules]]
 path = "crates/agent_panel/src/acp_events.rs"
-max_lines = 972
+max_lines = 949
 
 [[rules]]
 path = "crates/agent_panel/src/cards.rs"
-max_lines = 1414
+max_lines = 978
 
 [[rules]]
 path = "crates/agent_panel/src/chat.rs"
-max_lines = 1940
+max_lines = 1916
 
-[[rules]]
-path = "crates/agent_panel/src/composer.rs"
-max_lines = 861
 
 [[rules]]
 path = "crates/agent_panel/src/history.rs"
@@ -78,15 +75,12 @@ max_lines = 1057
 
 [[rules]]
 path = "crates/agent_panel/src/panel_core.rs"
-max_lines = 1304
+max_lines = 1234
 
 [[rules]]
 path = "crates/agent_panel/src/pills.rs"
-max_lines = 1064
+max_lines = 955
 
-[[rules]]
-path = "crates/agent_panel/src/session.rs"
-max_lines = 826
 
 [[rules]]
 path = "crates/agent_panel/src/shell.rs"
@@ -94,7 +88,7 @@ max_lines = 1599
 
 [[rules]]
 path = "crates/agent_panel/src/tests.rs"
-max_lines = 6252
+max_lines = 5902
 
 [[rules]]
 path = "crates/agent_panel/src/thread.rs"
@@ -102,11 +96,11 @@ max_lines = 858
 
 [[rules]]
 path = "crates/agent_panel/src/transcript_view.rs"
-max_lines = 1765
+max_lines = 1533
 
 [[rules]]
 path = "crates/agent_panel/src/usage.rs"
-max_lines = 1436
+max_lines = 1434
 
 [[rules]]
 path = "crates/agent_skills/src/agent_skills.rs"

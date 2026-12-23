@@ -154,20 +154,19 @@ pub fn search_project(
         let batch: Vec<FileMatch> = thread::scope(|scope| {
             let workers = WORKERS.min(chunk.len());
             let per_worker = chunk.len().div_ceil(workers);
-            let mut handles = Vec::new();
-            let mut start = 0;
-            while start < chunk.len() {
-                let slice = &chunk[start..(start + per_worker).min(chunk.len())];
-                handles.push(scope.spawn(|| {
-                    slice
-                        .iter()
-                        .filter_map(|path| {
-                            search_one(host.as_ref(), path, &matcher, &cancel, &counters)
-                        })
-                        .collect::<Vec<_>>()
-                }));
-                start += per_worker;
-            }
+            let handles: Vec<_> = chunk
+                .chunks(per_worker)
+                .map(|slice| {
+                    scope.spawn(|| {
+                        slice
+                            .iter()
+                            .filter_map(|path| {
+                                search_one(host.as_ref(), path, &matcher, &cancel, &counters)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
             handles
                 .into_iter()
                 .flat_map(|handle| handle.join().unwrap_or_default())
@@ -249,10 +248,10 @@ fn search_one(
         counters.binary.fetch_add(1, Ordering::Relaxed);
         return None;
     }
-    let Ok(_) = std::str::from_utf8(bytes) else {
+    if std::str::from_utf8(bytes).is_err() {
         // Not UTF-8 (and not UTF-16 with a BOM): skipped, like the old engine did.
         return None;
-    };
+    }
 
     let mut searcher = SearcherBuilder::new().line_number(true).build();
     let mut sink = LineSink {
@@ -352,8 +351,7 @@ impl Sink for LineSink<'_> {
             hits.push(found.start()..found.end().min(line_len));
             true
         });
-        let first_start = hits.first().map(|hit| hit.start).unwrap_or(0);
-        let first_end = hits.first().map(|hit| hit.end).unwrap_or(0);
+        let (first_start, first_end) = hits.first().map_or((0, 0), |hit| (hit.start, hit.end));
         let line_text = String::from_utf8_lossy(&mat.bytes()[..line_len]).into_owned();
         let (excerpt, excerpt_offset) =
             bound_line(&line_text, first_start, first_end, PREVIEW_BYTES);

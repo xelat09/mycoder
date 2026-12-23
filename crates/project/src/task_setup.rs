@@ -4,6 +4,7 @@ use crate::git::command::{git_fail_message, run_git};
 use crate::task::worktree_setup_script;
 use anyhow::{Context as _, Result};
 use host::Host;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// `task_sparse` in the repo's `.mycoder/settings.json` (O20, A24): folders to check out into a new Task worktree
@@ -177,8 +178,7 @@ fn copy_worktree_includes_within_on(
     if wanted.is_empty() {
         return Ok(WorktreeIncludes::default());
     }
-    let ignored: std::collections::HashSet<PathBuf> =
-        list("--exclude-standard")?.into_iter().collect();
+    let ignored: HashSet<PathBuf> = list("--exclude-standard")?.into_iter().collect();
     let mut files: Vec<PathBuf> = wanted
         .into_iter()
         .filter(|relative| ignored.contains(relative))
@@ -305,7 +305,7 @@ pub fn link_shared_folders_on(
                 .push((entry, "no parent folder in the Task (outside task_sparse)"));
             continue;
         }
-        match create_folder_link_on(target_host, &source, &destination) {
+        match create_folder_link_on(&source, &destination) {
             Ok(()) => result.linked.push(entry),
             Err(error) => failures.push(format!("{error:#}")),
         }
@@ -329,7 +329,7 @@ pub fn link_shared_folders_on(
             .filter(|entry| excluded.is_err() || seen_by_git(entry))
             .partition(|entry| result.linked.contains(entry));
         for entry in &placed_now {
-            if let Err(error) = remove_folder_link_on(target_host, &target.join(entry)) {
+            if let Err(error) = remove_folder_link_on(&target.join(entry)) {
                 failures.push(format!("{error:#}"));
             }
         }
@@ -409,8 +409,7 @@ fn exclude_locally_on(host: &dyn Host, main: &Path, entries: &[String]) -> Resul
         .as_ref()
         .map(|content| String::from_utf8_lossy(&content.bytes).into_owned())
         .unwrap_or_default();
-    let present: std::collections::HashSet<String> =
-        text.lines().map(|line| line.trim().to_string()).collect();
+    let present: HashSet<String> = text.lines().map(|line| line.trim().to_string()).collect();
     let missing: Vec<String> = entries
         .iter()
         .map(|entry| format!("/{entry}"))
@@ -438,21 +437,15 @@ fn exclude_locally_on(host: &dyn Host, main: &Path, entries: &[String]) -> Resul
     Ok(())
 }
 
-/// Place a symlink at `destination` pointing to `source` (a folder)
-/// (requires Developer Mode or admin privileges; if unavailable, return an error).
-fn create_folder_link_on(host: &dyn Host, source: &Path, destination: &Path) -> Result<()> {
-    let _ = host;
-    symlink_folder(source, destination)
+/// Place a symlink at `destination` pointing to `source` (a folder). Local only: a remote target
+/// would need its own link command on that host.
+fn create_folder_link_on(source: &Path, destination: &Path) -> Result<()> {
+    std::os::unix::fs::symlink(source, destination)
         .with_context(|| format!("can't place the link: {}", destination.display()))
 }
 
-fn symlink_folder(source: &Path, destination: &Path) -> std::io::Result<()> {
-    std::os::unix::fs::symlink(source, destination)
-}
-
 /// Remove a link placed by [`create_folder_link_on`] (link only; never touch the target's contents).
-fn remove_folder_link_on(host: &dyn Host, link: &Path) -> Result<()> {
-    let _ = host;
+fn remove_folder_link_on(link: &Path) -> Result<()> {
     std::fs::remove_file(link).with_context(|| format!("can't remove the link: {}", link.display()))
 }
 

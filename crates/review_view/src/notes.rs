@@ -33,7 +33,8 @@ pub enum ExcerptKind {
 }
 
 impl ExcerptKind {
-    fn marker(self) -> char {
+    /// Diff symbol shown in front of an excerpt line.
+    pub(crate) fn marker(self) -> char {
         match self {
             Self::Context => ' ',
             Self::Added => '+',

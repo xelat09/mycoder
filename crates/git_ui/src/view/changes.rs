@@ -1,6 +1,8 @@
 //! Changes: file list, diff/blame/image detail, conflict resolver.
 
 use super::*;
+use std::ops::Range;
+use std::sync::Arc;
 
 pub(super) fn changes_list(
     panel: &mut GitPanel,
@@ -20,14 +22,14 @@ pub(super) fn changes_list(
                 .contains(&filter)
     };
     let (staged, unstaged) = GitPanel::change_groups(snapshot);
-    let staged: Vec<WorkingChange> = staged
-        .into_iter()
-        .filter(|change| matches(change))
-        .collect();
-    let unstaged: Vec<WorkingChange> = unstaged
-        .into_iter()
-        .filter(|change| matches(change))
-        .collect();
+    let filtered = |changes: Vec<WorkingChange>| -> Vec<WorkingChange> {
+        changes
+            .into_iter()
+            .filter(|change| matches(change))
+            .collect()
+    };
+    let staged = filtered(staged);
+    let unstaged = filtered(unstaged);
     let selected = panel.selected_change.clone();
     let selected_staged = panel.selected_change_staged;
     let discard_pending = panel.discard_pending.clone();
@@ -38,7 +40,19 @@ pub(super) fn changes_list(
         body = body.child(empty_note(&theme, i18n::t!("git.no_changes")));
         return body.into_any_element();
     }
-    body = body.child(changes_filter_box(panel, &theme, focused, cx));
+    body = body.child(filter_box(
+        &panel.changes_filter,
+        i18n::t!("git.filter_changes"),
+        "git-changes-filter-clear",
+        if focused && !panel.diff_find_open {
+            panel.accent
+        } else {
+            theme.border
+        },
+        &theme,
+        |panel| panel.changes_filter.clear(),
+        cx,
+    ));
     if staged.is_empty() && unstaged.is_empty() {
         body = body.child(empty_note(&theme, "No matching changes"));
         return body.into_any_element();
@@ -96,76 +110,6 @@ pub(super) fn changes_list(
         }
     }
     body.into_any_element()
-}
-
-fn changes_filter_box(
-    panel: &mut GitPanel,
-    theme: &Theme,
-    focused: bool,
-    cx: &mut Context<GitPanel>,
-) -> AnyElement {
-    let empty = panel.changes_filter.is_empty();
-    let active = focused && !panel.diff_find_open;
-    div()
-        .flex_none()
-        .mx(px(8.))
-        .my(px(6.))
-        .px(px(8.))
-        .h(px(26.))
-        .rounded(px(5.))
-        .border_1()
-        .border_color(if active { panel.accent } else { theme.border })
-        .bg(theme.bg2)
-        .flex()
-        .items_center()
-        .gap(px(5.))
-        .text_size(TEXT_MD)
-        .text_color(if empty { theme.fg2 } else { theme.fg0 })
-        .child(
-            svg()
-                .path("icons/search.svg")
-                .size(px(11.))
-                .flex_none()
-                .text_color(theme.fg2),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .child(SharedString::from(if empty {
-                    i18n::t!("git.filter_changes")
-                } else {
-                    panel.changes_filter.clone()
-                })),
-        )
-        .when(!empty, |row| {
-            row.child(
-                div()
-                    .id("git-changes-filter-clear")
-                    .flex_none()
-                    .cursor_pointer()
-                    .text_color(theme.fg2)
-                    .hover(|style| style.text_color(theme.fg0))
-                    .child("×")
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _window, cx| {
-                            this.changes_filter.clear();
-                            cx.notify();
-                        }),
-                    ),
-            )
-        })
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _, window, cx| {
-                window.focus(&this.focus, cx);
-                cx.notify();
-            }),
-        )
-        .into_any_element()
 }
 
 pub(super) fn group_header(
@@ -233,15 +177,11 @@ fn change_row(
     let viewed_path = path.clone();
     let discard_kind = kind;
     let viewed_id = index + if staged { 10_000 } else { 0 };
+    let group = if staged { "git-staged" } else { "git-unstaged" };
 
     div()
-        .id((if staged { "git-staged" } else { "git-unstaged" }, index))
-        .debug_selector(move || {
-            format!(
-                "{}-{index}",
-                if staged { "git-staged" } else { "git-unstaged" }
-            )
-        })
+        .id((group, index))
+        .debug_selector(move || format!("{group}-{index}"))
         .flex()
         .items_center()
         .gap(px(6.))
@@ -456,8 +396,7 @@ pub(super) fn changes_detail(
     let image_pair = snapshot
         .image_pair
         .as_ref()
-        .filter(|pair| pair.path == path)
-        .cloned();
+        .filter(|pair| pair.path == path);
     let is_image_file = crate::is_image(&path);
 
     let header = div()
@@ -753,7 +692,7 @@ pub(super) fn changes_detail(
         .child(header)
         .when_some(find_bar, |column, bar| column.child(bar))
         .child(if let Some(pair) = image_pair {
-            image_compare(&theme, &pair, panel, cx)
+            image_compare(&theme, pair, panel, cx)
         } else if panel.show_conflict {
             conflict_resolver(panel, snapshot, &theme, cx)
         } else if panel.show_file_history {
@@ -783,44 +722,11 @@ fn blend_compare(
         .border_1()
         .border_color(theme.border)
         .overflow_hidden();
-    if let Some(bytes) = pair.new.clone() {
-        let image = std::sync::Arc::new(gpui::Image::from_bytes(format, bytes));
-        container = container.child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    img(image)
-                        .max_w_full()
-                        .max_h_full()
-                        .object_fit(ObjectFit::Contain),
-                ),
-        );
+    if let Some(layer) = image_layer(format, pair.new.clone(), None) {
+        container = container.child(layer);
     }
-    if let Some(bytes) = pair.old.clone() {
-        let image = std::sync::Arc::new(gpui::Image::from_bytes(format, bytes));
-        container = container.child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .opacity(alpha)
-                .child(
-                    img(image)
-                        .max_w_full()
-                        .max_h_full()
-                        .object_fit(ObjectFit::Contain),
-                ),
-        );
+    if let Some(layer) = image_layer(format, pair.old.clone(), Some(alpha)) {
+        container = container.child(layer);
     }
     container
         .child(
@@ -893,6 +799,37 @@ fn blend_compare(
         .into_any_element()
 }
 
+/// One full-size image layer; `opacity` is applied when set.
+fn image_layer(
+    format: ImageFormat,
+    bytes: Option<Vec<u8>>,
+    opacity: Option<f32>,
+) -> Option<AnyElement> {
+    let bytes = bytes?;
+    let image = Arc::new(gpui::Image::from_bytes(format, bytes));
+    let mut layer = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .flex()
+        .items_center()
+        .justify_center();
+    if let Some(opacity) = opacity {
+        layer = layer.opacity(opacity);
+    }
+    Some(
+        layer
+            .child(
+                img(image)
+                    .max_w_full()
+                    .max_h_full()
+                    .object_fit(ObjectFit::Contain),
+            )
+            .into_any_element(),
+    )
+}
+
 fn blame_body(
     theme: &Theme,
     lines: &[git_core::BlameLine],
@@ -907,7 +844,7 @@ fn blame_body(
     let list = gpui::uniform_list(
         "git-blame",
         lines.len(),
-        cx.processor(move |_this, range: std::ops::Range<usize>, _window, _cx| {
+        cx.processor(move |_this, range: Range<usize>, _window, _cx| {
             range
                 .map(|index| {
                     let line = &lines[index];
@@ -1120,7 +1057,7 @@ fn image_side(
         );
     match bytes {
         Some(bytes) => {
-            let image = std::sync::Arc::new(gpui::Image::from_bytes(format, bytes));
+            let image = Arc::new(gpui::Image::from_bytes(format, bytes));
             side = side.child(
                 div()
                     .flex_1()

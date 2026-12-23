@@ -11,6 +11,7 @@
 //! Pass a project root as the second argument to also count whether the picked-up paths **actually exist**
 //! (agent_panel only links paths that resolve to real files, so you can see the yield).
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -65,7 +66,7 @@ fn main() {
             }
         }
         println!("{hit} exist directly under the root / {miss} do not exist");
-        missed.sort_by_key(|left| std::cmp::Reverse(left.0));
+        missed.sort_by_key(|left| Reverse(left.0));
         println!("--- Top 30 that did not exist (eyeball for false positives) ---");
         for (count, path) in missed.into_iter().take(30) {
             println!("{count:5}  {path}");

@@ -37,38 +37,48 @@ where
 }
 
 fn spec(dir: &Path, trigger: GitTrigger, args: &[&str], env: &[(&str, &str)]) -> CommandSpec {
-    let mut spec = CommandSpec::new("git", dir).args(command_args(trigger, args.iter().copied()));
-    // The app never wants an interactive editor: rebase -i overrides the
-    // sequence editor explicitly, and everything else must not block on one.
-    spec = spec.envs([("GIT_EDITOR", "true")]);
+    let mut spec = CommandSpec::new("git", dir)
+        .args(command_args(trigger, args.iter().copied()))
+        // The app never wants an interactive editor: rebase -i overrides the
+        // sequence editor explicitly, and everything else must not block on one.
+        .envs([("GIT_EDITOR", "true")]);
     for (key, value) in env {
         spec = spec.envs([(*key, *value)]);
     }
     spec
 }
 
+fn run_with(
+    host: &dyn Host,
+    dir: &Path,
+    trigger: GitTrigger,
+    args: &[&str],
+    env: &[(&str, &str)],
+) -> Result<CommandOutput> {
+    host.run_command(&spec(dir, trigger, args, env))
+        .with_context(|| format!("git {}", args.join(" ")))
+}
+
 /// Run a read / housekeeping Git command (hooks disabled).
 pub fn run(host: &dyn Host, dir: &Path, args: &[&str]) -> Result<CommandOutput> {
-    host.run_command(&spec(dir, GitTrigger::Automatic, args, &[]))
-        .with_context(|| format!("git {}", args.join(" ")))
+    run_with(host, dir, GitTrigger::Automatic, args, &[])
 }
 
 /// Run a Git command that carries out an explicit user action (hooks enabled).
 pub fn run_user_action(host: &dyn Host, dir: &Path, args: &[&str]) -> Result<CommandOutput> {
-    host.run_command(&spec(dir, GitTrigger::UserAction, args, &[]))
-        .with_context(|| format!("git {}", args.join(" ")))
+    run_with(host, dir, GitTrigger::UserAction, args, &[])
 }
 
 /// Run a command that touches the network without ever waiting on a credential
 /// prompt (the UI would otherwise hang forever).
 pub fn run_network(host: &dyn Host, dir: &Path, args: &[&str]) -> Result<CommandOutput> {
-    host.run_command(&spec(
+    run_with(
+        host,
         dir,
         GitTrigger::UserAction,
         args,
         &[("GIT_TERMINAL_PROMPT", "0")],
-    ))
-    .with_context(|| format!("git {}", args.join(" ")))
+    )
 }
 
 /// Cancellable read. Returns `Ok(None)` when `cancel` was set before or during the

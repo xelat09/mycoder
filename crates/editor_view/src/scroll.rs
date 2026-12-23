@@ -175,33 +175,31 @@ impl EditorView {
         // For width measurement with single color 1 run, drawing is done with highlight run (Bold/Italic).
         // Use H_SCROLL_SLACK of max_scroll_left to compensate for the difference in advance by a few pixels.
         let previous_version = self.line_widths_key.as_ref().map(|key| key.0);
-        // Incremental update is valid when "exactly one version has advanced since the previous measurement and there is one edit"
-        // Time only (version +1 for one edit). Remeasure everything else.
-        let single_edit = self
-            .buffer
-            .last_change()
-            .is_some_and(|edits| edits.len() == 1);
-        let splice = if single_edit
-            && !self.line_widths.is_empty()
-            && previous_version.is_some_and(|version| version.wrapping_add(1) == snapshot.version())
-        {
-            let edits = self.buffer.last_change().unwrap();
-            let (start, old, new) = (&edits[0].0, edits[0].1.as_str(), edits[0].2.as_str());
-            let row = snapshot.byte_to_point(*start).row;
-            // Even if the text is empty, it means that you have rewritten that line, so at least one line.
-            let old_lines = if old.is_empty() {
-                1
-            } else {
-                old.split('\n').count()
-            };
-            let new_lines = if new.is_empty() {
-                1
-            } else {
-                new.split('\n').count()
-            };
-            Some((row, old_lines, new_lines))
-        } else {
-            None
+        // Incremental update is valid only when the version advanced by exactly one single edit;
+        // everything else is remeasured in full.
+        let splice = match self.buffer.last_change() {
+            Some(edits)
+                if edits.len() == 1
+                    && !self.line_widths.is_empty()
+                    && previous_version
+                        .is_some_and(|version| version.wrapping_add(1) == snapshot.version()) =>
+            {
+                let (start, old, new) = (&edits[0].0, edits[0].1.as_str(), edits[0].2.as_str());
+                let row = snapshot.byte_to_point(*start).row;
+                // Even if the text is empty, it means that you have rewritten that line, so at least one line.
+                let old_lines = if old.is_empty() {
+                    1
+                } else {
+                    old.split('\n').count()
+                };
+                let new_lines = if new.is_empty() {
+                    1
+                } else {
+                    new.split('\n').count()
+                };
+                Some((row, old_lines, new_lines))
+            }
+            _ => None,
         };
         match splice {
             Some((row, old_lines, new_lines)) => {
@@ -240,11 +238,7 @@ impl EditorView {
         let line_text = snapshot.line_text(row);
         let line_start = snapshot.point_to_byte(BufferPoint::new(row, 0));
         let line_end = line_start + line_text.len();
-        let spans: Vec<lang::HighlightSpan> = self
-            .highlighter
-            .as_ref()
-            .map(|highlighter| highlighter.spans(&snapshot.text(), line_start..line_end))
-            .unwrap_or_default();
+        let spans = self.highlight_spans(snapshot, line_start..line_end);
         let shaped = shape_body_line(
             &line_text,
             line_start,

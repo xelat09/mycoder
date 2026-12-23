@@ -10,7 +10,7 @@ This is the contract the implementation must satisfy. It is deliberately short: 
 
 ## 1. Design tokens
 
-The theme interface is the token table below. A theme is one JSON of token overrides; missing keys inherit the base appearance. Syntax tokens use dotted keys such as `syntax.keyword`. Chat surface tokens (`chat_step_bg`, `chat_agent_bg`, `chat_user_bg`) are unset by default: tool rows and replies stay on `bg1`, prompts use `bg2`; setting a token fills that surface.
+The theme interface is the token table below. A theme is one JSON of token overrides; missing keys inherit the base appearance. Syntax tokens use dotted keys such as `syntax.keyword`. Chat surface tokens (`chat_step_bg`, `chat_agent_bg`, `chat_user_bg`) are unset by default: tool rows, replies and prompts stay on `bg1` (prompts are flat text with a thread-color edge); setting a token fills that row's surface.
 
 ### Colors
 
@@ -112,12 +112,12 @@ Agent status is carried by surfaces and lines, not hue:
 ### Composer, transcript and work gutter
 
 - Thread tabs carry status dots; the fused band never grows and overflow goes into an all-threads drawer.
-- The transcript uses `⏺` tool steps with collapsed results, collapsed thinking, subagent steps folded under the parent and long user messages collapsed; a message rail appears at three or more user messages, and "Jump to latest" appears while reading back.
-- The composer shows the destination chip (dot plus branch/project), agent/mode/model/effort pills and a send button; attachments are chips in the work gutter's Context section.
-- The 248px work gutter (auto-collapsed below 848px panel width) holds Todos / Queued / Goal / Threads / Context; answer cards stay above the composer.
+- The transcript uses `⏺` tool steps with collapsed results, collapsed thinking, subagent steps folded under the parent and long user messages collapsed; an editable file's diff draws without repeating its path and carries a `Preview ↗` link on the step line. A question the agent asks is its own turn: interactive while it waits (choices with radio/checkbox markers, a free-text Other field, `↑↓`/Enter/Tab/Esc on the keyboard), a compact "? question ↳ answer" record afterwards. A message rail appears at three or more user messages, and "Jump to latest" appears while reading back.
+- The composer shows the destination chip (dot plus branch/project), agent/mode/model/effort pills (unset pills show their own kind, dimmed), a placeholder while the draft is empty and a send button; attachments are chips in the work gutter's Context section.
+- The 248px work gutter (auto-collapsed below 848px panel width) holds Todos / Queued / Goal / Threads / Context as headed sections; approval and sign-in cards stay above the composer, questions do not (they are transcript turns).
 - A one-line live digest shows each thread's current state in drawer rows, gutter rows and tab tooltips.
-- The composer notice stack gathers sign-in, usage, queued prompts, removed worktrees and handoff recaps above the input; the tab band's chip counts running, queued and waiting threads.
-- A checkpoint card under each turn lists changed files with per-file Keep/Undo, a whole-turn Keep/Undo and a Review diff; Undo is locked with a reason while another agent runs. Message hover actions are Retry, Edit and Fork.
+- The composer notice stack gathers sign-in, usage, queued prompts, removed worktrees and handoff recaps above the input; the tab band's chip counts running, queued and waiting threads (zero counts are hidden).
+- A checkpoint card under each turn lists changed files with per-file Keep/Undo, a whole-turn Keep/Undo and a Review diff; Undo is locked with a reason while another agent runs. Message hover actions are Retry, Edit and Fork, in a strip right of the row that never covers text (dimmed at rest, full on hover).
 - Typing `/` at line start shows agent slash commands and repository recipes; typing `@` shows file candidates; `!` as the first character runs a shell command whose output attaches to the next send.
 - Queued prompts can auto-send at turn end, be interrupted and sent, or be steered into the running turn.
 

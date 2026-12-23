@@ -124,6 +124,27 @@ pub fn parse(patch: &str) -> DiffDocument {
         raw: Vec<String>,
     }
 
+    /// A hunk builder for a `@@` header line: the counters start at the header's ranges.
+    fn start_hunk(
+        header: String,
+        old_start: u32,
+        old_len: u32,
+        new_start: u32,
+        new_len: u32,
+    ) -> HunkBuilder {
+        HunkBuilder {
+            header,
+            old_start,
+            old_len,
+            new_start,
+            new_len,
+            old: old_start,
+            new: new_start,
+            lines: Vec::new(),
+            raw: Vec::new(),
+        }
+    }
+
     let flush_hunk = |file: &mut DiffFile, hunk: HunkBuilder| {
         let mut patch = String::new();
         for line in &file.header {
@@ -167,29 +188,19 @@ pub fn parse(patch: &str) -> DiffDocument {
         let Some(current) = file.as_mut() else {
             continue; // preamble before the first file
         };
-        if let Some(builder) = hunk.as_mut() {
-            if line.starts_with("@@") {
-                let builder = hunk.take().unwrap();
+        if line.starts_with("@@") {
+            if let Some(builder) = hunk.take() {
                 flush_hunk(current, builder);
-                hunk = parse_hunk_header(line).map(
-                    |(header, old_start, old_len, new_start, new_len)| {
-                        let mut builder = HunkBuilder {
-                            header,
-                            old_start,
-                            old_len,
-                            new_start,
-                            new_len,
-                            old: old_start,
-                            new: new_start,
-                            lines: Vec::new(),
-                            raw: Vec::new(),
-                        };
-                        builder.raw.push(line.to_string());
-                        builder
-                    },
-                );
-                continue;
             }
+            hunk =
+                parse_hunk_header(line).map(|(header, old_start, old_len, new_start, new_len)| {
+                    let mut builder = start_hunk(header, old_start, old_len, new_start, new_len);
+                    builder.raw.push(line.to_string());
+                    builder
+                });
+            continue;
+        }
+        if let Some(builder) = hunk.as_mut() {
             let (kind, text, old, new) = match line.chars().next() {
                 Some('+') => (LineKind::Added, &line[1..], None, Some(builder.new)),
                 Some('-') => (LineKind::Removed, &line[1..], Some(builder.old), None),
@@ -220,29 +231,7 @@ pub fn parse(patch: &str) -> DiffDocument {
             builder.raw.push(line.to_string());
             continue;
         }
-        if line.starts_with("@@") {
-            hunk =
-                parse_hunk_header(line).map(|(header, old_start, old_len, new_start, new_len)| {
-                    let mut builder = HunkBuilder {
-                        header,
-                        old_start,
-                        old_len,
-                        new_start,
-                        new_len,
-                        old: old_start,
-                        new: new_start,
-                        lines: Vec::new(),
-                        raw: vec![line.to_string()],
-                    };
-                    builder.raw.clear();
-                    builder
-                });
-            // The header itself is added to `raw` when the first body line arrives;
-            // keep it here so an empty hunk still rebuilds.
-            if let Some(builder) = hunk.as_mut() {
-                builder.raw.push(line.to_string());
-            }
-        } else if let Some(rest) = line.strip_prefix("+++ ") {
+        if let Some(rest) = line.strip_prefix("+++ ") {
             current.header.push(line.to_string());
             current.path = strip_prefix_path(rest).to_string();
         } else if let Some(rest) = line.strip_prefix("--- ") {

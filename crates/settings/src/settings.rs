@@ -31,7 +31,9 @@ use gpui::{
 };
 use skills_section::SkillsSnapshot;
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use theme_core::Theme;
 mod add_agent;
 mod agent_catalog;
@@ -184,7 +186,7 @@ pub struct SettingsView {
     /// is shown.
     show_more_agents: bool,
     /// In-progress state of a background "Install" or "Log in" (per agent id, view memory).
-    agent_jobs: std::collections::BTreeMap<String, agent_setup::AgentJob>,
+    agent_jobs: BTreeMap<String, agent_setup::AgentJob>,
     /// Whether a watcher redrawing the in-progress state is running (only one).
     agent_job_ticker: bool,
     checking_agents: bool,
@@ -242,7 +244,7 @@ pub struct SettingsView {
     connection_editor: Option<connections::ConnectionEditor>,
     /// Local copy of the ACP registry (used for added-agent state and the add screen). Read via
     /// [`Self::refresh_lists`] on reopen so renders don't read the file each time.
-    registry: Option<std::sync::Arc<acp_client::registry::Registry>>,
+    registry: Option<Arc<acp_client::registry::Registry>>,
     /// Location of binaries dropped by added agents (`external_agents/binary`, also where removal
     /// deletes them). Tests swap in a temp folder (never touching the real data location).
     agent_binary_root: Option<PathBuf>,

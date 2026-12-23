@@ -82,7 +82,7 @@ pub(super) fn worktree_detail(
     let Some(path) = panel.selected_worktree.clone() else {
         return empty_detail(&theme, i18n::t!("git.select_worktree"));
     };
-    let entry: Option<&WorktreeEntry> = snapshot.worktrees.iter().find(|entry| entry.path == path);
+    let entry = snapshot.worktrees.iter().find(|entry| entry.path == path);
     let mut column = div()
         .flex_1()
         .min_h_0()

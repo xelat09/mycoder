@@ -212,6 +212,52 @@ fn multi_select_toggles_and_submits_from_the_button(cx: &mut gpui::TestAppContex
     let _ = std::fs::remove_file(settings_path);
 }
 
+/// Two questions: picking one and typing the other completes the answers (both are returned on Submit).
+#[gpui::test]
+fn a_pick_on_one_field_and_a_note_on_the_other_complete_the_answers(cx: &mut gpui::TestAppContext) {
+    let settings_path = init_settings(cx, "two_fields");
+    let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new(Theme::dark(), cx));
+    cx.update(|window, _cx| window.activate_window());
+    let mut answers = ask(
+        &panel,
+        cx,
+        vec![
+            single_question("question_0", &["A", "B"], Some("question_0_custom")),
+            single_question("question_1", &["X", "Y"], Some("question_1_custom")),
+        ],
+    );
+    let pick = cx
+        .debug_bounds("question-option-question_0-A")
+        .expect("first field's option drawn");
+    cx.simulate_mouse_down(pick.center(), MouseButton::Left, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert!(
+        answers.try_recv().is_err(),
+        "the second field is unanswered, so nothing is sent"
+    );
+    let input = cx
+        .debug_bounds("question-input-question_1")
+        .expect("second field's Other input drawn");
+    cx.simulate_mouse_down(input.center(), MouseButton::Left, gpui::Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_input("I want Z");
+    let submit = cx.debug_bounds("question-submit").expect("submit drawn");
+    cx.simulate_mouse_down(submit.center(), MouseButton::Left, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        answers.try_recv().ok().flatten(),
+        Some(vec![
+            ("question_0".to_string(), vec!["A".to_string()]),
+            (
+                "question_1_custom".to_string(),
+                vec!["I want Z".to_string()]
+            ),
+        ]),
+        "the pick and the written answer are both returned"
+    );
+    let _ = std::fs::remove_file(settings_path);
+}
+
 /// Escape while typing returns to the card (text kept) and does not interrupt the turn;
 /// a second Escape declines the question.
 #[gpui::test]

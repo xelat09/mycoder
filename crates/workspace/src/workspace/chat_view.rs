@@ -857,7 +857,7 @@ impl Workspace {
             let selected =
                 peeking.as_ref() == Some(&panel) && panel.read(cx).active_thread() == thread;
             let color = status.color;
-            let target = panel.clone();
+            let target = panel;
             list = list.child(
                 div()
                     .id(("chat-editor-thread", row_index))
@@ -902,7 +902,7 @@ impl Workspace {
                                     .truncate()
                                     .text_size(px(12.))
                                     .text_color(if selected { theme.fg0 } else { theme.fg1 })
-                                    .child(status.name.clone()),
+                                    .child(status.name),
                             )
                             .child(
                                 div()
@@ -986,7 +986,7 @@ impl Workspace {
                 .map(|name| name.to_string_lossy().to_string())
                 .unwrap_or_default();
             let shown = open_path.as_ref() == Some(&path);
-            let target = path.clone();
+            let target = path;
             bar = bar.child(
                 div()
                     .id(("chat-artifact", index))
@@ -1431,7 +1431,7 @@ impl Workspace {
             ),
         );
         menu_box = menu_box.child(div().h(px(1.)).bg(border).my(px(3.)));
-        let delete_id = id.clone();
+        let delete_id = id;
         menu_box = menu_box.child(
             item("chat-ctx-delete", i18n::t!("chat.delete"))
                 .text_color(err)

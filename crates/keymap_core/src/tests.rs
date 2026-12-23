@@ -1,7 +1,14 @@
 //! Unit tests for the keymap: the Linux default map and the JSON-to-bindings conversion.
 
-#[cfg(test)]
+use std::collections::BTreeMap;
+
+/// The action bound to `key` in `bindings`, for assertions.
+fn bound<'a>(bindings: &'a BTreeMap<String, String>, key: &str) -> Option<&'a str> {
+    bindings.get(key).map(String::as_str)
+}
+
 mod linux_keymap_tests {
+    use super::bound;
     use crate::*;
 
     fn linux_sections() -> Vec<KeymapSection> {
@@ -51,7 +58,7 @@ mod linux_keymap_tests {
                 ("shift-tab", "agent::CycleAgent"),
             ] {
                 assert_eq!(
-                    section.bindings.get(key).map(String::as_str),
+                    bound(&section.bindings, key),
                     Some(action),
                     "`{context}`: `{key}`"
                 );
@@ -81,21 +88,14 @@ mod linux_keymap_tests {
                 ("home", "ui::ScrollToTop"),
                 ("end", "ui::ScrollToBottom"),
             ] {
-                assert_eq!(
-                    bindings.get(key).map(String::as_str),
-                    Some(action),
-                    "`{key}` in {context}"
-                );
+                assert_eq!(bound(bindings, key), Some(action), "`{key}` in {context}");
             }
         }
 
         // The editor (a deeper context) has home / end, so in a composer or input row those win
         // (scrolling only works when the surface itself has focus).
         let editor = &sections[0].bindings;
-        assert_eq!(
-            editor.get("home").map(String::as_str),
-            Some("editor::MoveToLineStart")
-        );
+        assert_eq!(bound(editor, "home"), Some("editor::MoveToLineStart"));
 
         // Editor scrolling (2026-11-25): PageUp/PageDown and ⌃↑/⌃↓ move the viewport, while
         // ⌃Home/⌃End mean document start/end (the VSCode convention) and scrolling all the way is
@@ -110,11 +110,7 @@ mod linux_keymap_tests {
             ("ctrl-alt-home", "ui::ScrollToTop"),
             ("ctrl-alt-end", "ui::ScrollToBottom"),
         ] {
-            assert_eq!(
-                editor.get(key).map(String::as_str),
-                Some(action),
-                "`{key}` in Editor"
-            );
+            assert_eq!(bound(editor, key), Some(action), "`{key}` in Editor");
         }
 
         let terminal = sections
@@ -122,11 +118,11 @@ mod linux_keymap_tests {
             .find(|section| section.context == TERMINAL_CONTEXT)
             .expect("terminal section");
         assert_eq!(
-            terminal.bindings.get("shift-pageup").map(String::as_str),
+            bound(&terminal.bindings, "shift-pageup"),
             Some("terminal::ScrollPageUp")
         );
         assert_eq!(
-            terminal.bindings.get("shift-pagedown").map(String::as_str),
+            bound(&terminal.bindings, "shift-pagedown"),
             Some("terminal::ScrollPageDown")
         );
         // Don't bind plain PageUp / PageDown in the terminal (they are sent to the shell via
@@ -166,11 +162,7 @@ mod linux_keymap_tests {
             // ctrl-d stays SelectNext (multiple cursors), not emacs delete.
             ("ctrl-d", "editor::SelectNext"),
         ] {
-            assert_eq!(
-                editor.get(key).map(String::as_str),
-                Some(action),
-                "`{key}` in Editor"
-            );
+            assert_eq!(bound(editor, key), Some(action), "`{key}` in Editor");
         }
         // emacs-style movement keys are not carried over (they collide with standard ctrl keys)
         for key in ["ctrl-n", "ctrl-p", "ctrl-f", "ctrl-b", "ctrl-h", "ctrl-k"] {
@@ -203,11 +195,7 @@ mod linux_keymap_tests {
             ("ctrl--", "terminal::ZoomOut"),
             ("ctrl-0", "terminal::ZoomReset"),
         ] {
-            assert_eq!(
-                terminal.bindings.get(key).map(String::as_str),
-                Some(action),
-                "`{key}`"
-            );
+            assert_eq!(bound(&terminal.bindings, key), Some(action), "`{key}`");
         }
         // Even when a global ⌃ + letter binding exists, NoAction removes it inside the terminal so
         // the key reaches the shell.
@@ -228,7 +216,7 @@ mod linux_keymap_tests {
             "ctrl-k shift-enter",
         ] {
             assert_eq!(
-                terminal.bindings.get(key).map(String::as_str),
+                bound(&terminal.bindings, key),
                 Some(NO_ACTION),
                 "`{key}` doesn't reach the terminal"
             );
@@ -301,6 +289,7 @@ mod linux_keymap_tests {
 }
 
 mod default_keymap_tests {
+    use super::bound;
     use crate::*;
 
     #[test]
@@ -334,54 +323,51 @@ mod default_keymap_tests {
         assert_eq!(sections[0].context, "Editor");
         // Ctrl+S is on the workspace side because of the format-on-save hook (M11).
         assert_eq!(
-            sections[0].bindings.get("ctrl-s").map(String::as_str),
+            bound(&sections[0].bindings, "ctrl-s"),
             Some("workspace::SaveActive")
         );
         // The second section is AgentPanel (Ctrl+W closes the active thread; when the transcript
         // has focus, Ctrl+A / Ctrl+C select and copy output).
         assert_eq!(sections[1].context, "AgentPanel");
         assert_eq!(
-            sections[1].bindings.get("ctrl-w").map(String::as_str),
+            bound(&sections[1].bindings, "ctrl-w"),
             Some("agent::CloseActiveThread")
         );
         assert_eq!(
-            sections[1].bindings.get("ctrl-a").map(String::as_str),
+            bound(&sections[1].bindings, "ctrl-a"),
             Some("editor::SelectAll")
         );
-        assert_eq!(
-            sections[1].bindings.get("ctrl-c").map(String::as_str),
-            Some("editor::Copy")
-        );
+        assert_eq!(bound(&sections[1].bindings, "ctrl-c"), Some("editor::Copy"));
         // Ctrl+T = new thread (the counterpart of Ctrl+W closing; same as the terminal's Ctrl+T /
         // Ctrl+W). The input field is an Editor, so put it after the editor's Ctrl+T (symbol
         // search) in the third section, "AgentPanel > Editor", so it wins.
         assert_eq!(
-            sections[1].bindings.get("ctrl-t").map(String::as_str),
+            bound(&sections[1].bindings, "ctrl-t"),
             Some("workspace::NewThread")
         );
         assert_eq!(sections[2].context, "AgentPanel > Editor");
         assert_eq!(
-            sections[2].bindings.get("ctrl-t").map(String::as_str),
+            bound(&sections[2].bindings, "ctrl-t"),
             Some("workspace::NewThread")
         );
         // The fourth section is the control surface (⏎ = go to the head of the attention queue,
         // P3)
         assert_eq!(sections[3].context, "FleetControl");
         assert_eq!(
-            sections[3].bindings.get("enter").map(String::as_str),
+            bound(&sections[3].bindings, "enter"),
             Some("workspace::ControlNext")
         );
         // The fifth section is the Explorer (Ctrl+Z = undo file operation, H30; separate from the
         // editor's Ctrl+Z)
         assert_eq!(sections[4].context, "Explorer");
         assert_eq!(
-            sections[4].bindings.get("ctrl-z").map(String::as_str),
+            bound(&sections[4].bindings, "ctrl-z"),
             Some("workspace::UndoFileOperation")
         );
         // Sections 6–7 are scrolling surfaces (Herd, Settings); section 8 is global (empty context).
         assert_eq!(sections[5].context, "Herd");
         assert_eq!(
-            sections[5].bindings.get("pageup").map(String::as_str),
+            bound(&sections[5].bindings, "pageup"),
             Some("ui::ScrollPageUp")
         );
         // Editor (first section) scrolling (2026-11-25): PageUp/PageDown and ⌃↑/⌃↓ move the
@@ -399,26 +385,26 @@ mod default_keymap_tests {
             ("ctrl-alt-end", "ui::ScrollToBottom"),
         ] {
             assert_eq!(
-                sections[0].bindings.get(key).map(String::as_str),
+                bound(&sections[0].bindings, key),
                 Some(action),
                 "`{key}` in Editor"
             );
         }
         assert_eq!(sections[6].context, "Settings");
         assert_eq!(
-            sections[6].bindings.get("end").map(String::as_str),
+            bound(&sections[6].bindings, "end"),
             Some("ui::ScrollToBottom")
         );
         assert!(sections[7].context.is_empty());
         assert_eq!(
-            sections[7].bindings.get("alt-f4").map(String::as_str),
+            bound(&sections[7].bindings, "alt-f4"),
             Some("mycoder::Quit")
         );
         // The terminal comes last (if placed before the global section, Ctrl+F etc. would lose to
         // the global bindings)
         assert_eq!(sections[8].context, TERMINAL_CONTEXT);
         assert_eq!(
-            sections[8].bindings.get("ctrl-shift-f").map(String::as_str),
+            bound(&sections[8].bindings, "ctrl-shift-f"),
             Some("terminal::Find")
         );
     }

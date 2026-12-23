@@ -288,7 +288,7 @@ impl Workspace {
                     return; // another window's periodic retry will take over the socket
                 }
                 cx.background_executor()
-                    .timer(std::time::Duration::from_secs(1))
+                    .timer(Duration::from_secs(1))
                     .await;
             }
         })
@@ -1254,8 +1254,8 @@ fn serve_connection(
     mut stream: ControlStream,
     job_tx: futures::channel::mpsc::UnboundedSender<ControlJob>,
 ) {
-    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
-    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(30)));
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
     // Read the request, then write the response on the same stream (one round trip per connection). We used to clone the
     // read end with `try_clone`, but duplicating a named pipe requires `DuplicateHandle`, and
     // in this shape, where reads and writes never run concurrently, that is unnecessary (borrowing the BufReader contents suffices).
@@ -1309,7 +1309,7 @@ fn serve_connection(
         return;
     }
     // spawn includes opening a worktree, so wait a little (one UI-thread job; usually instantaneous).
-    match respond_rx.recv_timeout(std::time::Duration::from_secs(30)) {
+    match respond_rx.recv_timeout(Duration::from_secs(30)) {
         Ok(response) => respond_line(reader.get_mut(), response),
         Err(_) => respond_line(reader.get_mut(), err(i18n::t!("ipc.err_gui_timeout"))),
     }

@@ -84,7 +84,7 @@ impl EditorView {
             self.buffer.path().and_then(|path| path.parent()),
             {
                 let editor = cx.entity().downgrade();
-                std::rc::Rc::new(move |destination, _window, cx| {
+                Rc::new(move |destination, _window, cx| {
                     // It doesn't press the preview of a closed tab, but if it's gone, it doesn't do anything.
                     if let Some(editor) = editor.upgrade() {
                         editor.update(cx, |_, cx| cx.emit(PreviewLinkClicked { destination }));

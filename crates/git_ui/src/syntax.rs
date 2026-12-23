@@ -46,50 +46,48 @@ pub fn compute(path: &Path, patch: &str, patch_hash: u64) -> DiffSyntax {
         return syntax;
     };
     for hunk in &file.hunks {
-        // Old side: context + removed lines, in file order.
-        let old: Vec<&diff_view::DiffLine> = hunk
-            .lines
-            .iter()
-            .filter(|line| line.old.is_some())
-            .collect();
-        if !old.is_empty() {
-            let text = old
-                .iter()
-                .map(|line| line.text.as_str())
-                .collect::<Vec<_>>()
-                .join("\n");
-            if let Some(highlighter) = IncrementalHighlighter::for_path(path) {
-                let spans = highlight(&text, highlighter);
-                for (line, spans) in old.iter().zip(spans) {
-                    if let Some(number) = line.old {
-                        syntax.old.insert(number as usize, spans);
-                    }
-                }
-            }
-        }
-        // New side: context + added lines.
-        let new: Vec<&diff_view::DiffLine> = hunk
-            .lines
-            .iter()
-            .filter(|line| line.new.is_some())
-            .collect();
-        if !new.is_empty() {
-            let text = new
-                .iter()
-                .map(|line| line.text.as_str())
-                .collect::<Vec<_>>()
-                .join("\n");
-            if let Some(highlighter) = IncrementalHighlighter::for_path(path) {
-                let spans = highlight(&text, highlighter);
-                for (line, spans) in new.iter().zip(spans) {
-                    if let Some(number) = line.new {
-                        syntax.new.insert(number as usize, spans);
-                    }
-                }
-            }
-        }
+        // Old side: context + removed lines; new side: context + added lines.
+        highlight_side(
+            path,
+            hunk.lines.iter().filter(|line| line.old.is_some()),
+            |line| line.old,
+            &mut syntax.old,
+        );
+        highlight_side(
+            path,
+            hunk.lines.iter().filter(|line| line.new.is_some()),
+            |line| line.new,
+            &mut syntax.new,
+        );
     }
     syntax
+}
+
+/// Highlight one side of a hunk and store the spans per line number.
+fn highlight_side<'a>(
+    path: &Path,
+    lines: impl Iterator<Item = &'a diff_view::DiffLine>,
+    number: impl Fn(&diff_view::DiffLine) -> Option<u32>,
+    out: &mut HashMap<usize, Vec<(Range<usize>, HighlightKind)>>,
+) {
+    let lines: Vec<&diff_view::DiffLine> = lines.collect();
+    if lines.is_empty() {
+        return;
+    }
+    let text = lines
+        .iter()
+        .map(|line| line.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let Some(highlighter) = IncrementalHighlighter::for_path(path) else {
+        return;
+    };
+    let spans = highlight(&text, highlighter);
+    for (line, spans) in lines.iter().zip(spans) {
+        if let Some(number) = number(line) {
+            out.insert(number as usize, spans);
+        }
+    }
 }
 
 fn highlight(

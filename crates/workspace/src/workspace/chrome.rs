@@ -679,7 +679,7 @@ impl Workspace {
                             .flex_none()
                             .text_color(theme.fg2),
                     )
-                    .child(SharedString::from(branch.clone()))
+                    .child(SharedString::from(branch))
                     .tooltip(Tooltip::text(
                         i18n::t!("git.branch_menu_tip"),
                         theme.clone(),
@@ -713,7 +713,7 @@ impl Workspace {
             .child(inner)
             .tooltip(Tooltip::text(
                 i18n::t!("git.switcher_tip", "key" => keymap_core::keystroke_label("ctrl-o")),
-                theme.clone(),
+                theme,
             ))
             .on_mouse_down(
                 MouseButton::Left,
@@ -759,7 +759,7 @@ impl Workspace {
                     .text_color(color)
                     .group_hover(id, |style| style.text_color(theme.fg0)),
             )
-            .tooltip(Tooltip::text(tooltip, theme.clone()))
+            .tooltip(Tooltip::text(tooltip, theme))
     }
 
     /// Small dock-toggle icon in the titlebar actions cluster (panel-left / square-terminal).
@@ -845,7 +845,7 @@ impl Workspace {
                                 style.text_color(theme.fg0)
                             }),
                     )
-                    .tooltip(Tooltip::text(i18n::t!("tabs.threads"), theme.clone())),
+                    .tooltip(Tooltip::text(i18n::t!("tabs.threads"), theme)),
             )
             .on_mouse_down(
                 MouseButton::Left,
@@ -1268,7 +1268,7 @@ impl Workspace {
                     }),
                 ),
             );
-            let relative_path = path.clone();
+            let relative_path = path;
             menu_box = menu_box.child(
                 item("tab-ctx-copy-relative", i18n::t!("tabs.ctx_copy_relative")).on_mouse_down(
                     MouseButton::Left,
@@ -1422,7 +1422,7 @@ impl Workspace {
                                     .child("×")
                                     .tooltip(Tooltip::text(
                                         i18n::t!("tabs.close_split_tip", "key" => keymap_core::keystroke_label("ctrl-\\")),
-                                        theme.clone(),
+                                        theme,
                                     ))
                                     .on_mouse_down(
                                         MouseButton::Left,
@@ -2286,7 +2286,7 @@ impl Workspace {
         let attention_bright = self.visual_tick.is_multiple_of(2);
         // Items that can be shown/hidden by right-click (O27, `statusbar_hidden` in settings.json).
         // Notifications are always shown.
-        let hidden = settings::get(cx).statusbar_hidden.clone();
+        let hidden = settings::get(cx).statusbar_hidden;
         let shows = |id: &str| statusbar_items::statusbar_shows(&hidden, id);
         let (show_color, show_branch, show_diagnostics, show_terminal) = (
             shows("color"),
@@ -2847,5 +2847,36 @@ impl Workspace {
             }
         })
         .detach();
+    }
+}
+
+impl Workspace {
+    /// "Answer" entry point (a Task header's Next button or an Attention card's "Open to answer"):
+    /// show the question's thread and give the pane room to answer it. One stage column (the ⤢
+    /// convention) and the bottom dock collapsed; both restore with one click (drag the dock up,
+    /// ⤢ back to columns).
+    pub(crate) fn open_question_thread(
+        &mut self,
+        index: usize,
+        panel: Entity<agent_panel::AgentPanel>,
+        thread: usize,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(slot) = self.project_sessions.projects.get_mut(index) {
+            slot.session.agent_panel = panel.clone();
+        }
+        panel.update(cx, |panel, cx| panel.focus_thread(thread, cx));
+        self.give_answer_room(cx);
+    }
+
+    /// Leave as much vertical room as the stage allows while a question waits.
+    pub(crate) fn give_answer_room(&mut self, cx: &mut Context<Self>) {
+        if self.chrome.stage_columns > 1 {
+            self.chrome.stage_columns = 1;
+        }
+        if self.chrome.bottom_height > BOTTOM_DOCK_MIN {
+            self.chrome.bottom_height = BOTTOM_DOCK_MIN;
+        }
+        cx.notify();
     }
 }

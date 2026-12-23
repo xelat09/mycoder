@@ -2,48 +2,20 @@
 
 use super::*;
 
-pub(super) fn branch_input_bar(panel: &mut GitPanel, _cx: &mut Context<GitPanel>) -> AnyElement {
-    let theme = panel.theme.clone();
+pub(super) fn branch_input_bar(panel: &mut GitPanel) -> AnyElement {
     let Some(input) = panel.branch_name.clone() else {
         return div().into_any_element();
     };
-    div()
-        .flex_none()
-        .px(px(10.))
-        .py(px(6.))
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .bg(theme.bg0)
-        .border_b_1()
-        .border_color(theme.border)
-        .child(
-            div()
-                .flex_1()
-                .h(px(24.))
-                .rounded(px(5.))
-                .border_1()
-                .border_color(panel.accent)
-                .bg(theme.bg2)
-                .px(px(6.))
-                .py(px(2.))
-                .child(input),
-        )
-        .child(
-            div()
-                .flex_none()
-                .text_size(TEXT_SM)
-                .text_color(theme.fg2)
-                .child(SharedString::from(i18n::t!(
-                    "git.branch_placeholder",
-                    "key" => "⏎"
-                ))),
-        )
-        .into_any_element()
+    input_bar(
+        &panel.theme,
+        panel.accent,
+        None,
+        input,
+        i18n::t!("git.branch_placeholder", "key" => "⏎").into(),
+    )
 }
 
-pub(super) fn tag_input_bar(panel: &mut GitPanel, _cx: &mut Context<GitPanel>) -> AnyElement {
-    let theme = panel.theme.clone();
+pub(super) fn tag_input_bar(panel: &mut GitPanel) -> AnyElement {
     let Some(input) = panel.tag_name.clone() else {
         return div().into_any_element();
     };
@@ -52,53 +24,16 @@ pub(super) fn tag_input_bar(panel: &mut GitPanel, _cx: &mut Context<GitPanel>) -
         .as_deref()
         .map(|oid| oid.chars().take(8).collect::<String>())
         .unwrap_or_default();
-    div()
-        .flex_none()
-        .px(px(10.))
-        .py(px(6.))
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .bg(theme.bg0)
-        .border_b_1()
-        .border_color(theme.border)
-        .child(
-            div()
-                .flex_none()
-                .text_size(TEXT_SM)
-                .text_color(theme.fg2)
-                .child(SharedString::from(i18n::t!(
-                    "git.tag_input_label",
-                    "commit" => target
-                ))),
-        )
-        .child(
-            div()
-                .flex_1()
-                .h(px(24.))
-                .rounded(px(5.))
-                .border_1()
-                .border_color(panel.accent)
-                .bg(theme.bg2)
-                .px(px(6.))
-                .py(px(2.))
-                .child(input),
-        )
-        .child(
-            div()
-                .flex_none()
-                .text_size(TEXT_SM)
-                .text_color(theme.fg2)
-                .child(SharedString::from(i18n::t!(
-                    "git.tag_placeholder",
-                    "key" => "⏎"
-                ))),
-        )
-        .into_any_element()
+    input_bar(
+        &panel.theme,
+        panel.accent,
+        Some(i18n::t!("git.tag_input_label", "commit" => target).into()),
+        input,
+        i18n::t!("git.tag_placeholder", "key" => "⏎").into(),
+    )
 }
 
-pub(super) fn remote_input_bar(panel: &mut GitPanel, _cx: &mut Context<GitPanel>) -> AnyElement {
-    let theme = panel.theme.clone();
+pub(super) fn remote_input_bar(panel: &mut GitPanel) -> AnyElement {
     let Some(input) = panel.remote_input.clone() else {
         return div().into_any_element();
     };
@@ -108,7 +43,24 @@ pub(super) fn remote_input_bar(panel: &mut GitPanel, _cx: &mut Context<GitPanel>
         Some(crate::RemoteInputKind::SetUrl(name)) => format!("New URL for {name}"),
         None => "Remote".to_string(),
     };
-    div()
+    input_bar(
+        &panel.theme,
+        panel.accent,
+        Some(label.into()),
+        input,
+        "⏎ next · Esc cancel".into(),
+    )
+}
+
+/// Shared frame of the small name/URL bars: optional label, editor field, hint.
+fn input_bar(
+    theme: &Theme,
+    accent: Hsla,
+    label: Option<SharedString>,
+    input: impl IntoElement,
+    hint: SharedString,
+) -> AnyElement {
+    let mut bar = div()
         .flex_none()
         .px(px(10.))
         .py(px(6.))
@@ -117,34 +69,36 @@ pub(super) fn remote_input_bar(panel: &mut GitPanel, _cx: &mut Context<GitPanel>
         .gap(px(6.))
         .bg(theme.bg0)
         .border_b_1()
-        .border_color(theme.border)
-        .child(
+        .border_color(theme.border);
+    if let Some(label) = label {
+        bar = bar.child(
             div()
                 .flex_none()
                 .text_size(TEXT_SM)
                 .text_color(theme.fg2)
-                .child(SharedString::from(label)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .h(px(24.))
-                .rounded(px(5.))
-                .border_1()
-                .border_color(panel.accent)
-                .bg(theme.bg2)
-                .px(px(6.))
-                .py(px(2.))
-                .child(input),
-        )
-        .child(
-            div()
-                .flex_none()
-                .text_size(TEXT_SM)
-                .text_color(theme.fg2)
-                .child(SharedString::from("⏎ next · Esc cancel")),
-        )
-        .into_any_element()
+                .child(label),
+        );
+    }
+    bar.child(
+        div()
+            .flex_1()
+            .h(px(24.))
+            .rounded(px(5.))
+            .border_1()
+            .border_color(accent)
+            .bg(theme.bg2)
+            .px(px(6.))
+            .py(px(2.))
+            .child(input),
+    )
+    .child(
+        div()
+            .flex_none()
+            .text_size(TEXT_SM)
+            .text_color(theme.fg2)
+            .child(hint),
+    )
+    .into_any_element()
 }
 
 pub(super) fn commit_box(panel: &mut GitPanel, cx: &mut Context<GitPanel>) -> AnyElement {
@@ -332,7 +286,6 @@ pub(super) fn commit_box(panel: &mut GitPanel, cx: &mut Context<GitPanel>) -> An
                         "git-menu-commit-push",
                         i18n::t!("git.commit_push_menu"),
                         &theme,
-                        cx,
                     )
                     .on_mouse_down(
                         MouseButton::Left,
@@ -342,23 +295,21 @@ pub(super) fn commit_box(panel: &mut GitPanel, cx: &mut Context<GitPanel>) -> An
                             cx.emit(GitPanelEvent::CommitAndPush);
                         }),
                     ),
-                    menu_item("git-menu-amend", i18n::t!("git.amend_menu"), &theme, cx)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _window, cx| {
-                                this.commit_menu = false;
-                                this.remember_message(cx);
-                                cx.emit(GitPanelEvent::Amend);
-                            }),
-                        ),
-                    menu_item("git-menu-sync", i18n::t!("git.sync_menu"), &theme, cx)
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, _, _window, cx| {
-                                this.commit_menu = false;
-                                cx.emit(GitPanelEvent::Sync);
-                            }),
-                        ),
+                    menu_item("git-menu-amend", i18n::t!("git.amend_menu"), &theme).on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _window, cx| {
+                            this.commit_menu = false;
+                            this.remember_message(cx);
+                            cx.emit(GitPanelEvent::Amend);
+                        }),
+                    ),
+                    menu_item("git-menu-sync", i18n::t!("git.sync_menu"), &theme).on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _window, cx| {
+                            this.commit_menu = false;
+                            cx.emit(GitPanelEvent::Sync);
+                        }),
+                    ),
                 ]),
         );
     }
@@ -525,12 +476,7 @@ fn prefix_row(panel: &mut GitPanel, theme: &Theme, cx: &mut Context<GitPanel>) -
     row.into_any_element()
 }
 
-fn menu_item(
-    id: &'static str,
-    label: String,
-    theme: &Theme,
-    _cx: &mut Context<GitPanel>,
-) -> gpui::Stateful<gpui::Div> {
+fn menu_item(id: &'static str, label: String, theme: &Theme) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .flex()

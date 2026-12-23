@@ -153,23 +153,25 @@ impl EditorView {
     /// Tab inside a session: go to the next tabstop. Returns true when a session
     /// existed (the Tab is consumed even when it was the last one).
     pub(crate) fn snippet_next(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some(mut session) = self.snippets.take() else {
-            return false;
-        };
-        if session.next(&mut self.buffer) {
-            self.snippets = Some(session);
-        }
-        self.after_edit(cx);
-        true
+        self.step_snippet(cx, SnippetSession::next)
     }
 
     /// Shift+Tab inside a session: go to the previous tabstop. Returns true when a
     /// session existed.
     pub(crate) fn snippet_previous(&mut self, cx: &mut Context<Self>) -> bool {
+        self.step_snippet(cx, SnippetSession::previous)
+    }
+
+    /// Walk the live session with `step`, dropping it when the step can no longer track it.
+    fn step_snippet(
+        &mut self,
+        cx: &mut Context<Self>,
+        step: impl FnOnce(&mut SnippetSession, &mut Buffer) -> bool,
+    ) -> bool {
         let Some(mut session) = self.snippets.take() else {
             return false;
         };
-        if session.previous(&mut self.buffer) {
+        if step(&mut session, &mut self.buffer) {
             self.snippets = Some(session);
         }
         self.after_edit(cx);

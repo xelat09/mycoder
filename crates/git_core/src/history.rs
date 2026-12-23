@@ -104,18 +104,8 @@ fn parse_log(text: &str) -> Vec<GraphCommit> {
                 .map(str::to_string)
                 .collect();
             let summary = parts.next().unwrap_or_default().to_string();
-            let refs = parts
-                .next()
-                .unwrap_or_default()
-                .split(',')
-                .map(str::trim)
-                .filter(|reference| !reference.is_empty())
-                .map(str::to_string)
-                .collect();
-            let time_unix_secs = parts
-                .next()
-                .and_then(|time| time.trim().parse().ok())
-                .unwrap_or(0);
+            let refs = parse_refs(parts.next().unwrap_or_default());
+            let time_unix_secs = parse_time(parts.next().unwrap_or_default());
             Some(RawCommit {
                 oid,
                 short,
@@ -129,6 +119,20 @@ fn parse_log(text: &str) -> Vec<GraphCommit> {
     layout_graph(&raws)
 }
 
+/// `%D` ref names: comma separated, with surrounding whitespace.
+fn parse_refs(text: &str) -> Vec<String> {
+    text.split(',')
+        .map(str::trim)
+        .filter(|reference| !reference.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// A Unix timestamp field; 0 when Git did not provide one.
+fn parse_time(text: &str) -> i64 {
+    text.trim().parse().unwrap_or(0)
+}
+
 /// Lane assignment for a topo-ordered history. Pure function, unit tested.
 ///
 /// `lanes[l]` holds the commit hash that lane `l` is waiting to draw next. A commit
@@ -140,11 +144,7 @@ fn layout_graph(raws: &[RawCommit]) -> Vec<GraphCommit> {
     let mut result = Vec::with_capacity(raws.len());
 
     for raw in raws {
-        let lanes_in: Vec<usize> = lanes
-            .iter()
-            .enumerate()
-            .filter_map(|(index, lane)| lane.as_ref().map(|_| index))
-            .collect();
+        let lanes_in = occupied_lanes(&lanes);
 
         let dot_lane = match lanes
             .iter()
@@ -168,10 +168,7 @@ fn layout_graph(raws: &[RawCommit]) -> Vec<GraphCommit> {
             }
         }
 
-        match raw.parents.first() {
-            Some(first) => lanes[dot_lane] = Some(first.clone()),
-            None => lanes[dot_lane] = None,
-        }
+        lanes[dot_lane] = raw.parents.first().cloned();
         for parent in raw.parents.iter().skip(1) {
             let target = lanes
                 .iter()
@@ -189,11 +186,7 @@ fn layout_graph(raws: &[RawCommit]) -> Vec<GraphCommit> {
             lanes.pop();
         }
 
-        let lanes_out: Vec<usize> = lanes
-            .iter()
-            .enumerate()
-            .filter_map(|(index, lane)| lane.as_ref().map(|_| index))
-            .collect();
+        let lanes_out = occupied_lanes(&lanes);
 
         result.push(GraphCommit {
             oid: raw.oid.clone(),
@@ -208,6 +201,15 @@ fn layout_graph(raws: &[RawCommit]) -> Vec<GraphCommit> {
         });
     }
     result
+}
+
+/// Indices of the lanes that are waiting for a commit.
+fn occupied_lanes(lanes: &[Option<String>]) -> Vec<usize> {
+    lanes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, lane)| lane.as_ref().map(|_| index))
+        .collect()
 }
 
 /// Commits `upstream..HEAD` in the order the interactive rebase todo wants
@@ -303,7 +305,7 @@ pub fn detail(host: &dyn Host, dir: &Path, oid: &str) -> Result<Option<CommitDet
     }
     let text = stdout_text(&output);
     let mut parts = text.split(FIELD);
-    let mut detail = CommitDetail {
+    let detail = CommitDetail {
         oid: parts.next().unwrap_or_default().to_string(),
         short_oid: parts.next().unwrap_or_default().to_string(),
         parents: parts
@@ -314,23 +316,12 @@ pub fn detail(host: &dyn Host, dir: &Path, oid: &str) -> Result<Option<CommitDet
             .collect(),
         author: parts.next().unwrap_or_default().to_string(),
         email: parts.next().unwrap_or_default().to_string(),
-        time_unix_secs: parts
-            .next()
-            .and_then(|time| time.trim().parse().ok())
-            .unwrap_or(0),
-        refs: parts
-            .next()
-            .unwrap_or_default()
-            .split(',')
-            .map(str::trim)
-            .filter(|reference| !reference.is_empty())
-            .map(str::to_string)
-            .collect(),
+        time_unix_secs: parse_time(parts.next().unwrap_or_default()),
+        refs: parse_refs(parts.next().unwrap_or_default()),
         summary: parts.next().unwrap_or_default().to_string(),
         body: parts.next().unwrap_or_default().trim().to_string(),
-        files: Vec::new(),
+        files: changed_files(host, dir, oid)?,
     };
-    detail.files = changed_files(host, dir, oid)?;
     Ok(Some(detail))
 }
 
@@ -459,44 +450,31 @@ pub fn parse_name_status(bytes: &[u8]) -> Vec<(StatusKind, PathBuf)> {
 
 /// Full patch of a commit (no color, no external diff).
 pub fn commit_patch(host: &dyn Host, dir: &Path, oid: &str) -> Result<String> {
-    let output = run(
-        host,
-        dir,
-        &[
-            "--no-optional-locks",
-            "show",
-            "--format=",
-            "--patch",
-            "--unified=8",
-            "--no-color",
-            "--no-ext-diff",
-            oid,
-            "--",
-        ],
-    )?;
-    command::ensure_success(&output, "git show failed")?;
-    Ok(stdout_text(&output))
+    show_patch(host, dir, oid, None)
 }
 
 /// Patch of one file inside a commit.
 pub fn commit_file_patch(host: &dyn Host, dir: &Path, oid: &str, path: &Path) -> Result<String> {
-    let path = path.to_string_lossy();
-    let output = run(
-        host,
-        dir,
-        &[
-            "--no-optional-locks",
-            "show",
-            "--format=",
-            "--patch",
-            "--unified=8",
-            "--no-color",
-            "--no-ext-diff",
-            oid,
-            "--",
-            path.as_ref(),
-        ],
-    )?;
+    show_patch(host, dir, oid, Some(path))
+}
+
+fn show_patch(host: &dyn Host, dir: &Path, oid: &str, path: Option<&Path>) -> Result<String> {
+    let mut args = vec![
+        "--no-optional-locks",
+        "show",
+        "--format=",
+        "--patch",
+        "--unified=8",
+        "--no-color",
+        "--no-ext-diff",
+        oid,
+        "--",
+    ];
+    let path = path.map(|path| path.to_string_lossy().into_owned());
+    if let Some(path) = &path {
+        args.push(path);
+    }
+    let output = run(host, dir, &args)?;
     command::ensure_success(&output, "git show failed")?;
     Ok(stdout_text(&output))
 }

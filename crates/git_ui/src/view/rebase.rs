@@ -5,16 +5,11 @@ use super::*;
 pub(super) fn rebase_overlay(panel: &mut GitPanel, cx: &mut Context<GitPanel>) -> AnyElement {
     let theme = panel.theme.clone();
     let accent = panel.accent;
-    let Some(plan) = panel.rebase_plan.clone() else {
+    let Some(crate::RebasePlan { upstream, rows }) = panel.rebase_plan.clone() else {
         return div().into_any_element();
     };
     let busy = panel.busy;
-    let upstream = plan.upstream.clone();
-    let rows = plan.rows.clone();
-    let todo: Vec<(String, String)> = rows
-        .iter()
-        .map(|row| (row.action.command().to_string(), row.oid.clone()))
-        .collect();
+    let todo = panel.rebase_todo().unwrap_or_default();
 
     let mut list = div()
         .id("rebase-rows")
@@ -33,6 +28,32 @@ pub(super) fn rebase_overlay(panel: &mut GitPanel, cx: &mut Context<GitPanel>) -
         };
         let up_enabled = index > 0;
         let down_enabled = index + 1 < rows.len();
+        let move_button = |id: &'static str,
+                           enabled: bool,
+                           delta: isize,
+                           glyph: &'static str,
+                           cx: &mut Context<GitPanel>| {
+            div()
+                .id((id, index))
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(18.))
+                .rounded(px(3.))
+                .text_color(if enabled { theme.fg1 } else { theme.border })
+                .when(enabled, |button| {
+                    button
+                        .cursor_pointer()
+                        .hover(|style| style.bg(theme.bg3))
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _window, cx| {
+                                this.move_rebase_row(index, delta, cx)
+                            }),
+                        )
+                })
+                .child(glyph)
+        };
         list = list.child(
             div()
                 .id(("rebase-row", index))
@@ -84,54 +105,8 @@ pub(super) fn rebase_overlay(panel: &mut GitPanel, cx: &mut Context<GitPanel>) -
                         .text_color(theme.fg1)
                         .child(row.summary.clone()),
                 )
-                .child(
-                    div()
-                        .id(("rebase-up", index))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(18.))
-                        .rounded(px(3.))
-                        .text_color(if up_enabled { theme.fg1 } else { theme.border })
-                        .when(up_enabled, |button| {
-                            button
-                                .cursor_pointer()
-                                .hover(|style| style.bg(theme.bg3))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _, _window, cx| {
-                                        this.move_rebase_row(index, -1, cx)
-                                    }),
-                                )
-                        })
-                        .child("↑"),
-                )
-                .child(
-                    div()
-                        .id(("rebase-down", index))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .size(px(18.))
-                        .rounded(px(3.))
-                        .text_color(if down_enabled {
-                            theme.fg1
-                        } else {
-                            theme.border
-                        })
-                        .when(down_enabled, |button| {
-                            button
-                                .cursor_pointer()
-                                .hover(|style| style.bg(theme.bg3))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _, _window, cx| {
-                                        this.move_rebase_row(index, 1, cx)
-                                    }),
-                                )
-                        })
-                        .child("↓"),
-                ),
+                .child(move_button("rebase-up", up_enabled, -1, "↑", cx))
+                .child(move_button("rebase-down", down_enabled, 1, "↓", cx)),
         );
     }
 

@@ -78,7 +78,7 @@ impl Workspace {
             also_branch,
             name: slot.task_space.title.clone(),
             path: SharedString::from(root.display().to_string()),
-            branch: branch.clone().map(SharedString::from),
+            branch: branch.map(SharedString::from),
             stakes: None,
             skip_next: false,
         });

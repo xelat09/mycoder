@@ -278,7 +278,7 @@ impl Workspace {
         integration: usize,
         cx: &mut Context<Self>,
     ) -> Option<(Entity<AgentPanel>, usize)> {
-        let agent = settings::get(cx).captain_agent.clone()?;
+        let agent = settings::get(cx).captain_agent?;
         let repository = self
             .project_sessions
             .projects

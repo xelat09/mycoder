@@ -87,7 +87,7 @@ impl Workspace {
                 .child(label)
                 .tooltip(Tooltip::text(
                     i18n::t!("usage.chip_tip", "agent" => key.label()),
-                    theme.clone(),
+                    theme,
                 ))
                 .on_mouse_down(
                     MouseButton::Left,

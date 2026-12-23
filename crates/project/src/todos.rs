@@ -74,8 +74,7 @@ pub fn toggle_todo_line(text: &str, line: usize) -> Option<(String, bool)> {
             false,
         )
     };
-    let owned = new_line;
-    lines[line] = &owned;
+    lines[line] = &new_line;
     Some((lines.join("\n"), now_done))
 }
 
@@ -119,12 +118,19 @@ pub fn add_todos_on(host: &dyn Host, root: &Path, texts: &[String], today: &str)
 pub fn add_todo_on(host: &dyn Host, root: &Path, text: &str) -> Result<()> {
     let text = text.trim();
     anyhow::ensure!(!text.is_empty(), "do not add an empty item");
+    let today = today_on(host, root)?;
+    add_todos_on(host, root, &[text.to_string()], &today)
+}
+
+/// Today's date (`YYYY-MM-DD`) from the machine that owns `root` (`date +%F`; for remote projects
+/// that machine's today = the working location's time is the truth).
+fn today_on(host: &dyn Host, root: &Path) -> Result<String> {
     let output = host
         .run_command(&host::CommandSpec::new("date", root).args(["+%F"]))
         .context("failed to get the date")?;
     let today = String::from_utf8_lossy(&output.stdout).trim().to_string();
     anyhow::ensure!(!today.is_empty(), "date is empty");
-    add_todos_on(host, root, &[text.to_string()], &today)
+    Ok(today)
 }
 
 /// The pure part of appending: if a `# today` heading exists, append to the end of that section; otherwise create a section at the **top**
@@ -181,11 +187,7 @@ pub fn append_todos(current: &str, texts: &[String], today: &str) -> String {
 /// one-shot generation template ([`crate::oneshot_text_on`]).
 pub fn daily_plan_on(host: &dyn Host, root: &Path, template: &str) -> Result<usize> {
     let items = draft_daily_plan_on(host, root, template)?;
-    let output = host
-        .run_command(&host::CommandSpec::new("date", root).args(["+%F"]))
-        .context("failed to get the date")?;
-    let today = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    anyhow::ensure!(!today.is_empty(), "date is empty");
+    let today = today_on(host, root)?;
     let count = items.len();
     add_todos_on(host, root, &items, &today)?;
     Ok(count)

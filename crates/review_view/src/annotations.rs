@@ -14,6 +14,8 @@ use gpui::{
     div, prelude::*, px, Context, FontWeight, KeyDownEvent, ListOffset, MouseButton, SharedString,
     Window,
 };
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 use storage::ReviewNoteRecord;
 
 /// The number of lines in the original excerpt to appear on the repositioned note card.
@@ -164,7 +166,7 @@ impl ReviewView {
         };
         let file = self.rows.get(low)?.file();
         let entry = diff.files.get(file)?;
-        let syntax = self.syntax.get(file).cloned().flatten();
+        let syntax = self.file_syntax(file);
         let mut excerpt = Vec::new();
         let (mut new_lines, mut old_lines) = (Vec::new(), Vec::new());
         for row in self.rows.get(low..=high)? {
@@ -289,8 +291,7 @@ impl ReviewView {
                         note.body = body;
                         note.state = ReviewNoteState::Unsent;
                         note.updated_at = now;
-                    }
-                    if let Some(note) = self.notes.iter().find(|note| note.id == id).cloned() {
+                        let note = note.clone();
                         self.persist_note(&note, cx);
                     }
                 }
@@ -405,7 +406,7 @@ impl ReviewView {
                 continue; // Files that disappeared from the difference (does not appear on the line. Visible from the tray)
             };
             let file = &diff.files[file_index];
-            let syntax = self.syntax.get(file_index).cloned().flatten();
+            let syntax = self.file_syntax(file_index);
             let full = syntax.as_ref().and_then(|syntax| match target.side {
                 NoteSide::New => syntax.new.as_ref(),
                 NoteSide::Old => syntax.old.as_ref(),
@@ -717,14 +718,7 @@ impl ReviewView {
                 .excerpt
                 .iter()
                 .take(LOST_EXCERPT_LINES)
-                .map(|line| {
-                    let marker = match line.kind {
-                        ExcerptKind::Added => '+',
-                        ExcerptKind::Removed => '-',
-                        ExcerptKind::Context => ' ',
-                    };
-                    format!("{marker}{}", line.text)
-                })
+                .map(|line| format!("{}{}", line.kind.marker(), line.text))
                 .collect()
         } else {
             Vec::new()
@@ -1334,16 +1328,16 @@ fn spawn_note_writer(
 }
 
 pub(crate) fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis() as i64)
         .unwrap_or(0)
 }
 
 /// Note id (time + process + serial number. Even if two entries are created in the same millisecond, they will not overlap).
 pub(crate) fn new_note_id(now: i64) -> String {
-    static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let sequence = SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
     format!("note-{now}-{}-{sequence}", std::process::id())
 }
 

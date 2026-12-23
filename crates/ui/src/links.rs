@@ -105,11 +105,27 @@ fn url_length(text: &str) -> usize {
     if let Some(literal) = ipv6_literal_length(&text[length..]) {
         length += literal;
     }
-    length
-        + text[length..]
-            .char_indices()
-            .find(|(_, character)| ends_url(*character))
-            .map_or(text.len() - length, |(offset, _)| offset)
+    length + url_rest_length(text, length)
+}
+
+/// Byte length of the rest of `text` from `start` up to the first URL-ending character.
+fn url_rest_length(text: &str, start: usize) -> usize {
+    text[start..]
+        .char_indices()
+        .find(|(_, character)| ends_url(*character))
+        .map_or(text.len() - start, |(offset, _)| offset)
+}
+
+/// Byte length of the leading run of ASCII digits.
+fn digit_run_length(text: &str) -> usize {
+    text.bytes()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count()
+}
+
+/// Whether `text` is a non-empty run of ASCII digits.
+fn is_digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 /// Byte length of a decimal IPv4 (`127.0.0.1`). None unless there are 4 octets, each 0–255.
@@ -122,10 +138,7 @@ fn ipv4_length(text: &str) -> Option<usize> {
             }
             length += 1;
         }
-        let digits = text[length..]
-            .bytes()
-            .take_while(|byte| byte.is_ascii_digit())
-            .count();
+        let digits = digit_run_length(&text[length..]);
         if digits == 0 || digits > 3 || text[length..length + digits].parse::<u8>().is_err() {
             return None;
         }
@@ -145,10 +158,7 @@ fn local_url_length(text: &str) -> Option<usize> {
         ipv4_length(text)?
     };
     let rest = text[host..].strip_prefix(':')?;
-    let port_digits = rest
-        .bytes()
-        .take_while(|byte| byte.is_ascii_digit())
-        .count();
+    let port_digits = digit_run_length(rest);
     if port_digits == 0 || rest[..port_digits].parse::<u16>().is_err() {
         return None;
     }
@@ -159,10 +169,7 @@ fn local_url_length(text: &str) -> Option<usize> {
         return None;
     }
     if next == Some('/') {
-        length += text[length..]
-            .char_indices()
-            .find(|(_, character)| ends_url(*character))
-            .map_or(text.len() - length, |(offset, _)| offset);
+        length += url_rest_length(text, length);
     }
     Some(trim_trailing_punctuation(&text[..length]).len())
 }
@@ -232,20 +239,11 @@ fn split_position_after_drive(token: &str) -> (&str, Option<u32>, Option<u32>) {
     let (last, middle, head) = (parts.next(), parts.next(), parts.next());
     match (head, middle, last) {
         // `path:line:column`
-        (Some(path), Some(line), Some(column))
-            if !line.is_empty()
-                && line.chars().all(|character| character.is_ascii_digit())
-                && !column.is_empty()
-                && column.chars().all(|character| character.is_ascii_digit()) =>
-        {
+        (Some(path), Some(line), Some(column)) if is_digits(line) && is_digits(column) => {
             (path, line.parse().ok(), column.parse().ok())
         }
         // `path:line`
-        (None, Some(path), Some(line))
-            if !line.is_empty() && line.chars().all(|character| character.is_ascii_digit()) =>
-        {
-            (path, line.parse().ok(), None)
-        }
+        (None, Some(path), Some(line)) if is_digits(line) => (path, line.parse().ok(), None),
         _ => (token, None, None),
     }
 }
@@ -349,21 +347,13 @@ pub fn find_links(text: &str) -> Vec<TextLink> {
         // A following `:number` is a line number (another `:number` is a column).
         if text[token_end..].starts_with(':') {
             let digits_start = token_end + 1;
-            let digits_end = digits_start
-                + text[digits_start..]
-                    .bytes()
-                    .take_while(|byte| byte.is_ascii_digit())
-                    .count();
+            let digits_end = digits_start + digit_run_length(&text[digits_start..]);
             if digits_end > digits_start {
                 line = text[digits_start..digits_end].parse().ok();
                 token_end = digits_end;
                 if text[token_end..].starts_with(':') {
                     let column_start = token_end + 1;
-                    let column_end = column_start
-                        + text[column_start..]
-                            .bytes()
-                            .take_while(|byte| byte.is_ascii_digit())
-                            .count();
+                    let column_end = column_start + digit_run_length(&text[column_start..]);
                     if column_end > column_start {
                         column = text[column_start..column_end].parse().ok();
                         token_end = column_end;

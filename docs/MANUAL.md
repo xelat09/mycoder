@@ -178,7 +178,7 @@ Highlighting covers Rust, TypeScript/TSX, JavaScript, Python, Go, JSON, YAML, TO
 
 ### Workbench layout
 
-The thread tab/tools/token band is one row whose height never grows; overflow goes into the ☰ all-threads drawer, and a live digest gives one line per thread. A 248px work gutter holds Todos / Queued / Goal / Threads / Context (folding automatically in narrow panels); answer cards stay above the composer. The token meter is always visible with a `/compact` chip.
+The thread tab/tools/token band is one row whose height never grows; overflow goes into the ☰ all-threads drawer, and a live digest gives one line per thread. A 248px work gutter holds Todos / Queued / Goal / Threads / Context (folding automatically in narrow panels); approval and sign-in cards stay above the composer. The token meter is always visible with a `/compact` chip.
 
 ### Composer completion and shell mode
 
@@ -189,19 +189,21 @@ The thread tab/tools/token band is one row whose height never grows; overflow go
 
 Sending while a turn runs queues the prompt for the end of the turn. The Queued gutter shows the count; "Interrupt & send" sends immediately and "Steer now" injects it into the running turn.
 
-### Approvals and checkpoints
+### Approvals, questions and checkpoints
 
 - An approval request shows what the agent wants to do before it runs: a summary, the command or arguments as text, and the folder it runs in. Control and bidirectional characters appear as `[U+202E]`-style markers, and risky-looking commands (`sudo`, `rm -rf`, `mkfs`, `dd of=`, `curl | sh`, `chmod 777 /`) get a red "check" alert — a heuristic, not a guarantee. Long bodies fold; "show N more lines" expands them.
-- The card is keyboard-operable: Up/Down choose an option, Enter activates it, Escape rejects. The default selection is Reject.
+- The approval card is keyboard-operable: Up/Down choose an option, Enter activates it, Escape rejects. The default selection is Reject.
+- When the agent asks you to choose (AskUserQuestion-style), the question is its own turn in the transcript: a tinted row with your thread color, the question text, one choice row per option (radio for single choice, checkbox for several, with the option descriptions), and a free-text field for your own answer or a note on a pick. Submit sends the answer; Decline tells the agent you dismissed it. The row is keyboard-operable (`↑↓` walk, Enter select, Tab next, Esc declines — from the text field the first Esc returns to the row and keeps your text), and it never steals focus from a half-written prompt.
+- A single-choice question with one field answers on the click; anything with several fields or a written note waits for Submit. After it is answered (or declined, or cancelled by the turn ending) the row collapses to a compact "? question ↳ answer" record that stays in the conversation, is restored with the thread and is included in copies and exports.
 - Before every approved write, mycoder records a checkpoint. The ⟲ card under the turn lists the changed files: per file Keep or Undo, and for the whole turn Undo turn or Keep; Review shows the diff. Undo is locked while another agent runs in the project, and a file changed after the turn is flagged.
-- Hovering a message shows Retry (on a failed last turn), Edit (loads the last prompt into the composer) and Fork (a new thread from that point).
-- Notices above the composer gather sign-in, usage, queued prompts, removed worktrees and handoff recaps; the chip in the tab band counts running, queued and waiting threads.
+- Hovering a message shows Retry (on a failed last turn), Edit (loads the last prompt into the composer) and Fork (a new thread from that point). The buttons sit in a strip right of the row, so they never cover text.
+- Notices above the composer gather sign-in, usage, queued prompts, removed worktrees and handoff recaps; the chip in the tab band counts running, queued and waiting threads (zero counts are hidden).
 
 ### Threads and history
 
 - Double-click a thread tab to rename it; right-click for Rename / Continue in a new session / Close. `Ctrl+T` / `Ctrl+W` inside the Threads tab create/close threads; `Ctrl+Tab` / `Ctrl+Shift+Tab` or `Ctrl+Alt+Left/Right` switch them.
 - `Ctrl+Shift+H` opens history: this project's threads, the agent's past CLI conversations, and full-text matches across all threads. Continue in a new session keeps the old conversation and attaches an excerpt to the next request.
-- The transcript shows `⏺ tool(args)` and `⎿ result`, with long results, thinking and user messages collapsed; subagent steps fold under their parent. A message rail appears at three or more of your messages and "Jump to latest" while reading back.
+- The transcript shows `⏺ tool(args)` and `⎿ result`, with long results, thinking and user messages collapsed; subagent steps fold under their parent, and an editable file shows its diff plus a `Preview ↗` link on the step line. A message rail appears at three or more of your messages and "Jump to latest" while reading back.
 
 ### To check and notifications
 
@@ -219,6 +221,7 @@ Fleet runs agents in parallel on separate worktrees. Enter with `Ctrl+Shift+M` o
 
 - The sidebar lists Captain, Attention, Task rows and "+ Task"; the stage holds one to three Task cards. `Ctrl+N` creates a Task, `Ctrl+Shift+1/2/3` arranges cards, `Ctrl+Alt+G` toggles Formation, `Ctrl+0` focuses Captain, and `Ctrl+Shift+U` jumps to the next item needing action.
 - A card's Next button moves it from running to review to integrate to cleanup; **integration always requires a human press**. `Ctrl+Shift+Backspace` or Delete in the sidebar opens cleanup. Captain proposes Task splits for approval.
+- When a Task stops on a question, its Next button reads Answer (and the Attention card offers "Open to answer"): pressing it opens the question's thread and expands the pane — one stage column, bottom dock collapsed — so the question fits without scrolling. Both restore with one click (drag the dock back up, `⤢` for columns).
 - Task setup uses `.mycoder/worktree-setup.sh` and `.worktreeinclude`. Full layouts and lifecycle: `docs/FLEET.md`.
 
 ## 10. Chat

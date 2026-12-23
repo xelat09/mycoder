@@ -37,6 +37,64 @@ pub(crate) enum Entry {
     /// A shell command run by the human via a leading `!` in the composer (`! <command>` → `⎿ output`, #37, `shell.rs`).
     /// Not a model turn. Its result is attached to the next prompt.
     Shell(Box<shell::ShellRun>),
+    /// A question the agent asked (ACP Elicitation). Interactive while it waits ([`question::PendingElicitation`]
+    /// holds the live half on the thread), a compact record afterwards — the conversation keeps what was
+    /// asked and how it ended.
+    Question(QuestionRecord),
+}
+
+/// A resolved (or crashed mid-answer) question as the transcript keeps it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct QuestionRecord {
+    /// The question text (`CreateElicitationRequest.message`).
+    pub(crate) message: SharedString,
+    /// Labels of the chosen answers (option titles when known, otherwise the typed text).
+    #[serde(default)]
+    pub(crate) answer: Vec<SharedString>,
+    /// How it ended; `None` while it still waits (a crash mid-question restores it as waiting).
+    #[serde(default)]
+    pub(crate) outcome: Option<QuestionOutcome>,
+}
+
+/// How a question ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum QuestionOutcome {
+    /// The human answered; `answer` carries the labels.
+    Answered,
+    /// The human declined (Esc, the Decline button, closing the thread).
+    Declined,
+    /// The turn ended or the session failed while the question waited.
+    Cancelled,
+}
+
+impl QuestionRecord {
+    /// DB content of the `question` role. JSON, so fields can grow without old rows going unreadable.
+    pub(crate) fn stored_content(&self) -> String {
+        serde_json::to_string(self).unwrap_or_else(|_| self.message.to_string())
+    }
+
+    /// Restore from a `question` turn row. `None` = unreadable (caller falls back to raw prose).
+    pub(crate) fn from_stored(content: &str) -> Option<Self> {
+        serde_json::from_str(content).ok()
+    }
+}
+
+impl Entry {
+    /// The `(role, content)` row this entry persists as (M12-1). `content` is plain text except
+    /// where a variant says otherwise (shell, question).
+    pub(crate) fn stored_turn(&self) -> (&'static str, String) {
+        match self {
+            Entry::User(text) => ("user", text.to_string()),
+            Entry::AutoPrompt(auto) => (auto_prompt::AUTO_PROMPT_ROLE, auto.wire()),
+            Entry::Thinking(text) => ("thinking", text.to_string()),
+            Entry::Step { tool, .. } => ("step", tool.to_string()),
+            Entry::Agent(text) => ("agent", text.to_string()),
+            Entry::Checkpoint { id, label } => ("checkpoint", format!("{id}\t{label}")),
+            Entry::Notice(text) => ("notice", text.to_string()),
+            Entry::Shell(run) => ("shell", run.stored_content()),
+            Entry::Question(record) => ("question", record.stored_content()),
+        }
+    }
 }
 
 /// Show marks on the message rail (O17) only when there are at least this many user utterances (fewer are fine in the list).
@@ -462,5 +520,14 @@ pub(crate) fn entry_plain_text(entry: &Entry) -> String {
         },
         Entry::Checkpoint { label, .. } => format!("checkpoint — {label}"),
         Entry::Shell(run) => run.plain_text(),
+        Entry::Question(record) => {
+            let outcome = match record.outcome {
+                Some(QuestionOutcome::Answered) => record.answer.join(" · "),
+                Some(QuestionOutcome::Declined) => i18n::t!("agent.question_declined"),
+                Some(QuestionOutcome::Cancelled) => i18n::t!("agent.question_cancelled"),
+                None => i18n::t!("agent.question_unanswered"),
+            };
+            format!("{}\n↳ {outcome}", record.message)
+        }
     }
 }

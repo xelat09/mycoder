@@ -5,9 +5,9 @@ use gpui::{
     Window,
 };
 use project::file_operations::FileOperationHistory;
-use project::{DirListings, Worktree};
+use project::{DirListings, Entry, StatusKind, Worktree};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone)]
@@ -38,7 +38,7 @@ pub struct DiscardConfirm {
     pub path: PathBuf,
     /// The git state at the time of the click. Explain in the body that untracked files and files that were only added
     /// (with no git state to restore to) will be moved to the trash.
-    pub status: project::StatusKind,
+    pub status: StatusKind,
 }
 
 #[derive(Clone)]
@@ -58,7 +58,7 @@ pub enum NamingKind {
 }
 
 impl Naming {
-    /// Where to insert the input row in the tree (the form passed to [`tree_display_rows`]).
+    /// Where to insert the input row in the tree (the `naming` parameter of [`tree_display_rows`]).
     pub fn placement(&self) -> NamingPlacement<'_> {
         NamingPlacement {
             kind: self.kind,
@@ -146,6 +146,7 @@ pub enum ViewMode {
 /// Per-Project tree/navigation state. Filesystem reads happen only via `refresh` (synchronous) or
 /// `directories_to_read` → [`project::read_listings_on`] in the background → `apply_listings` (asynchronous).
 /// Building rows itself performs no I/O.
+#[derive(Default)]
 pub struct ExplorerProject {
     pub expanded: HashSet<PathBuf>,
     pub rows: Vec<TreeRow>,
@@ -161,21 +162,6 @@ pub struct ExplorerProject {
     refresh_generation: u64,
 }
 
-impl Default for ExplorerProject {
-    fn default() -> Self {
-        Self {
-            expanded: HashSet::new(),
-            rows: Vec::new(),
-            selected: None,
-            current_dir: None,
-            history: FileOperationHistory::default(),
-            recent: Vec::new(),
-            dir_listings: RefCell::new(HashMap::new()),
-            refresh_generation: 0,
-        }
-    }
-}
-
 impl ExplorerProject {
     /// Synchronous version: read and apply in one go. For local use (finishes instantly). For remote, each directory
     /// costs an SSH round trip, so the controller sends only the read to the background.
@@ -183,10 +169,9 @@ impl ExplorerProject {
         let root = worktree.root().to_path_buf();
         let mut listings = DirListings::new();
         for directory in self.directories_to_read(&root) {
-            listings.insert(
-                directory.clone(),
-                worktree.read_any_dir(&directory).unwrap_or_default(),
-            );
+            // An unreadable directory is shown as empty rather than aborting the whole refresh.
+            let entries = worktree.read_any_dir(&directory).unwrap_or_default();
+            listings.insert(directory, entries);
         }
         self.apply_listings(&root, listings);
     }
@@ -209,7 +194,7 @@ impl ExplorerProject {
                 let Some(parent) = directory.parent() else {
                     break;
                 };
-                if parent.starts_with(root) || parent == root {
+                if parent.starts_with(root) {
                     directory = parent;
                 } else {
                     // Browsing outside root does not build a column chain, so `current` alone is enough.
@@ -276,7 +261,7 @@ impl ExplorerProject {
     }
 
     /// Render-safe cache lookup. Missing directories are empty until the controller refreshes.
-    pub fn listed_dir(&self, dir: &Path) -> Vec<project::Entry> {
+    pub fn listed_dir(&self, dir: &Path) -> Vec<Entry> {
         self.dir_listings
             .borrow()
             .get(dir)
@@ -661,6 +646,14 @@ mod tests {
         assert_eq!(widest_display_row(&[], &[]), None);
     }
 
+    fn listed_names(project: &ExplorerProject, dir: &Path) -> Vec<String> {
+        project
+            .listed_dir(dir)
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect()
+    }
+
     #[test]
     fn refresh_caches_every_directory_in_column_chain() {
         let root = std::env::temp_dir().join(format!(
@@ -686,30 +679,9 @@ mod tests {
         };
         project.refresh(&worktree);
 
-        assert_eq!(
-            project
-                .listed_dir(&first)
-                .iter()
-                .map(|entry| entry.name.as_str())
-                .collect::<Vec<_>>(),
-            vec!["second"]
-        );
-        assert_eq!(
-            project
-                .listed_dir(&second)
-                .iter()
-                .map(|entry| entry.name.as_str())
-                .collect::<Vec<_>>(),
-            vec!["current"]
-        );
-        assert_eq!(
-            project
-                .listed_dir(&current)
-                .iter()
-                .map(|entry| entry.name.as_str())
-                .collect::<Vec<_>>(),
-            vec!["leaf.txt"]
-        );
+        assert_eq!(listed_names(&project, &first), ["second"]);
+        assert_eq!(listed_names(&project, &second), ["current"]);
+        assert_eq!(listed_names(&project, &current), ["leaf.txt"]);
 
         std::fs::remove_dir_all(root).expect("remove the test directory");
     }

@@ -197,7 +197,7 @@ impl Workspace {
     ) {
         let settings = settings::get(cx);
         let current = settings.terminal_shell.trim().to_string();
-        let current_args = settings.terminal_shell_args.clone();
+        let current_args = settings.terminal_shell_args;
         let mut items = vec![PickerItem::new(
             0,
             i18n::t!("settings.shell_picker_default"),
@@ -235,7 +235,7 @@ impl Workspace {
             let shown = workspace.update_in(cx, |workspace, window, cx| {
                 let settings = settings::get(cx);
                 let current = settings.terminal_shell.trim().to_string();
-                let current_args = settings.terminal_shell_args.clone();
+                let current_args = settings.terminal_shell_args;
                 let usual = usual_shell(&shells, &current, &current_args);
                 let items = shells
                     .iter()

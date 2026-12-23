@@ -11,6 +11,9 @@ mod view;
 #[cfg(test)]
 mod tests;
 
+use std::collections::BTreeMap;
+use std::time::Instant;
+
 use super::*;
 use focus::*;
 
@@ -25,15 +28,15 @@ pub(crate) struct PendingElicitation {
     pub(crate) fields: Vec<ElicitationField>,
     /// Current selections per field (field.name → chosen values). Single-select has one element; multi-select
     /// toggles on each click.
-    pub(crate) selections: std::collections::BTreeMap<String, Vec<String>>,
+    pub(crate) selections: BTreeMap<String, Vec<String>>,
     /// Free-text fields: field.name → input. Only present for questions with an Other option.
-    pub(crate) custom_inputs: std::collections::BTreeMap<String, Entity<EditorView>>,
+    pub(crate) custom_inputs: BTreeMap<String, Entity<EditorView>>,
     /// Copies of free-text input (field.name → current text). Rendering and the "answered" check read these.
-    pub(crate) custom_texts: std::collections::BTreeMap<String, String>,
+    pub(crate) custom_texts: BTreeMap<String, String>,
     /// Answer channel: `Some(selections)` = Accept / `None` = Decline. Dropping it also declines.
     pub(crate) respond: mpsc::UnboundedSender<Option<Vec<(String, Vec<String>)>>>,
     /// Time the question arrived (Action Required sorts by longest wait).
-    pub(crate) since: std::time::Instant,
+    pub(crate) since: Instant,
     /// Keyboard focus of the card and the option/input it points at.
     pub(crate) focus: QuestionFocus,
     /// Take keyboard focus once when the card first appears on the active thread.
@@ -68,13 +71,13 @@ impl PendingElicitation {
             theme,
             color,
         } = arrival;
-        let mut custom_inputs = std::collections::BTreeMap::new();
+        let mut custom_inputs = BTreeMap::new();
         let mut subscriptions = Vec::new();
         for field in fields.iter().filter(|field| field.custom_answer.is_some()) {
             // Confirm on Enter (do not emit Submit for the Enter that confirms IME composition).
             let input = cx.new(|cx| {
                 let mut input = EditorView::plain(theme.clone(), color, true, cx);
-                input.set_typography(12.0, 4, cx);
+                input.set_typography(12.5, 4, cx);
                 input
             });
             let (thread, name) = (thread_id.clone(), field.name.clone());
@@ -97,11 +100,11 @@ impl PendingElicitation {
             entry_index,
             message: SharedString::from(message),
             fields,
-            selections: std::collections::BTreeMap::new(),
+            selections: BTreeMap::new(),
             custom_inputs,
-            custom_texts: std::collections::BTreeMap::new(),
+            custom_texts: BTreeMap::new(),
             respond,
-            since: std::time::Instant::now(),
+            since: Instant::now(),
             focus: QuestionFocus::new(cx),
             needs_focus: true,
             _subscriptions: subscriptions,
@@ -167,6 +170,19 @@ impl Thread {
 }
 
 impl AgentPanel {
+    /// Pending question of the active thread, if any.
+    fn active_pending(&self) -> Option<&PendingElicitation> {
+        self.threads.get(self.active)?.pending_elicitation.as_ref()
+    }
+
+    /// Mutable pending question of the active thread, if any.
+    fn active_pending_mut(&mut self) -> Option<&mut PendingElicitation> {
+        self.threads
+            .get_mut(self.active)?
+            .pending_elicitation
+            .as_mut()
+    }
+
     /// Take keyboard focus once when a waiting question first appears at the tail
     /// (unless a draft is being written), so its choices work without a click.
     /// Called while the transcript item renders, so the list is only read after the frame.
@@ -177,27 +193,25 @@ impl AgentPanel {
         cx: &mut Context<Self>,
     ) {
         let needs_focus = self
-            .threads
-            .get(self.active)
-            .and_then(|thread| thread.pending_elicitation.as_ref())
+            .active_pending()
             .is_some_and(|pending| pending.entry_index == index && pending.needs_focus);
         if !needs_focus || !window.is_window_active() {
             return;
         }
         cx.defer_in(window, |panel, window, cx| {
-            let Some(pending) = panel
-                .threads
-                .get_mut(panel.active)
-                .and_then(|thread| thread.pending_elicitation.as_mut())
-            else {
+            // Decide on immutable reads first, so the pending question's borrow is short.
+            let takes_keyboard = panel
+                .active_pending()
+                .is_some_and(|pending| pending.needs_focus)
+                && panel.transcript_list.is_scrolled_to_end() != Some(false)
+                && panel.composer.read(cx).plain_text().is_empty();
+            if !takes_keyboard {
+                return;
+            }
+            let Some(pending) = panel.active_pending_mut() else {
                 return;
             };
             if !std::mem::take(&mut pending.needs_focus) {
-                return;
-            }
-            if panel.transcript_list.is_scrolled_to_end() == Some(false)
-                || !panel.composer.read(cx).plain_text().is_empty()
-            {
                 return;
             }
             let handle = pending.focus.handle.clone();
@@ -206,7 +220,7 @@ impl AgentPanel {
     }
 
     /// The list cached this item's height; a question changes height when it is answered.
-    fn remeasure_question(&self, thread_index: usize, entry_index: usize) {
+    pub(crate) fn remeasure_question(&self, thread_index: usize, entry_index: usize) {
         if thread_index == self.active {
             self.transcript_list
                 .remeasure_items(entry_index..entry_index + 1);
@@ -222,8 +236,8 @@ impl AgentPanel {
         value: String,
         cx: &mut Context<Self>,
     ) {
-        let submit_now = if let Some(thread) = self.threads.get_mut(self.active) {
-            let Some(pending) = thread.pending_elicitation.as_mut() else {
+        let submit_now = {
+            let Some(pending) = self.active_pending_mut() else {
                 return;
             };
             let multi = pending
@@ -243,8 +257,6 @@ impl AgentPanel {
                 *selected = vec![value];
             }
             !multi && pending.fields.len() == 1
-        } else {
-            return;
         };
         if submit_now {
             self.submit_elicitation(cx);
@@ -343,16 +355,6 @@ impl AgentPanel {
         }
     }
 
-    /// Activate a specific thread from a herd row / ⌘O / Fleet's Answer (M14 focus-follows).
-    /// `index` matches the order of `statuses()`/`beacons()` (tab order). Out of range is a
-    /// no-op. A waiting question retakes the keyboard once it is on screen.
-    pub fn focus_thread(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.switch_thread(index, cx);
-        // Deliberately opened = seen (unlike a ⌃Tab pass-through, no dwell wait).
-        self.mark_thread_viewed(index, cx);
-        self.retake_question_focus(index);
-    }
-
     /// Let a waiting question take the keyboard again the next time its thread is shown,
     /// and bring it into view (Fleet's Answer can be pressed while reading further up).
     pub(crate) fn retake_question_focus(&mut self, index: usize) {
@@ -369,37 +371,25 @@ impl AgentPanel {
 
     /// Whether the active question (its card or one of its inputs) has focus.
     pub(crate) fn elicitation_input_focused(&self, window: &Window, cx: &App) -> bool {
-        self.threads
-            .get(self.active)
-            .and_then(|thread| thread.pending_elicitation.as_ref())
-            .is_some_and(|pending| {
-                pending.focus.handle.is_focused(window)
-                    || pending
-                        .custom_inputs
-                        .values()
-                        .any(|input| input.read(cx).focus_handle(cx).contains_focused(window, cx))
-            })
+        self.active_pending()
+            .is_some_and(|pending| pending.focus.handle.is_focused(window))
+            || self.question_input_focused(window, cx)
     }
 
     /// Whether one of the Other inputs (not just the card) has focus.
     fn question_input_focused(&self, window: &Window, cx: &App) -> bool {
-        self.threads
-            .get(self.active)
-            .and_then(|thread| thread.pending_elicitation.as_ref())
-            .is_some_and(|pending| {
-                pending
-                    .custom_inputs
-                    .values()
-                    .any(|input| input.read(cx).focus_handle(cx).contains_focused(window, cx))
-            })
+        self.active_pending().is_some_and(|pending| {
+            pending
+                .custom_inputs
+                .values()
+                .any(|input| input.read(cx).focus_handle(cx).contains_focused(window, cx))
+        })
     }
 
     /// Move keyboard focus to the active question's card.
     pub(crate) fn focus_question_card(&self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(handle) = self
-            .threads
-            .get(self.active)
-            .and_then(|thread| thread.pending_elicitation.as_ref())
+            .active_pending()
             .map(|pending| pending.focus.handle.clone())
         {
             window.focus(&handle, cx);
@@ -408,11 +398,7 @@ impl AgentPanel {
 
     /// Move the active question's stop by `delta` (no window). Shared by keys and Enter.
     fn move_question_target(&mut self, delta: isize, wrap: bool) {
-        if let Some(pending) = self
-            .threads
-            .get_mut(self.active)
-            .and_then(|thread| thread.pending_elicitation.as_mut())
-        {
+        if let Some(pending) = self.active_pending_mut() {
             pending.move_target(delta, wrap);
         }
     }
@@ -432,11 +418,7 @@ impl AgentPanel {
 
     /// Focus target of the question's current stop: an Other input, or the card itself.
     fn current_question_focus_handle(&self, cx: &App) -> Option<FocusHandle> {
-        let pending = self
-            .threads
-            .get(self.active)?
-            .pending_elicitation
-            .as_ref()?;
+        let pending = self.active_pending()?;
         match pending.current_target() {
             Some(QuestionTarget::Custom { field }) => {
                 let field = pending.fields.get(field)?;
@@ -458,12 +440,19 @@ impl AgentPanel {
         }
     }
 
+    /// Put focus where the answer leads: the composer once the question is answered, else the card.
+    fn refocus_after_question(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.active_pending().is_none() {
+            self.focus_composer(window, cx);
+        } else {
+            self.focus_question_card(window, cx);
+        }
+    }
+
     /// Activate the current stop: choose an option, or focus the Other input.
     fn activate_question_target(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(target) = self
-            .threads
-            .get(self.active)
-            .and_then(|thread| thread.pending_elicitation.as_ref())
+            .active_pending()
             .and_then(|pending| pending.current_target())
         else {
             self.move_question_target_from(window, 1, false, cx);
@@ -472,29 +461,13 @@ impl AgentPanel {
         match target {
             QuestionTarget::Option { field, option } => {
                 let Some((field_name, value)) = self
-                    .threads
-                    .get(self.active)
-                    .and_then(|thread| thread.pending_elicitation.as_ref())
-                    .and_then(|pending| pending.fields.get(field))
-                    .and_then(|field| {
-                        field
-                            .options
-                            .get(option)
-                            .map(|choice| (field.name.clone(), choice.value.clone()))
-                    })
+                    .active_pending()
+                    .and_then(|pending| pending.option_choice(field, option))
                 else {
                     return;
                 };
                 self.choose_elicitation_option(field_name, value, cx);
-                if self
-                    .threads
-                    .get(self.active)
-                    .is_some_and(|thread| thread.pending_elicitation.is_none())
-                {
-                    self.focus_composer(window, cx);
-                } else {
-                    self.focus_question_card(window, cx);
-                }
+                self.refocus_after_question(window, cx);
             }
             QuestionTarget::Custom { .. } => self.focus_current_question_target(window, cx),
             QuestionTarget::Submit => {

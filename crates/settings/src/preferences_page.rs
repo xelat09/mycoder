@@ -1,7 +1,23 @@
 //! Settings › Preferences page (behavior, editor, chat, AI helpers).
 
 use super::*;
-use gpui::{Div, FontWeight, MouseButton, Role};
+use gpui::{Div, FontWeight, MouseButton, Role, Stateful};
+
+/// Small outlined button used by the chat and AI-helper preference rows.
+fn small_button(theme: &Theme, id: &'static str, label: String) -> Stateful<Div> {
+    div()
+        .id(id)
+        .px(px(8.))
+        .py(px(3.))
+        .rounded(px(5.))
+        .border_1()
+        .border_color(theme.border)
+        .text_size(px(11.))
+        .text_color(theme.fg1)
+        .cursor_pointer()
+        .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+        .child(SharedString::from(label))
+}
 
 impl SettingsView {
     /// "Behavior & Editor" section (settings.json is the truth; this is just the control surface).
@@ -292,20 +308,6 @@ impl SettingsView {
     /// instructions.
     fn chat_group(&self, settings: &Settings, cx: &mut Context<Self>) -> Div {
         let theme = self.theme.clone();
-        let small_button = |id: &'static str, label: String| {
-            div()
-                .id(id)
-                .px(px(8.))
-                .py(px(3.))
-                .rounded(px(5.))
-                .border_1()
-                .border_color(theme.border)
-                .text_size(px(11.))
-                .text_color(theme.fg1)
-                .cursor_pointer()
-                .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-                .child(SharedString::from(label))
-        };
         let directory = settings.chat.directory.trim().to_string();
         let pick_focused = self.focus_run(|view, _window, cx| view.pick_chat_directory(cx));
         let reset_focused = !directory.is_empty()
@@ -318,6 +320,7 @@ impl SettingsView {
                 self.focus_ring(
                     pick_focused,
                     small_button(
+                        &theme,
                         "chat-directory-pick",
                         i18n::t!("settings.chat_directory_pick"),
                     ),
@@ -332,6 +335,7 @@ impl SettingsView {
                     self.focus_ring(
                         reset_focused,
                         small_button(
+                            &theme,
                             "chat-directory-reset",
                             i18n::t!("settings.chat_directory_reset"),
                         ),
@@ -404,6 +408,7 @@ impl SettingsView {
             .focus_ring(
                 instructions_focused,
                 small_button(
+                    &theme,
                     "chat-instructions-edit",
                     i18n::t!("settings.open_json_button"),
                 ),
@@ -460,20 +465,6 @@ impl SettingsView {
     /// Conventional Commits by default; `commit_message_prompt` in settings.json replaces it.
     fn oneshot_helpers_group(&self, settings: &Settings, cx: &mut Context<Self>) -> Div {
         let theme = self.theme.clone();
-        let small_button = |id: &'static str, label: String| {
-            div()
-                .id(id)
-                .px(px(8.))
-                .py(px(3.))
-                .rounded(px(5.))
-                .border_1()
-                .border_color(theme.border)
-                .text_size(px(11.))
-                .text_color(theme.fg1)
-                .cursor_pointer()
-                .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-                .child(SharedString::from(label))
-        };
         let overridden: Vec<String> = settings.oneshot_templates.keys().cloned().collect();
         let sub = if overridden.is_empty() {
             i18n::t!("settings.oneshot_helpers_sub")
@@ -525,6 +516,7 @@ impl SettingsView {
                             self.focus_ring(
                                 edit_focused,
                                 small_button(
+                                    &theme,
                                     "oneshot-helpers-edit",
                                     i18n::t!("settings.open_json_button"),
                                 ),
@@ -539,6 +531,7 @@ impl SettingsView {
                                 self.focus_ring(
                                     reset_focused,
                                     small_button(
+                                        &theme,
                                         "oneshot-helpers-reset",
                                         i18n::t!("settings.oneshot_helpers_reset"),
                                     ),

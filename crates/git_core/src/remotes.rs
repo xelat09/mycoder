@@ -97,6 +97,7 @@ pub fn set_url(host: &dyn Host, root: &Path, name: &str, url: &str) -> Result<()
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::git_ok;
 
     #[test]
     fn parses_fetch_and_push_urls() {
@@ -131,13 +132,7 @@ mod tests {
     fn manages_a_real_remote() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        if !std::process::Command::new("git")
-            .current_dir(root)
-            .args(["init", "-q"])
-            .output()
-            .map(|output| output.status.success())
-            .unwrap_or(false)
-        {
+        if !git_ok(root, &["init", "-q"]) {
             return; // no git in this environment
         }
         let host = host::LocalHost::shared();

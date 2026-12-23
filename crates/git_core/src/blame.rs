@@ -24,33 +24,46 @@ pub fn read(host: &dyn Host, root: &Path, path: &Path) -> Result<Vec<BlameLine>>
     Ok(parse(&stdout_text(&output)))
 }
 
+/// One blame group while its header lines are being read.
+struct PendingLine {
+    oid: String,
+    line: usize,
+    author: String,
+    time_unix_secs: i64,
+}
+
 /// Parse porcelain output. The first line of each group is
 /// `<40-hex oid> <orig line> <final line> [<count>]`, headers follow, and the
 /// content is a tab-prefixed line.
 pub fn parse(text: &str) -> Vec<BlameLine> {
     let mut lines = Vec::new();
-    let mut current: Option<(String, usize, String, i64)> = None;
+    let mut current: Option<PendingLine> = None;
     for line in text.lines() {
         if let Some((oid, final_line)) = group_header(line) {
-            current = Some((oid.to_string(), final_line, String::new(), 0));
+            current = Some(PendingLine {
+                oid: oid.to_string(),
+                line: final_line,
+                author: String::new(),
+                time_unix_secs: 0,
+            });
         } else if let Some(content) = line.strip_prefix('\t') {
-            if let Some((oid, line_number, author, time)) = current.take() {
+            if let Some(pending) = current.take() {
                 lines.push(BlameLine {
-                    line: line_number,
-                    short: oid.chars().take(8).collect(),
-                    oid,
-                    author,
-                    time_unix_secs: time,
+                    line: pending.line,
+                    short: pending.oid.chars().take(8).collect(),
+                    oid: pending.oid,
+                    author: pending.author,
+                    time_unix_secs: pending.time_unix_secs,
                     text: content.to_string(),
                 });
             }
         } else if let Some(author) = line.strip_prefix("author ") {
             if let Some(current) = current.as_mut() {
-                current.2 = author.to_string();
+                current.author = author.to_string();
             }
         } else if let Some(time) = line.strip_prefix("author-time ") {
             if let Some(current) = current.as_mut() {
-                current.3 = time.trim().parse().unwrap_or(0);
+                current.time_unix_secs = time.trim().parse().unwrap_or(0);
             }
         }
     }

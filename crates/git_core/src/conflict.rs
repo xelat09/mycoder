@@ -135,6 +135,7 @@ pub fn resolve(text: &str, blocks: &[ConflictBlock], choices: &[ConflictChoice])
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::git_ok;
 
     const WORKING: &str = "before\n<<<<<<< HEAD\nours one\nours two\n||||||| base\nbase one\n=======\ntheirs one\n>>>>>>> feature\nafter\n";
 
@@ -195,31 +196,19 @@ mod tests {
     fn resolving_then_staging_clears_the_conflict() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let git = |args: &[&str]| {
-            std::process::Command::new("git")
-                .current_dir(root)
-                .args(args)
-                .env("GIT_AUTHOR_NAME", "t")
-                .env("GIT_AUTHOR_EMAIL", "t@example.com")
-                .env("GIT_COMMITTER_NAME", "t")
-                .env("GIT_COMMITTER_EMAIL", "t@example.com")
-                .output()
-                .map(|output| output.status.success())
-                .unwrap_or(false)
-        };
-        if !git(&["init", "-q", "-b", "main"]) {
+        if !git_ok(root, &["init", "-q", "-b", "main"]) {
             return; // no git in this environment
         }
-        assert!(git(&["config", "merge.conflictStyle", "diff3"]));
+        assert!(git_ok(root, &["config", "merge.conflictStyle", "diff3"]));
         std::fs::write(root.join("app.txt"), "one\nshared\nthree\n").unwrap();
-        assert!(git(&["add", "-A"]) && git(&["commit", "-qm", "base"]));
-        assert!(git(&["switch", "-qc", "feature"]));
+        assert!(git_ok(root, &["add", "-A"]) && git_ok(root, &["commit", "-qm", "base"]));
+        assert!(git_ok(root, &["switch", "-qc", "feature"]));
         std::fs::write(root.join("app.txt"), "one\ntheirs\nthree\n").unwrap();
-        assert!(git(&["commit", "-qam", "theirs"]));
-        assert!(git(&["switch", "-q", "main"]));
+        assert!(git_ok(root, &["commit", "-qam", "theirs"]));
+        assert!(git_ok(root, &["switch", "-q", "main"]));
         std::fs::write(root.join("app.txt"), "one\nours\nthree\n").unwrap();
-        assert!(git(&["commit", "-qam", "ours"]));
-        let _ = git(&["merge", "feature"]); // conflicts, exit code 1
+        assert!(git_ok(root, &["commit", "-qam", "ours"]));
+        let _ = git_ok(root, &["merge", "feature"]); // conflicts, exit code 1
 
         let path = root.join("app.txt");
         let working = std::fs::read_to_string(&path).unwrap();

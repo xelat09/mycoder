@@ -51,6 +51,7 @@ pub fn names() -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{default_keymap_json, parse};
 
     #[test]
     fn the_table_is_written_the_canonical_way() {
@@ -71,7 +72,7 @@ mod tests {
     /// Default keymap entries that clash with the OS (the UI shows a ⚠). New ones are caught here.
     #[test]
     fn default_keymap_collides_with_the_os_only_where_known() {
-        let sections = crate::parse(&crate::default_keymap_json()).expect("default keymap");
+        let sections = parse(&default_keymap_json()).expect("default keymap");
         let mut found: Vec<(String, &str)> = sections
             .iter()
             .flat_map(|section| section.bindings.keys())

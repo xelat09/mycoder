@@ -588,7 +588,7 @@ impl Workspace {
                 let Some(thread) = state.threads.get(index).cloned() else {
                     return;
                 };
-                let panel = state.panel.clone();
+                let panel = state.panel;
                 let thread_index = panel.update(cx, |panel, cx| {
                     panel.open_thread_from_history(
                         &thread.id,
@@ -767,7 +767,7 @@ impl Workspace {
         {
             return None;
         }
-        self.open_folder_in_rail(local, record.root.clone(), None, cx);
+        self.open_folder_in_rail(local, record.root, None, cx);
         self.history_slot_for(project)
     }
 
@@ -1288,10 +1288,7 @@ mod tests {
         .expect("can write settings");
         cx.update(|cx| settings::init(Some(settings_path), None, cx));
         let storage = storage::Storage::open(&root.join("mycoder.db")).expect("can open the DB");
-        let sources = vec![ProjectSource::new(
-            host::LocalHost::shared(),
-            project_dir.clone(),
-        )];
+        let sources = vec![ProjectSource::new(host::LocalHost::shared(), project_dir)];
         let (workspace, cx) = cx.add_window_view(|_window, cx| {
             Workspace::new_sources(sources, Theme::dark(), None, cx)
         });

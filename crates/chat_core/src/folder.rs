@@ -13,7 +13,9 @@
 //!    Documents with empty folders. On resume, recreate at the same path if missing (the same path string lets `session/load` work).
 
 use crate::date::Date;
-use std::path::{Path, PathBuf};
+use std::ffi::OsStr;
+use std::io;
+use std::path::{Component, Path, PathBuf};
 
 /// Subfolder for artifacts. Only files inside count as artifacts (`docs/CHAT.md` §2.3).
 ///
@@ -91,7 +93,7 @@ pub fn folder_name(date: Date, hour: u32, minute: u32, first_message: &str) -> S
 ///
 /// Decide "create if missing" from the result of `create_dir` (checking existence first would let two
 /// chats opened simultaneously grab the same folder).
-pub fn reserve(root: &Path, name: &str) -> std::io::Result<PathBuf> {
+pub fn reserve(root: &Path, name: &str) -> io::Result<PathBuf> {
     std::fs::create_dir_all(root)?;
     for attempt in 1..=999 {
         let candidate = if attempt == 1 {
@@ -101,18 +103,18 @@ pub fn reserve(root: &Path, name: &str) -> std::io::Result<PathBuf> {
         };
         match std::fs::create_dir(&candidate) {
             Ok(()) => return Ok(candidate),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error),
         }
     }
-    Err(std::io::Error::new(
-        std::io::ErrorKind::AlreadyExists,
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
         format!("too many folders with the same name: {name}"),
     ))
 }
 
 /// For resume: if the previous folder is gone (cleaned up as empty), recreate it **at the same path**.
-pub fn ensure(chat_dir: &Path) -> std::io::Result<()> {
+pub fn ensure(chat_dir: &Path) -> io::Result<()> {
     std::fs::create_dir_all(chat_dir)
 }
 
@@ -151,11 +153,11 @@ pub fn remove_if_empty(chat_dir: &Path) -> bool {
 /// Whether a name directly in a chat folder is "not counted as content": `.DS_Store` and a marked
 /// `AGENTS.md` from an **older** mycoder (legacy; current Chat writes no `AGENTS.md`). A
 /// human-written `AGENTS.md` (unmarked) counts as content.
-pub fn is_litter(chat_dir: &Path, name: &std::ffi::OsStr) -> bool {
-    if name == std::ffi::OsStr::new(".DS_Store") {
+pub fn is_litter(chat_dir: &Path, name: &OsStr) -> bool {
+    if name == OsStr::new(".DS_Store") {
         return true;
     }
-    name == std::ffi::OsStr::new(crate::preset::AGENTS_FILE)
+    name == OsStr::new(crate::preset::AGENTS_FILE)
         && crate::preset::is_managed_agents_md(&chat_dir.join(name))
 }
 
@@ -165,8 +167,8 @@ fn lexical_normalize(path: &Path) -> PathBuf {
     let mut normalized = PathBuf::new();
     for component in path.components() {
         match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
+            Component::CurDir => {}
+            Component::ParentDir => {
                 if !normalized.pop() && normalized.as_os_str().is_empty() {
                     normalized.push("..");
                 }

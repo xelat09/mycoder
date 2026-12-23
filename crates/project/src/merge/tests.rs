@@ -53,9 +53,7 @@ fn task_worktree_preview_and_explicit_integration() {
         "done\n"
     );
 
-    remove_worktree(&root, &wt, true).unwrap();
-    let _ = std::fs::remove_dir_all(&root);
-    let _ = std::fs::remove_dir_all(&wt);
+    integration_cleanup(&root, &wt);
 }
 
 /// O19: a Task that changed the same line as the target is stopped by the preview, and the error lists the conflicted files (the target isn't touched).
@@ -116,9 +114,7 @@ fn conflicting_integration_names_the_conflicted_files() {
     );
     assert!(git_status_on(&LocalHost, &root).is_empty());
 
-    remove_worktree(&root, &wt, true).unwrap();
-    let _ = std::fs::remove_dir_all(&root);
-    let _ = std::fs::remove_dir_all(&wt);
+    integration_cleanup(&root, &wt);
 }
 
 #[test]

@@ -4,6 +4,7 @@ use gpui::Role;
 
 #[cfg(test)]
 mod a11y_tests;
+mod popups;
 
 impl AgentPanel {
     /// Called while dragging the composer height (root's on_mouse_move). Moving up makes it taller.
@@ -48,313 +49,6 @@ impl AgentPanel {
     pub fn parent_width_changed(&mut self, cx: &mut Context<Self>) {
         self.composer.update(cx, |_composer, cx| cx.notify());
         cx.notify();
-    }
-
-    /// Composer `/` completion (O2), overlaid just above the composer. Surface matches the ＋context and selector-pill menus
-    /// (bg2, 1px border, radius 8, shadow), with **neutral colors** (selected row bg3, no identity color, §1.3).
-    /// While typing a command name, show candidates (name, argument hint, description); once `/name ` is typed with the argument
-    /// still empty, show only that command's argument hint on one line.
-    pub(crate) fn render_slash_popup(
-        &self,
-        composer_focused: bool,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::AnyElement> {
-        if !composer_focused || self.slash.input == SlashInput::Inactive {
-            return None;
-        }
-        let theme = self.theme.clone();
-        let commands = self.slash_commands(cx);
-        let display_name = |name: &str| -> SharedString {
-            if name.starts_with('$') {
-                SharedString::from(name.to_string())
-            } else {
-                SharedString::from(format!("/{name}"))
-            }
-        };
-        let card = || {
-            div()
-                .id("slash-popup")
-                .role(Role::ListBox)
-                .flex()
-                .flex_col()
-                .w_full()
-                .bg(theme.bg2)
-                .border_1()
-                .border_color(theme.border)
-                .rounded(px(8.))
-                .p(px(4.))
-                .shadow(vec![gpui::BoxShadow::new(
-                    px(0.),
-                    px(6.),
-                    gpui::hsla(0., 0., 0., 0.4),
-                )
-                .blur_radius(px(16.))])
-                // Do not pass clicks or wheel events through to the transcript below.
-                .occlude()
-        };
-        let body = match &self.slash.input {
-            SlashInput::Query(_) => {
-                let items = self.slash_popup_items(cx);
-                if items.is_empty() {
-                    return None;
-                }
-                let selected = self.slash.selected.min(items.len() - 1);
-                // Scroll the window so the selected row is always visible.
-                let start = selected.saturating_sub(SLASH_POPUP_ROWS - 1);
-                let rows = items
-                    .iter()
-                    .enumerate()
-                    .skip(start)
-                    .take(SLASH_POPUP_ROWS)
-                    .filter_map(|(position, &command_index)| {
-                        let command = commands.get(command_index)?;
-                        let is_selected = position == selected;
-                        let name = display_name(&command.name);
-                        Some(
-                            div()
-                                .id(("slash-command", position))
-                                .role(Role::ListBoxOption)
-                                .aria_label(name.clone())
-                                .aria_selected(is_selected)
-                                .aria_position_in_set(position + 1)
-                                .aria_size_of_set(items.len())
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .px(px(9.))
-                                .py(px(4.))
-                                .rounded(px(5.))
-                                .cursor_pointer()
-                                .when(is_selected, |row| row.bg(theme.bg3))
-                                .hover(|style| style.bg(theme.bg3))
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .text_size(px(12.))
-                                        .text_color(if is_selected { theme.fg0 } else { theme.fg1 })
-                                        .child(name),
-                                )
-                                // Italicize the argument hint to distinguish it from the description (both fg2; no new colors).
-                                .children(command.hint.clone().map(|hint| {
-                                    div()
-                                        .flex_none()
-                                        .max_w(px(200.))
-                                        .truncate()
-                                        .italic()
-                                        .text_size(px(11.))
-                                        .text_color(theme.fg2)
-                                        .child(hint)
-                                }))
-                                // Cut the description to one line in the remaining width (wrapping body in a flex row uses flex_1 + min_w_0).
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(px(11.))
-                                        .text_color(theme.fg2)
-                                        .child(command.description.clone()),
-                                )
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _, _window, cx| {
-                                        this.accept_slash_command(command_index, cx);
-                                        cx.notify();
-                                    }),
-                                ),
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                card().children(rows).child(
-                    div()
-                        .mt(px(2.))
-                        .px(px(9.))
-                        .pt(px(4.))
-                        .pb(px(2.))
-                        .border_t_1()
-                        .border_color(theme.border)
-                        .text_size(px(10.))
-                        .text_color(theme.fg2)
-                        .child(SharedString::from(i18n::t!(
-                            "agent.slash_footer",
-                            "count" => items.len()
-                        ))),
-                )
-            }
-            SlashInput::AwaitingArgs(name) => {
-                let hint = commands
-                    .iter()
-                    .find(|command| command.name == *name)
-                    .and_then(|command| command.hint.clone())?;
-                card().child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .px(px(9.))
-                        .py(px(4.))
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_size(px(12.))
-                                .text_color(theme.fg1)
-                                .child(display_name(name)),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .italic()
-                                .text_size(px(11.))
-                                .text_color(theme.fg2)
-                                .child(hint),
-                        ),
-                )
-            }
-            SlashInput::Inactive => return None,
-        };
-        Some(
-            div()
-                .absolute()
-                .left(px(12.))
-                .right(px(12.))
-                // Attach to the top of the composer (which auto-grows, so do not fix in px). Float 4px above.
-                .bottom(relative(1.))
-                .pb(px(4.))
-                .child(body)
-                .into_any_element(),
-        )
-    }
-
-    /// Composer `@` completion. Uses the same candidates and order as the ＋context modal picker (`file_candidates`),
-    /// with rows styled as filename + folder. The input is the composer itself, so completion is inline.
-    pub(crate) fn render_mention_popup(
-        &self,
-        composer_focused: bool,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::AnyElement> {
-        if !composer_focused || !self.mention.open() {
-            return None;
-        }
-        let theme = self.theme.clone();
-        let accent = self.active_color();
-        let selected = self
-            .mention
-            .selected
-            .min(self.mention.candidates.len().saturating_sub(1));
-        let attached: Vec<SharedString> = self
-            .threads
-            .get(self.active)
-            .map(|thread| thread.context.clone())
-            .unwrap_or_default();
-        let candidate_count = self.mention.candidates.len();
-        let rows = self
-            .mention
-            .candidates
-            .iter()
-            .enumerate()
-            .map(|(index, path)| {
-                let (name, directory) = split_file_label(path);
-                let is_selected = index == selected;
-                let already = attached.contains(path);
-                div()
-                    .id(("mention-file", index))
-                    .role(Role::ListBoxOption)
-                    .aria_label(name.clone())
-                    .aria_description(directory.clone())
-                    .aria_selected(is_selected)
-                    .aria_position_in_set(index + 1)
-                    .aria_size_of_set(candidate_count)
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .px(px(9.))
-                    .py(px(4.))
-                    .rounded(px(5.))
-                    .cursor_pointer()
-                    .when(is_selected, |row| row.bg(theme.bg3))
-                    .hover(|style| style.bg(theme.bg3))
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(11.))
-                            .text_color(if already {
-                                accent
-                            } else if is_selected {
-                                theme.fg0
-                            } else {
-                                theme.fg1
-                            })
-                            .child(if already { "✓" } else { "↗" }),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .text_size(px(12.))
-                            .text_color(if is_selected { theme.fg0 } else { theme.fg1 })
-                            .child(name),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(11.))
-                            .text_color(theme.fg2)
-                            .child(directory),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.accept_mention(index, cx);
-                            cx.notify();
-                        }),
-                    )
-            });
-        Some(
-            div()
-                .absolute()
-                .left(px(12.))
-                .right(px(12.))
-                // Attach to the top of the composer like `/` completion (which auto-grows, so do not fix in px).
-                .bottom(relative(1.))
-                .pb(px(4.))
-                .child(
-                    div()
-                        .id("mention-popup")
-                        .role(Role::ListBox)
-                        .flex()
-                        .flex_col()
-                        .w_full()
-                        .bg(theme.bg2)
-                        .border_1()
-                        .border_color(theme.border)
-                        .rounded(px(8.))
-                        .p(px(4.))
-                        .shadow(vec![gpui::BoxShadow::new(
-                            px(0.),
-                            px(6.),
-                            gpui::hsla(0., 0., 0., 0.4),
-                        )
-                        .blur_radius(px(16.))])
-                        .occlude()
-                        .children(rows)
-                        .child(
-                            div()
-                                .mt(px(2.))
-                                .px(px(9.))
-                                .pt(px(4.))
-                                .pb(px(2.))
-                                .border_t_1()
-                                .border_color(theme.border)
-                                .text_size(px(10.))
-                                .text_color(theme.fg2)
-                                .child(SharedString::from(i18n::t!("agent.mention_footer"))),
-                        ),
-                )
-                .into_any_element(),
-        )
     }
 
     pub(crate) fn render_composer(
@@ -439,6 +133,7 @@ impl AgentPanel {
                             .flex_col()
                             .w_full()
                             .min_w_0()
+                            .group("composer-card")
                             .rounded(px(9.))
                     .bg(theme.bg0)
                     .border_1()
@@ -450,6 +145,8 @@ impl AgentPanel {
                     .px(px(11.))
                     .py(px(8.))
                     // Top-edge resize handle: grab and drag up/down to change the input height (fixes the old fixed 68px).
+                    // Dimmed until the card is hovered: a permanent dash mid-air read as stray noise,
+                    // and the cursor still changes the moment the handle is hovered.
                     .child(
                         div()
                             .id("composer-resize")
@@ -462,6 +159,8 @@ impl AgentPanel {
                             .items_center()
                             .justify_center()
                             .cursor(CursorStyle::ResizeUpDown)
+                            .opacity(0.)
+                            .group_hover("composer-card", |style| style.opacity(1.))
                             .child(
                                 div()
                                     .w(px(26.))
@@ -531,6 +230,7 @@ impl AgentPanel {
                             .id("composer-input")
                             .role(Role::MultilineTextInput)
                             .aria_label(i18n::t!("tools.input_label"))
+                            .relative() // anchor for the empty-state placeholder
                             .w_full()
                             .min_w_0()
                             .h(px({
@@ -570,7 +270,30 @@ impl AgentPanel {
                             .capture_action(cx.listener(|this, _: &editor_view::Cancel, _, cx| {
                                 this.on_completion_key(CompletionKey::Dismiss, cx)
                             }))
-                            .child(self.composer.clone()),
+                            .child(self.composer.clone())
+                            // Placeholder while the draft is empty (the input used to be a blank
+                            // void; a plain div has no hit target, so clicks reach the editor).
+                            .when(
+                                self.composer.read(cx).plain_text().is_empty(),
+                                |input| {
+                                    input.child(
+                                        div()
+                                            .absolute()
+                                            .top(px(6.))
+                                            .left(px(2.))
+                                            .text_size(px(13.))
+                                            .text_color(theme.fg2)
+                                            .child(SharedString::from(i18n::t!(
+                                                "agent.composer_placeholder",
+                                                "name" => self
+                                                    .threads
+                                                    .get(self.active)
+                                                    .map(|thread| thread.name.clone())
+                                                    .unwrap_or_default()
+                                            ))),
+                                    )
+                                },
+                            ),
                     )
                     // While the body starts with `!`: one line saying it runs in a shell (or why it cannot) (#37).
                     .children(self.render_shell_hint(cx))
@@ -629,7 +352,7 @@ impl AgentPanel {
                                     .px(px(7.))
                                     .py(px(2.))
                                     .rounded(px(6.))
-                                    .text_size(px(10.))
+                                    .text_size(px(11.))
                                     .text_color(theme.fg2)
                                     .cursor_pointer()
                                     .hover(|style| style.text_color(theme.fg0).bg(theme.bg3))
@@ -675,7 +398,7 @@ impl AgentPanel {
                                     .bg(shell_color)
                                     .cursor_pointer()
                                     .hover(|style| style.opacity(0.85))
-                                    .text_size(px(11.5))
+                                    .text_size(px(12.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.bg0)
                                     .child(run_hint)
@@ -698,7 +421,7 @@ impl AgentPanel {
                                     .border_color(theme.fg2)
                                     .cursor_pointer()
                                     .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-                                    .text_size(px(11.5))
+                                    .text_size(px(12.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.fg1)
                                     .child(SharedString::from(i18n::t!("agent.stop")))
@@ -710,6 +433,8 @@ impl AgentPanel {
                                     )
                             } else {
                                 // Zed-style instant hover (no reversible transition; snappy, idle 0%).
+                                // The key lives only in the hint line on the left: the button used to
+                                // repeat it ("Send Ctrl+Enter"), printing every shortcut twice.
                                 let send_hint: SharedString = if self.submit_on_enter {
                                     i18n::t!("agent.send_enter", "key" => keymap_core::keystroke_label("enter")).into()
                                 } else {
@@ -719,16 +444,16 @@ impl AgentPanel {
                                     .id("send-button")
                                     .role(Role::Button)
                                     .aria_label(send_hint.clone())
-                                    .px(px(12.))
-                                    .py(px(3.))
+                                    .px(px(14.))
+                                    .py(px(4.))
                                     .rounded(px(6.))
                                     .bg(color)
                                     .cursor_pointer()
                                     .hover(|style| style.opacity(0.85))
-                                    .text_size(px(11.5))
+                                    .text_size(px(12.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.bg0)
-                                    .child(send_hint)
+                                    .child(SharedString::from(i18n::t!("agent.send")))
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(|this, _, _window, cx| this.submit(cx)),

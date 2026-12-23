@@ -1,6 +1,7 @@
 //! The ACP login flow (`authenticate`): waiting, URL polling, and command handling.
 
 use super::*;
+use std::collections::VecDeque;
 
 /// Limit to one login (wait for someone to interact with the browser; don't leave unattended `authenticate`).
 pub(crate) const LOGIN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -50,7 +51,7 @@ pub(crate) enum LoginOutcome {
 /// Handling of commands that arrive while waiting for login. Changes to settings will take effect later, the prompt will be discarded, and it will be returned to the UI.
 pub(crate) fn hold_command_during_login(
     command: SessionCommand,
-    pending: &mut std::collections::VecDeque<SessionCommand>,
+    pending: &mut VecDeque<SessionCommand>,
     choices: &[AuthChoice],
     event_tx: &mpsc::UnboundedSender<AgentEvent>,
 ) {
@@ -86,7 +87,7 @@ pub(crate) async fn run_login(
     stderr: &host::StderrTail,
     choices: &[AuthChoice],
     command_rx: &mut mpsc::UnboundedReceiver<SessionCommand>,
-    pending: &mut std::collections::VecDeque<SessionCommand>,
+    pending: &mut VecDeque<SessionCommand>,
     event_tx: &mpsc::UnboundedSender<AgentEvent>,
 ) -> std::result::Result<LoginOutcome, acp::Error> {
     use futures::future::FutureExt as _;
@@ -140,7 +141,7 @@ pub(crate) async fn wait_for_login(
     stderr: &host::StderrTail,
     choices: &[AuthChoice],
     command_rx: &mut mpsc::UnboundedReceiver<SessionCommand>,
-    pending: &mut std::collections::VecDeque<SessionCommand>,
+    pending: &mut VecDeque<SessionCommand>,
     event_tx: &mpsc::UnboundedSender<AgentEvent>,
 ) -> std::result::Result<bool, acp::Error> {
     event_tx

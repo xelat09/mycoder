@@ -64,9 +64,14 @@ impl EditorView {
                 }
             })
             .collect();
+        self.commit_cursor_move(moved, cx);
+    }
+
+    /// Store moved selections and materialize the caret immediately.
+    fn commit_cursor_move(&mut self, moved: Vec<Selection>, cx: &mut Context<Self>) {
         self.buffer.set_selections(moved);
         self.marked_range = None;
-        self.blink_visible = true; // Materialize the caret immediately after moving the cursor
+        self.blink_visible = true;
         self.pending_caret_reveal = true;
         cx.notify();
     }
@@ -130,11 +135,7 @@ impl EditorView {
                 }
             })
             .collect();
-        self.buffer.set_selections(moved);
-        self.marked_range = None;
-        self.blink_visible = true;
-        self.pending_caret_reveal = true;
-        cx.notify();
+        self.commit_cursor_move(moved, cx);
     }
 
     pub(crate) fn move_to_line_start(

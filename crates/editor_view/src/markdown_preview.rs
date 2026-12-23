@@ -19,6 +19,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use theme_core::Theme;
 
+use crate::shaping::syntax_color;
+
 /// Handler for clicked links (the destination is passed exactly as written in the Markdown). Interpretation (URL vs file) is
 /// decided by the parent editor — this crate knows nothing about link opening.
 pub(crate) type LinkHandler = Rc<dyn Fn(String, &mut Window, &mut App)>;
@@ -470,20 +472,10 @@ fn code_highlights(
         .highlight(text)
         .into_iter()
         .map(|span| {
-            let color = match span.kind {
-                lang::HighlightKind::Keyword | lang::HighlightKind::Heading => theme.syntax.keyword,
-                lang::HighlightKind::Function | lang::HighlightKind::Link => theme.syntax.function,
-                lang::HighlightKind::Type | lang::HighlightKind::Strong => theme.syntax.type_,
-                lang::HighlightKind::String | lang::HighlightKind::Code => theme.syntax.string,
-                lang::HighlightKind::Number => theme.syntax.number,
-                lang::HighlightKind::Comment => theme.syntax.comment,
-                lang::HighlightKind::Macro | lang::HighlightKind::Emphasis => theme.syntax.macro_,
-                lang::HighlightKind::Punctuation => theme.syntax.punctuation,
-            };
             (
                 span.range,
                 HighlightStyle {
-                    color: Some(color),
+                    color: Some(syntax_color(span.kind, &theme.syntax)),
                     ..Default::default()
                 },
             )

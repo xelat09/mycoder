@@ -1,6 +1,9 @@
 use super::*;
 use gpui::{AccessibleAction, Role};
 
+/// Rows drawn at once (the list scrolls; the rest stay out of the element tree).
+const MAX_ROWS: usize = 50;
+
 /// One Picker item. `id` is interpreted by the host (file index, project index, etc.).
 pub struct PickerItem {
     pub id: usize,
@@ -165,9 +168,7 @@ impl Picker {
             return;
         }
         self.selected = 0;
-        self.scroll_handle.scroll_to_item(0);
-        self.emit_highlight(cx);
-        cx.notify();
+        self.selection_changed(cx);
     }
 
     /// Goes to the last candidate (End).
@@ -179,9 +180,7 @@ impl Picker {
             return;
         }
         self.selected = last;
-        self.scroll_handle.scroll_to_item(last);
-        self.emit_highlight(cx);
-        cx.notify();
+        self.selection_changed(cx);
     }
 
     fn select_page(&mut self, direction: isize, cx: &mut Context<Self>) {
@@ -201,9 +200,7 @@ impl Picker {
             return;
         }
         self.selected = next;
-        self.scroll_handle.scroll_to_item(next);
-        self.emit_highlight(cx);
-        cx.notify();
+        self.selection_changed(cx);
     }
 
     /// ⌘⏎ confirmation ([`PickerEvent::ConfirmedSecondary`]).
@@ -255,9 +252,7 @@ impl Picker {
     /// selects the first match.
     pub fn append_items(&mut self, items: Vec<PickerItem>, cx: &mut Context<Self>) {
         self.items.extend(items);
-        self.refilter();
-        self.emit_highlight(cx);
-        cx.notify();
+        self.refilter_and_notify(cx);
     }
 
     /// Ids of the currently matching items (in order). For tests and programmatic control.
@@ -304,9 +299,7 @@ impl Picker {
     /// Sets the query directly and refilters (for dev probes / programmatic control).
     pub fn set_query(&mut self, query: impl Into<String>, cx: &mut Context<Self>) {
         self.query = query.into();
-        self.refilter();
-        self.emit_highlight(cx);
-        cx.notify();
+        self.refilter_and_notify(cx);
     }
 
     /// Confirms the current selection (same as Enter; for dev probes / programmatic control).
@@ -319,6 +312,20 @@ impl Picker {
         if let Some(&item_index) = self.filtered.get(self.selected) {
             cx.emit(PickerEvent::Highlighted(self.items[item_index].id));
         }
+    }
+
+    /// Keeps the selected row in view, tells the host and redraws.
+    fn selection_changed(&mut self, cx: &mut Context<Self>) {
+        self.scroll_handle.scroll_to_item(self.selected);
+        self.emit_highlight(cx);
+        cx.notify();
+    }
+
+    /// Re-filters after the query or items changed, keeps the highlight in sync and redraws.
+    fn refilter_and_notify(&mut self, cx: &mut Context<Self>) {
+        self.refilter();
+        self.emit_highlight(cx);
+        cx.notify();
     }
 
     fn refilter(&mut self) {
@@ -345,9 +352,7 @@ impl Picker {
         }
         let len = self.filtered.len() as isize;
         self.selected = (self.selected as isize + delta).rem_euclid(len) as usize;
-        self.scroll_handle.scroll_to_item(self.selected);
-        self.emit_highlight(cx);
-        cx.notify();
+        self.selection_changed(cx);
     }
 
     fn confirm(&mut self, cx: &mut Context<Self>) {
@@ -385,9 +390,7 @@ impl Picker {
             "end" => self.select_last(cx),
             "backspace" => {
                 self.query.pop();
-                self.refilter();
-                self.emit_highlight(cx);
-                cx.notify();
+                self.refilter_and_notify(cx);
             }
             _ => {
                 let modifiers = event.keystroke.modifiers;
@@ -397,9 +400,7 @@ impl Picker {
                 if let Some(text) = &event.keystroke.key_char {
                     if !text.is_empty() && !text.chars().any(char::is_control) {
                         self.query.push_str(text);
-                        self.refilter();
-                        self.emit_highlight(cx);
-                        cx.notify();
+                        self.refilter_and_notify(cx);
                     }
                 }
             }
@@ -428,6 +429,7 @@ impl Render for Picker {
         } else {
             theme.fg0
         };
+        let row_count = self.filtered.len().min(MAX_ROWS);
 
         div()
             .id("picker-root")
@@ -522,7 +524,7 @@ impl Render for Picker {
                                 }),
                         ),
                     )
-                    // List (up to 50 items; scrolls to keep the row selected with ↑↓ in view)
+                    // List (up to MAX_ROWS items; scrolls to keep the row selected with ↑↓ in view)
                     .child(
                         div()
                             .relative()
@@ -540,18 +542,17 @@ impl Render for Picker {
                                     .on_scroll(
                                         cx.listener(|_, _: &gpui::ScrollEvent, _, cx| cx.notify()),
                                     )
-                                    .children(self.filtered.iter().take(50).enumerate().map(
+                                    .children(self.filtered.iter().take(MAX_ROWS).enumerate().map(
                                         |(row, &item_index)| {
                                             let item = &self.items[item_index];
                                             let is_selected = row == self.selected;
-                                            let count = self.filtered.len().min(50);
                                             div()
                                                 .id(("picker-row", item.id))
                                                 .role(Role::ListBoxOption)
                                                 .aria_label(item.label.clone())
                                                 .aria_selected(is_selected)
                                                 .aria_position_in_set(row + 1)
-                                                .aria_size_of_set(count)
+                                                .aria_size_of_set(row_count)
                                                 .on_a11y_action(AccessibleAction::Click, {
                                                     let picker = picker.clone();
                                                     move |_, _, cx| {
@@ -637,9 +638,9 @@ impl Render for Picker {
                                     // The no-match-only row (⌘P's "Search ignored files too"). It is the only row, so
                                     // show it as selected and confirm with ⏎ / click.
                                     .when_some(
-                                        self.fallback_visible()
-                                            .then(|| self.fallback_action.clone())
-                                            .flatten(),
+                                        self.fallback_action
+                                            .clone()
+                                            .filter(|_| self.fallback_visible()),
                                         |list, (_, label)| {
                                             list.child(
                                                 div()

@@ -1126,7 +1126,7 @@ impl Workspace {
         }
         // cleanup for each child Task (O21/A07): Open the cleanup screen with this Task and its descendants marked.
         if children > 0 {
-            let marked = family.clone();
+            let marked = family;
             menu_box = menu_box.child(
                 make_row(
                     "fleet-menu-cleanup-family",
@@ -1466,7 +1466,7 @@ impl Workspace {
                     .child(SharedString::from(i18n::t!("fleet.formation")))
                     .tooltip(Tooltip::text(
                         i18n::t!("fleet.formation_tip", "key" => keymap_core::keystroke_label("ctrl-alt-g")),
-                        theme.clone(),
+                        theme,
                     ))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -2008,7 +2008,7 @@ impl Workspace {
         let rx = ((pane_width / 2.0 - 190.0) / pane_width.max(1.0)).clamp(0.10, 0.30);
         let ry = 0.36_f32;
         // If a Captain is appointed, the center is the Captain (the focus of orchestration); otherwise the repository.
-        let captain = settings::get(cx).captain_agent.clone();
+        let captain = settings::get(cx).captain_agent;
         let repo = self
             .active_worktree()
             .and_then(|worktree| {

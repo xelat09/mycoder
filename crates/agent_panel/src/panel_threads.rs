@@ -52,7 +52,9 @@ impl AgentPanel {
         closed.running = false;
         closed.turn_started_at = None;
         closed.pending_permission = None;
-        closed.pending_elicitation = None;
+        // A question waiting on a closed thread is cancelled; its transcript row keeps the outcome
+        // (restoring the thread later shows "cancelled", not a question that still waits).
+        closed.settle_question(QuestionOutcome::Cancelled);
         closed.session_serial = 0;
         // Also stop any `!` command (do not keep it running behind a closed tab).
         self.stop_shell_runs_of(&mut closed, cx);

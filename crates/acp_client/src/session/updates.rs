@@ -96,6 +96,20 @@ pub(crate) fn is_session_state_event(event: &AgentEvent) -> bool {
     )
 }
 
+/// Reduce the start of a tool call (`ToolCall`) to [`ToolCallInfo`] (the same reduction live and in replay).
+pub(crate) fn tool_call_info(tool_call: v1::ToolCall) -> ToolCallInfo {
+    ToolCallInfo {
+        id: tool_call.tool_call_id.0.to_string(),
+        title: Some(tool_call.title),
+        kind: Some(map_tool_kind(tool_call.kind)),
+        locations: tool_locations(&tool_call.locations),
+        diffs: tool_diffs(&tool_call.content),
+        output: tool_output(&tool_call.content),
+        completed: tool_completed(tool_call.status),
+        parent: subagent_parent(tool_call.meta.as_ref()),
+    }
+}
+
 /// Simplify one `SessionUpdate` of ACP to [`AgentEvent`] for UI and pass it to `emit` (do not output to UI)
 /// Pass nothing for type). The same mapping is used during turn, standby, and `session/load` playback.
 /// Two items may appear from one item (when the conversation name and goal are listed in the same `SessionInfoUpdate`).
@@ -109,16 +123,9 @@ pub(crate) fn session_update_events(update: v1::SessionUpdate, mut emit: impl Fn
             content: v1::ContentBlock::Text(text),
             ..
         }) => emit(AgentEvent::ThoughtChunk(text.text)),
-        v1::SessionUpdate::ToolCall(tool_call) => emit(AgentEvent::ToolStarted(ToolCallInfo {
-            id: tool_call.tool_call_id.0.to_string(),
-            title: Some(tool_call.title),
-            kind: Some(map_tool_kind(tool_call.kind)),
-            locations: tool_locations(&tool_call.locations),
-            diffs: tool_diffs(&tool_call.content),
-            output: tool_output(&tool_call.content),
-            completed: tool_completed(tool_call.status),
-            parent: subagent_parent(tool_call.meta.as_ref()),
-        })),
+        v1::SessionUpdate::ToolCall(tool_call) => {
+            emit(AgentEvent::ToolStarted(tool_call_info(tool_call)))
+        }
         v1::SessionUpdate::ToolCallUpdate(update) => {
             let content = update.fields.content.as_deref().unwrap_or(&[]);
             emit(AgentEvent::ToolUpdated(ToolCallInfo {

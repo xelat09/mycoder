@@ -228,7 +228,7 @@ impl EditorView {
         self.drag_autoscroll_running = true;
         cx.spawn_in(window, async move |editor, cx| loop {
             cx.background_executor()
-                .timer(std::time::Duration::from_millis(33))
+                .timer(Duration::from_millis(33))
                 .await;
             let keep_going = editor
                 .update_in(cx, |editor, window, cx| {
@@ -300,7 +300,7 @@ impl EditorView {
         let anchor = event.position;
         self._hover_task = Some(cx.spawn(async move |editor, cx| {
             cx.background_executor()
-                .timer(std::time::Duration::from_millis(HOVER_DWELL_MS))
+                .timer(Duration::from_millis(HOVER_DWELL_MS))
                 .await;
             let _ = editor.update(cx, |editor, cx| {
                 if editor.hover_generation == generation {
@@ -348,8 +348,7 @@ impl EditorView {
         let line_text = snapshot.line_text(row);
         let segment_text = line_text
             .get(segment_range.clone())
-            .unwrap_or(line_text.as_str())
-            .to_string();
+            .unwrap_or(line_text.as_str());
         let line_start = snapshot.point_to_byte(BufferPoint::new(row, 0)) + segment_range.start;
         let line_end = line_start + segment_text.len();
         // Measure with the same font and same run configuration as the drawing (prepaint). `window.text_style()` during the event is
@@ -367,16 +366,12 @@ impl EditorView {
             Some(cached) => lang::spans_in_range(cached, line_start, line_end),
             None => {
                 // Query only lines that are not covered by the most recent frame, such as dragging outside the viewport or undrawn versions.
-                recomputed_spans = self
-                    .highlighter
-                    .as_ref()
-                    .map(|highlighter| highlighter.spans(&snapshot.text(), line_start..line_end))
-                    .unwrap_or_default();
+                recomputed_spans = self.highlight_spans(&snapshot, line_start..line_end);
                 &recomputed_spans
             }
         };
         let shaped = shape_body_line(
-            &segment_text,
+            segment_text,
             line_start,
             line_spans,
             self.marked_range.clone(),

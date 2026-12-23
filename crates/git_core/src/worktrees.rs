@@ -74,9 +74,7 @@ pub fn sync_preview(host: &dyn Host, target: &Path, main: &Path) -> Result<Workt
         branch_output.success(),
         "could not read the main worktree branch"
     );
-    let main_branch = String::from_utf8_lossy(&branch_output.stdout)
-        .trim()
-        .to_string();
+    let main_branch = stdout_text(&branch_output).trim().to_string();
     anyhow::ensure!(
         !main_branch.is_empty() && main_branch != "HEAD",
         "the main worktree has a detached HEAD"
@@ -85,7 +83,7 @@ pub fn sync_preview(host: &dyn Host, target: &Path, main: &Path) -> Result<Workt
         run(host, target, &["rev-list", "--count", range.as_str()])
             .ok()
             .filter(|output| output.success())
-            .and_then(|output| String::from_utf8_lossy(&output.stdout).trim().parse().ok())
+            .and_then(|output| stdout_text(&output).trim().parse().ok())
             .unwrap_or(0)
     };
     let ahead = count(format!("{main_branch}..HEAD"));

@@ -377,3 +377,47 @@ pub(crate) fn human_elapsed(secs: u64) -> String {
         format!("{seconds}s")
     }
 }
+
+impl AgentPanel {
+    /// In-window toast for a finished turn, worded by outcome (it used to say "completed" even when
+    /// launch failed; OS notifications are worded separately via `AgentAlert::from_outcome`).
+    pub(crate) fn emit_turn_ended_notice(
+        &self,
+        thread_index: usize,
+        turn_outcome: TurnOutcome,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(thread) = self.threads.get(thread_index) else {
+            return;
+        };
+        let elapsed = thread
+            .turn_started_at
+            .map(|at| human_elapsed(at.elapsed().as_secs()))
+            .unwrap_or_default();
+        let summary = match turn_outcome {
+            TurnOutcome::Failed => {
+                SharedString::from(i18n::t!("agent.turn_failed", "elapsed" => elapsed))
+            }
+            TurnOutcome::Interrupted => {
+                SharedString::from(i18n::t!("agent.turn_interrupted", "elapsed" => elapsed))
+            }
+            TurnOutcome::Completed if thread.touched_files.is_empty() => {
+                SharedString::from(i18n::t!("agent.done", "elapsed" => elapsed))
+            }
+            TurnOutcome::Completed => SharedString::from(i18n::t!(
+                "agent.done_touched",
+                "elapsed" => elapsed,
+                "n" => thread.touched_files.len()
+            )),
+        };
+        cx.emit(PanelEvent::TurnEnded {
+            thread: thread.name.clone(),
+            thread_id: SharedString::from(thread.id.clone()),
+            color: thread.color,
+            summary,
+            digest: thread.digest.clone(),
+            outcome: turn_outcome,
+            muted: thread.muted,
+        });
+    }
+}

@@ -16,10 +16,9 @@ impl Workspace {
         let Some(handle) = window.window_handle().downcast::<Workspace>() else {
             return;
         };
-        let worktree_for_list = worktree.clone();
         let files_task = cx.background_executor().spawn({
-            let host = worktree_for_list.host().clone();
-            let root = worktree_for_list.root().to_path_buf();
+            let host = worktree.host().clone();
+            let root = worktree.root().to_path_buf();
             // 50k: measured refilter ~10ms/key = within one frame (examples/bench_fuzzy,
             // the "keep up with fzf+rg" line in terminal-stack-2026 §4). Enumeration is backgrounded, so it does not affect open speed.
             async move { project::all_files_on(host.as_ref(), &root, 50_000) }

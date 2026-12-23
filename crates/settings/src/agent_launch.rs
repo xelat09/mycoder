@@ -285,18 +285,6 @@ impl SettingsView {
     ) -> Div {
         let theme = self.theme.clone();
         let current = settings.agent_servers.get(agent_id.as_ref());
-        let link = |id: (&'static str, usize), label: String| {
-            div()
-                .id(id)
-                .role(Role::Button)
-                .aria_label(label.clone())
-                .flex_none()
-                .whitespace_nowrap()
-                .text_color(theme.fg2)
-                .cursor_pointer()
-                .hover(|style| style.text_color(theme.fg0))
-                .child(SharedString::from(label))
-        };
         div()
             .flex()
             .flex_wrap()
@@ -317,7 +305,7 @@ impl SettingsView {
                 });
                 self.focus_ring(
                     focused,
-                    link(("launch-edit", index), i18n::t!("settings.launch_edit")),
+                    self.detail_link(("launch-edit", index), i18n::t!("settings.launch_edit")),
                 )
                 .on_mouse_down(
                     MouseButton::Left,
@@ -334,7 +322,10 @@ impl SettingsView {
                 line.child(
                     self.focus_ring(
                         focused,
-                        link(("launch-reset", index), i18n::t!("settings.launch_reset")),
+                        self.detail_link(
+                            ("launch-reset", index),
+                            i18n::t!("settings.launch_reset"),
+                        ),
                     )
                     .on_mouse_down(
                         MouseButton::Left,
@@ -351,7 +342,10 @@ impl SettingsView {
                 line.child(
                     self.focus_ring(
                         focused,
-                        link(("agent-remove", index), i18n::t!("settings.agent_remove")),
+                        self.detail_link(
+                            ("agent-remove", index),
+                            i18n::t!("settings.agent_remove"),
+                        ),
                     )
                     .on_mouse_down(
                         MouseButton::Left,
@@ -457,12 +451,7 @@ impl SettingsView {
             .bg(theme.bg2)
             .border_1()
             .border_color(theme.border)
-            .shadow(vec![gpui::BoxShadow::new(
-                px(0.),
-                px(12.),
-                gpui::hsla(0., 0., 0., 0.5),
-            )
-            .blur_radius(px(28.))])
+            .shadow(Self::dialog_shadow())
             .on_key_down(
                 cx.listener(|view, event: &gpui::KeyDownEvent, _window, cx| {
                     if event.keystroke.key.as_str() == "escape" {
@@ -580,22 +569,10 @@ impl SettingsView {
                         )
                     }),
             );
-        Some(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(gpui::hsla(0., 0., 0., 0.25))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|view, _, _window, cx| view.close_launch_editor(cx)),
-                )
-                .child(card)
-                .into_any_element(),
-        )
+        Some(Self::modal(
+            card,
+            |view, cx| view.close_launch_editor(cx),
+            cx,
+        ))
     }
 }

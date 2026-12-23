@@ -384,7 +384,6 @@ fn first_half(window: &mut Window, cx: &mut Context<Workspace>) {
     }
     // Development: MYCODER_REVIEW_PROBE="open;wait:1500;expand" drives the change review
     // (commands separated by `;` run in order; `wait:<ms>` waits in place). Run after FLEET_PROBE.
-    #[cfg(debug_assertions)]
     if let Ok(script) = std::env::var("MYCODER_REVIEW_PROBE") {
         if let Some(handle) = window.window_handle().downcast::<Workspace>() {
             cx.spawn(async move |_workspace, cx| {
@@ -415,7 +414,6 @@ fn first_half(window: &mut Window, cx: &mut Context<Workspace>) {
     }
     // Development: MYCODER_CHAT_PROBE="open;seed;wait:800;state" drives Chat mode
     // (commands separated by `;` run in order; `wait:<ms>` waits in place).
-    #[cfg(debug_assertions)]
     if let Ok(script) = std::env::var("MYCODER_CHAT_PROBE") {
         if let Some(handle) = window.window_handle().downcast::<Workspace>() {
             cx.spawn(async move |_workspace, cx| {
@@ -444,7 +442,6 @@ fn first_half(window: &mut Window, cx: &mut Context<Workspace>) {
     }
     // Development: MYCODER_GIT_PROBE="open;row:0;type:fix;commit;wait:800;details" drives the Source Control
     // panel (commands separated by `;` run in order; `wait:<ms>` waits in place).
-    #[cfg(debug_assertions)]
     if let Ok(script) = std::env::var("MYCODER_GIT_PROBE") {
         if let Some(handle) = window.window_handle().downcast::<Workspace>() {
             cx.spawn(async move |_workspace, cx| {
@@ -474,7 +471,6 @@ fn first_half(window: &mut Window, cx: &mut Context<Workspace>) {
     // Development: MYCODER_TERMINAL_PROBE="open;wait:1500;select:1,0-1,30;find:hit" drives the terminal in the bottom
     // dock (commands separated by `;` run in order; `wait:<ms>` waits in place). To send text to the terminal,
     // combine it with MYCODER_TERM_SCRIPT (statements run by sh at startup).
-    #[cfg(debug_assertions)]
     if let Ok(script) = std::env::var("MYCODER_TERMINAL_PROBE") {
         if let Some(handle) = window.window_handle().downcast::<Workspace>() {
             cx.spawn(async move |_workspace, cx| {

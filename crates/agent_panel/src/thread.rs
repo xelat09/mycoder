@@ -634,6 +634,11 @@ pub(crate) fn entry_from_turn((role, content): (String, String)) -> Entry {
             Some(run) => Entry::Shell(Box::new(run)),
             None => Entry::Agent(content.into()),
         },
+        // A question turn (JSON; unreadable rows fall back to raw prose so nothing disappears).
+        "question" => match QuestionRecord::from_stored(&content) {
+            Some(record) => Entry::Question(record),
+            None => Entry::Agent(content.into()),
+        },
         _ => Entry::Agent(content.into()),
     }
 }

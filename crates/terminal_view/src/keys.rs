@@ -224,16 +224,19 @@ fn legacy_named(key: NamedKey, bits: u8, mode: TermMode) -> Vec<u8> {
     }
 }
 
-/// ⌃ + key → control character (xterm mapping table). Returns `None` if there is no mapping.
-fn control_byte(key: &str) -> Option<u8> {
+/// The single character a key produces (`space` is spelled out). Multi-character keys have none.
+fn key_character(key: &str) -> Option<char> {
     if key == "space" {
-        return Some(0);
+        return Some(' ');
     }
     let mut characters = key.chars();
     let character = characters.next()?;
-    if characters.next().is_some() {
-        return None;
-    }
+    characters.next().is_none().then_some(character)
+}
+
+/// ⌃ + key → control character (xterm mapping table). Returns `None` if there is no mapping.
+fn control_byte(key: &str) -> Option<u8> {
+    let character = key_character(key)?;
     Some(match character {
         'a'..='z' => character as u8 - b'a' + 1,
         'A'..='Z' => character as u8 - b'A' + 1,
@@ -250,15 +253,7 @@ fn control_byte(key: &str) -> Option<u8> {
 
 /// The source character to send with Meta (an `ESC` prefix). Letters with ⇧ are uppercase.
 fn meta_base(keystroke: &Keystroke) -> Option<String> {
-    let key = keystroke.key.as_str();
-    if key == "space" {
-        return Some(" ".to_string());
-    }
-    let mut characters = key.chars();
-    let character = characters.next()?;
-    if characters.next().is_some() {
-        return None;
-    }
+    let character = key_character(&keystroke.key)?;
     Some(if keystroke.modifiers.shift {
         character.to_uppercase().collect()
     } else {
@@ -391,15 +386,7 @@ fn kitty_bytes(
 
 /// kitty key number = Unicode of the character with ⇧ removed (letters are lowercase).
 fn kitty_key_code(key: &str) -> Option<u32> {
-    if key == "space" {
-        return Some(' ' as u32);
-    }
-    let mut characters = key.chars();
-    let character = characters.next()?;
-    if characters.next().is_some() {
-        return None;
-    }
-    Some(character.to_ascii_lowercase() as u32)
+    Some(key_character(key)?.to_ascii_lowercase() as u32)
 }
 
 #[cfg(test)]

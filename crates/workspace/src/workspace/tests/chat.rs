@@ -128,7 +128,7 @@ fn chat_peeks_an_editor_thread_and_hands_files_to_the_editor(cx: &mut gpui::Test
         // A link in the right thread → the file opens in that project's Editor.
         workspace.open_chat_peek(project_panel.clone(), 0, window, cx);
         workspace.on_panel_event(
-            project_panel.clone(),
+            project_panel,
             &agent_panel::PanelEvent::OpenPathRequest {
                 path: source.clone(),
                 line: Some(1),

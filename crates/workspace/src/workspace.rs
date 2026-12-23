@@ -226,7 +226,7 @@ pub(crate) struct BufferSearchState {
     /// Whether typing goes to the replace field (toggle with Tab / clicking a field).
     editing_replace: bool,
     /// Current matches (byte ranges, ascending by start, at most [`BUFFER_SEARCH_MAX`]).
-    matches: Vec<std::ops::Range<usize>>,
+    matches: Vec<Range<usize>>,
     /// Whether the list was truncated at the limit (adds "+" to n/m).
     truncated: bool,
     /// Current match (an index into `matches`).
@@ -455,7 +455,7 @@ struct ChromeState {
     /// Slot order already communicated to the list. Compared during render; only changed slots are re-measured.
     herd_list_shape: std::cell::RefCell<Vec<herd_view::HerdGroupShape>>,
     /// Position of the selected row (scroll to it if not visible).
-    herd_current_row_bounds: std::rc::Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
+    herd_current_row_bounds: Rc<std::cell::Cell<gpui::Bounds<gpui::Pixels>>>,
 }
 
 struct WorkspaceOverlays {
@@ -555,7 +555,7 @@ struct WorkspacePersistence {
     storage: Option<storage::Storage>,
     /// `project_colors` rows preloaded before the UI thread was registered (None = read on demand,
     /// which is only safe off the UI thread).
-    project_colors: Option<std::collections::HashMap<(String, String), u32>>,
+    project_colors: Option<HashMap<(String, String), u32>>,
 }
 
 pub struct Workspace {

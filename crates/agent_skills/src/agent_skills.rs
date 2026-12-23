@@ -1,21 +1,21 @@
-//! agent_skills — Distribution and listing of skill (`SKILL.md`) read by agents (Claude Code / Codex).
+//! agent_skills — Distribution and listing of the skill (`SKILL.md`) files read by agents (Claude Code / Codex).
 //!
-//! **Distribute only the entrance**: Write in the agent's skill space when to use mycoder
-//! A thin `SKILL.md` (stub) that only tells you how to use it by running `mycoder skills get`. command and
-//! The flag description is issued by the running mycoder from its version implementation (`crates/mycoder/src/skills.rs`).
-//! If you write the usage instructions in the file where you placed it, when you update mycoder, only the side where you placed it will remain as old.
+//! **Distribute only the entrance**: the agent's skill space gets a thin `SKILL.md` (stub) that says when to
+//! use mycoder and how to get the rest with `mycoder skills get`. The command and flag text is printed by the
+//! running mycoder from its own version (`crates/mycoder/src/skills.rs`), so a placed stub never goes stale.
 //!
-//! Methodology source: `skill-stubs/`·`skills/orca-cli/SKILL.md`· from stablyai/orca@646e9a5
-//! `docs/site/content/docs/cli/skills.mdx` (MIT). “CLI will print out the text that matches the edition, and will only place it at the entrance.”
-//! I borrowed only the form, and wrote the text, location, and overwriting judgment independently according to CLI of mycoder.
+//! Methodology from stablyai/orca@646e9a5 (`skill-stubs/`, `skills/orca-cli/SKILL.md`,
+//! `docs/site/content/docs/cli/skills.mdx`, MIT): the CLI prints the text matching the edition and places only
+//! the entrance. Only the form is borrowed; the text, location and overwrite policy follow mycoder's CLI.
 //!
-//! It is used from both GUI (section Skills on the setting screen) and CLI (`mycoder skills …`), so it does not depend on GPUI.
-//! **The home directory is received as an argument** (because the test does not touch the real `~/.claude` / `~/.codex`).
-//! The home of the actual environment is subtracted by [`default_home`].
+//! Used from both the GUI (Skills section of Settings) and the CLI (`mycoder skills …`), so it does not depend on GPUI.
+//! **The home directory is an argument**, so tests never touch the real `~/.claude` / `~/.codex`;
+//! [`default_home`] supplies the real one.
 
 use anyhow::{Context as _, Result};
 use serde::Deserialize;
-use std::io::Read as _;
+use std::fs;
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
 /// Name of skill in mycoder (folder name of storage = `name` in matter).
@@ -91,7 +91,7 @@ impl SkillAgent {
     /// Read `<project>/.agents/skills` (confirmed with root solution of `ext/skills` of openai/codex).
     pub fn project_skills_dir(self, project: &Path) -> PathBuf {
         match self {
-            SkillAgent::ClaudeCode => project.join(".claude").join("skills"),
+            SkillAgent::ClaudeCode => self.config_dir(project).join("skills"),
             SkillAgent::Codex => shared_skills_dir(project),
         }
     }
@@ -247,10 +247,10 @@ pub fn scan(roots: &[SkillRoot]) -> SkillScan {
 }
 
 fn scan_directory(directory: &Path, scope: SkillScope, depth: usize, result: &mut SkillScan) {
-    let entries = match std::fs::read_dir(directory) {
+    let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
         // It is normal that there is no place to store it (you are not using that agent).
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return,
         Err(error) => {
             result.skipped.push(SkippedSkill {
                 path: directory.to_path_buf(),
@@ -300,9 +300,9 @@ fn read_skill(skill_file: &Path, directory: &Path) -> Result<(String, String), S
 }
 
 /// Read only the first [`FRONT_MATTER_READ_LIMIT`] bytes (UTF-8, which is cut off in the middle, is used as a replacement character).
-fn read_head(path: &Path) -> std::io::Result<String> {
+fn read_head(path: &Path) -> io::Result<String> {
     let mut bytes = Vec::new();
-    std::fs::File::open(path)?
+    fs::File::open(path)?
         .take(FRONT_MATTER_READ_LIMIT)
         .read_to_end(&mut bytes)?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
@@ -389,18 +389,16 @@ pub fn parse_front_matter(text: &str) -> Result<FrontMatter, FrontMatterError> {
         .map_err(|error| FrontMatterError::Invalid(error.to_string()))?;
     let description = raw
         .description
-        .map(|description| collapse_whitespace(&description))
-        .filter(|description| !description.is_empty())
+        .and_then(normalized)
         .ok_or(FrontMatterError::NoDescription)?;
-    let name = raw
-        .name
-        .map(|name| collapse_whitespace(&name))
-        .filter(|name| !name.is_empty());
+    let name = raw.name.and_then(normalized);
     Ok(FrontMatter { name, description })
 }
 
-fn collapse_whitespace(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+/// Collapse whitespace to single spaces; `None` when nothing is left.
+fn normalized(text: String) -> Option<String> {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    (!text.is_empty()).then_some(text)
 }
 
 // ---------------------------------------------------------------------------
@@ -462,10 +460,10 @@ pub fn stub_state(existing: Option<&str>, desired: &str) -> StubState {
 }
 
 /// Read `SKILL.md` in the storage area and return the status (if not, [`StubState::Missing`]).
-pub fn read_stub_state(path: &Path, desired: &str) -> std::io::Result<StubState> {
-    match std::fs::read_to_string(path) {
+pub fn read_stub_state(path: &Path, desired: &str) -> io::Result<StubState> {
+    match fs::read_to_string(path) {
         Ok(text) => Ok(stub_state(Some(&text), desired)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(StubState::Missing),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(StubState::Missing),
         Err(error) => Err(error),
     }
 }
@@ -488,18 +486,16 @@ pub enum InstallOutcome {
 pub fn install_stub(path: &Path, desired: &str, force: bool) -> Result<InstallOutcome> {
     let state =
         read_stub_state(path, desired).with_context(|| format!("Can't read {}", path.display()))?;
-    match state {
-        StubState::Current => return Ok(InstallOutcome::Unchanged),
-        StubState::Outdated | StubState::Foreign if !force => {
-            return Ok(InstallOutcome::Refused(state))
-        }
-        StubState::Missing | StubState::Outdated | StubState::Foreign => {}
+    if state == StubState::Current {
+        return Ok(InstallOutcome::Unchanged);
+    }
+    if !force && matches!(state, StubState::Outdated | StubState::Foreign) {
+        return Ok(InstallOutcome::Refused(state));
     }
     if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .with_context(|| format!("Can't create {}", parent.display()))?;
+        fs::create_dir_all(parent).with_context(|| format!("Can't create {}", parent.display()))?;
     }
-    std::fs::write(path, desired).with_context(|| format!("Cannot write to {}", path.display()))?;
+    fs::write(path, desired).with_context(|| format!("Cannot write to {}", path.display()))?;
     Ok(if state == StubState::Missing {
         InstallOutcome::Created
     } else {
@@ -561,15 +557,15 @@ mod tests {
             std::process::id()
         ));
         if directory.exists() {
-            std::fs::remove_dir_all(&directory).expect("You can erase what's left from last time.");
+            fs::remove_dir_all(&directory).expect("You can erase what's left from last time.");
         }
-        std::fs::create_dir_all(&directory).expect("You can create a temporary home");
+        fs::create_dir_all(&directory).expect("You can create a temporary home");
         directory
     }
 
     fn write(path: &Path, text: &str) {
-        std::fs::create_dir_all(path.parent().expect("have parents")).expect("can create folders");
-        std::fs::write(path, text).expect("I can write");
+        fs::create_dir_all(path.parent().expect("have parents")).expect("can create folders");
+        fs::write(path, text).expect("I can write");
     }
 
     const BINARY: &str = "/Applications/mycoder.app/Contents/MacOS/mycoder";
@@ -620,7 +616,7 @@ mod tests {
             install_stub(&path, &desired, false).expect("Can be placed"),
             InstallOutcome::Created
         );
-        assert_eq!(std::fs::read_to_string(&path).expect("Can read"), desired);
+        assert_eq!(fs::read_to_string(&path).expect("Can read"), desired);
         assert_eq!(
             install_stub(&path, &desired, false).expect("Can read"),
             InstallOutcome::Unchanged
@@ -628,28 +624,28 @@ mod tests {
 
         // Old stub made by mycoder: Do not write if force does not exist (notify before overwriting).
         let outdated = stub_skill_md(Path::new("/old/mycoder"));
-        std::fs::write(&path, &outdated).expect("I can write");
+        fs::write(&path, &outdated).expect("I can write");
         assert_eq!(
             install_stub(&path, &desired, false).expect("Can read"),
             InstallOutcome::Refused(StubState::Outdated)
         );
-        assert_eq!(std::fs::read_to_string(&path).expect("Can read"), outdated);
+        assert_eq!(fs::read_to_string(&path).expect("Can read"), outdated);
         assert_eq!(
             install_stub(&path, &desired, true).expect("Can be overwritten"),
             InstallOutcome::Replaced(StubState::Outdated)
         );
-        assert_eq!(std::fs::read_to_string(&path).expect("Can read"), desired);
+        assert_eq!(fs::read_to_string(&path).expect("Can read"), desired);
 
         // SKILL.md written by someone will also be left if there is no force.
         let foreign = "---\nname: mycoder\ndescription: Handwritten\n---\n text\n";
-        std::fs::write(&path, foreign).expect("I can write");
+        fs::write(&path, foreign).expect("I can write");
         assert_eq!(
             install_stub(&path, &desired, false).expect("Can read"),
             InstallOutcome::Refused(StubState::Foreign)
         );
-        assert_eq!(std::fs::read_to_string(&path).expect("Can read"), foreign);
+        assert_eq!(fs::read_to_string(&path).expect("Can read"), foreign);
 
-        std::fs::remove_dir_all(&home).expect("cleanup will be");
+        fs::remove_dir_all(&home).expect("cleanup will be");
     }
 
     #[test]
@@ -665,7 +661,7 @@ mod tests {
         assert_eq!(placements[0].state, Ok(StubState::Current));
         assert_eq!(placements[1].agent, SkillAgent::Codex);
         assert_eq!(placements[1].state, Ok(StubState::Missing));
-        std::fs::remove_dir_all(&home).expect("cleanup will be");
+        fs::remove_dir_all(&home).expect("cleanup will be");
     }
 
     #[test]
@@ -687,7 +683,7 @@ mod tests {
             "---\nname: unclosed\ndescription: x\n",
         );
         // Folders without SKILL.md are not counted.
-        std::fs::create_dir_all(home.join(".claude/skills/empty-folder")).expect("I can make it");
+        fs::create_dir_all(home.join(".claude/skills/empty-folder")).expect("I can make it");
         // Codex bundled with skill (1 step below).
         write(
             &home.join(".codex/skills/.system/beta/SKILL.md"),
@@ -741,7 +737,7 @@ mod tests {
                 home.join(".claude/skills/unclosed/SKILL.md"),
             ]
         );
-        std::fs::remove_dir_all(&home).expect("cleanup will be");
+        fs::remove_dir_all(&home).expect("cleanup will be");
     }
 
     #[test]
@@ -785,11 +781,11 @@ mod tests {
     fn default_agents_follow_existing_config_folders() {
         let home = scratch_home("detect");
         assert_eq!(default_agents(&home), vec![SkillAgent::ClaudeCode]);
-        std::fs::create_dir_all(home.join(".codex")).expect("I can make it");
+        fs::create_dir_all(home.join(".codex")).expect("I can make it");
         assert_eq!(default_agents(&home), vec![SkillAgent::Codex]);
-        std::fs::create_dir_all(home.join(".claude")).expect("I can make it");
+        fs::create_dir_all(home.join(".claude")).expect("I can make it");
         assert_eq!(default_agents(&home), SkillAgent::ALL.to_vec());
-        std::fs::remove_dir_all(&home).expect("cleanup will be");
+        fs::remove_dir_all(&home).expect("cleanup will be");
     }
 
     #[test]

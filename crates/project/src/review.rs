@@ -634,11 +634,10 @@ pub fn review_diff_with_budgets_on(
         }
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     };
-    let statuses = parse_name_status_z(&listing("--name-status")?);
+    let mut statuses = parse_name_status_z(&listing("--name-status")?);
     let counts = parse_numstat_z(&listing("--numstat")?);
 
     // Decide what to put in the patch (stack in pass order, anything that exceeds the limit is "too big").
-    let mut statuses = statuses;
     statuses.sort_by(|left, right| tree_order(&left.path, &right.path));
     let mut files = Vec::new();
     let mut exclude = Vec::new();

@@ -314,7 +314,7 @@ fn approving_a_proposal_creates_only_the_chosen_rows_as_marked_tasks(
     ];
     let record = storage::CaptainProposalRecord {
         id: new_proposal_id(),
-        repository_id: repository.clone(),
+        repository_id: repository,
         root: project.clone(),
         note: Some("two independent ones".into()),
         tasks: serde_json::to_string(&tasks).unwrap(),

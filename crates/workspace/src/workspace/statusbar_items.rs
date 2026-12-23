@@ -68,7 +68,7 @@ impl Workspace {
     pub(crate) fn render_statusbar_menu(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let position = self.chrome.statusbar_menu?;
         let theme = self.theme.clone();
-        let hidden = settings::get(cx).statusbar_hidden.clone();
+        let hidden = settings::get(cx).statusbar_hidden;
         let row_height = 24.;
         let height = row_height * STATUSBAR_ITEMS.len() as f32 + 34.;
         let menu = div()

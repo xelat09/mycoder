@@ -7,6 +7,7 @@
 //!
 //! Run: `cargo run --release -p ui --example bench_fuzzy -- [dir=./zed]`
 
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 fn main() {
@@ -14,7 +15,7 @@ fn main() {
         .nth(1)
         .unwrap_or_else(|| "./zed".to_string());
     let started = Instant::now();
-    let files: Vec<String> = walk(&std::path::PathBuf::from(&dir));
+    let files: Vec<String> = walk(&PathBuf::from(&dir));
     let listed_ms = started.elapsed().as_millis();
     println!("Listed: {} files in {listed_ms}ms ({dir})", files.len());
 
@@ -103,7 +104,7 @@ fn main() {
 
 /// Naive recursive enumeration (only excludes .git and target; ignore handling is simplified
 /// because I/O is out of scope for this benchmark).
-fn walk(root: &std::path::Path) -> Vec<String> {
+fn walk(root: &Path) -> Vec<String> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {

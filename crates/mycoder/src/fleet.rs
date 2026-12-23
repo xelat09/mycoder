@@ -875,10 +875,7 @@ pub(crate) fn integrate_task(task_id: &str, integration_root: &Path) -> Result<T
 }
 
 fn print_record(record: &TaskSpaceRecord) {
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&record_json(record)).unwrap_or_default()
-    );
+    print_json(&record_json(record));
 }
 
 /// Returns true if it handled `mycoder fleet …`. Does not open the GUI. Failure exits with code 1

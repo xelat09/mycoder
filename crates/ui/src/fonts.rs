@@ -45,18 +45,25 @@ impl FontFamilies {
     }
 }
 
+/// One family from the global, or the bundled default.
+fn family(
+    cx: &App,
+    pick: impl FnOnce(&FontFamilies) -> &SharedString,
+    fallback: &'static str,
+) -> SharedString {
+    cx.try_global::<FontFamilies>()
+        .map(|fonts| pick(fonts).clone())
+        .unwrap_or_else(|| SharedString::new_static(fallback))
+}
+
 /// UI font.
 pub fn ui_font(cx: &App) -> SharedString {
-    cx.try_global::<FontFamilies>()
-        .map(|fonts| fonts.ui.clone())
-        .unwrap_or_else(|| SharedString::new_static(DEFAULT_UI_FONT))
+    family(cx, |fonts| &fonts.ui, DEFAULT_UI_FONT)
 }
 
 /// Code font (monospace).
 pub fn code_font(cx: &App) -> SharedString {
-    cx.try_global::<FontFamilies>()
-        .map(|fonts| fonts.code.clone())
-        .unwrap_or_else(|| SharedString::new_static(DEFAULT_CODE_FONT))
+    family(cx, |fonts| &fonts.code, DEFAULT_CODE_FONT)
 }
 
 #[cfg(test)]

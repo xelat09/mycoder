@@ -2,13 +2,14 @@
 
 use anyhow::{Context as _, Result};
 use redb::{ReadableDatabase as _, ReadableTable as _};
+use std::collections::HashMap;
 use std::ops::Bound;
 
 use crate::schema::{
     ThreadRow, TurnRow, TurnSearchHit, SEARCH_EXCERPT_BEFORE, SEARCH_EXCERPT_CHARS,
     SEARCH_MAX_HITS, SEARCH_QUERY_MAX_CHARS, THREADS, TURNS, TURNS_BY_THREAD,
 };
-use crate::util::{de, key2_num, prefix_upper};
+use crate::util::{de, keep_max, key2_num, prefix_upper};
 use crate::worker::Storage;
 
 impl Storage {
@@ -61,18 +62,13 @@ impl Storage {
             // Fold ASCII only (non-ASCII compares as-is).
             let needle = ascii_lower(&query);
             // Latest matching turn id per thread, plus each thread's last user-input time.
-            let mut latest_match: std::collections::HashMap<String, u64> =
-                std::collections::HashMap::new();
-            let mut last_input: std::collections::HashMap<String, i64> =
-                std::collections::HashMap::new();
+            let mut latest_match: HashMap<String, u64> = HashMap::new();
+            let mut last_input: HashMap<String, i64> = HashMap::new();
             for row in turns.iter().context("failed to search turns")? {
                 let (id, value) = row.context("failed to get turns row")?;
                 let turn: TurnRow = de(value.value())?;
                 if turn.role == "user" {
-                    last_input
-                        .entry(turn.thread_id.clone())
-                        .and_modify(|latest| *latest = (*latest).max(turn.created_at))
-                        .or_insert(turn.created_at);
+                    keep_max(&mut last_input, turn.thread_id.clone(), turn.created_at);
                 }
                 if turn.role != "user" && turn.role != "agent" {
                     continue;
@@ -80,15 +76,14 @@ impl Storage {
                 if !ascii_lower(&turn.content).contains(&needle) {
                     continue;
                 }
-                latest_match
-                    .entry(turn.thread_id)
-                    .and_modify(|latest| *latest = (*latest).max(id.value()))
-                    .or_insert(id.value());
+                keep_max(&mut latest_match, turn.thread_id, id.value());
             }
             // Order by the matching turn id, newest first; fetch thread metadata with the SQL filters.
-            let mut candidates: Vec<(u64, &String)> =
-                latest_match.iter().map(|(id, turn)| (*turn, id)).collect();
-            candidates.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
+            let mut candidates: Vec<(u64, &String)> = latest_match
+                .iter()
+                .map(|(thread, turn)| (*turn, thread))
+                .collect();
+            candidates.sort_unstable_by_key(|(turn, _)| std::cmp::Reverse(*turn));
             let mut result = Vec::new();
             for (turn_id, thread_id) in candidates {
                 if result.len() >= limit {

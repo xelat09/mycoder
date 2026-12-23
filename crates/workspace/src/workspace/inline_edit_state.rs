@@ -43,7 +43,7 @@ pub(crate) fn inline_edit_diff_lines(
     max_lines: usize,
 ) -> Vec<String> {
     let Some(diff) = project::unified_diff_texts(old_text, new_text, "inline") else {
-        return vec![i18n::t!("inline.no_change").to_string()];
+        return vec![i18n::t!("inline.no_change")];
     };
     let lines: Vec<String> = diff
         .lines()
@@ -57,7 +57,7 @@ pub(crate) fn inline_edit_diff_lines(
         })
         .collect();
     if lines.is_empty() {
-        return vec![i18n::t!("inline.no_change").to_string()];
+        return vec![i18n::t!("inline.no_change")];
     }
     if lines.len() <= max_lines {
         return lines;

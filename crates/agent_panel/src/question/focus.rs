@@ -83,4 +83,11 @@ impl PendingElicitation {
         };
         self.focus.target = Some(targets[next]);
     }
+
+    /// Field name and option value at a keyboard stop, for activating it.
+    pub(crate) fn option_choice(&self, field: usize, option: usize) -> Option<(String, String)> {
+        let field = self.fields.get(field)?;
+        let option = field.options.get(option)?;
+        Some((field.name.clone(), option.value.clone()))
+    }
 }

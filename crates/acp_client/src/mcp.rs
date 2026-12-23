@@ -21,7 +21,7 @@
 use acp::v1::schema as v1;
 use agent_client_protocol as acp;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Where a definition came from (used for the source shown in settings and for deciding the
 /// default on/off state).
@@ -381,7 +381,7 @@ pub fn codex_configured_server_names() -> Vec<String> {
 pub fn codex_configured_server_names_for(codex_home: Option<&Path>) -> Vec<String> {
     let config = codex_home
         .map(Path::to_path_buf)
-        .or_else(|| std::env::var_os("CODEX_HOME").map(std::path::PathBuf::from))
+        .or_else(|| std::env::var_os("CODEX_HOME").map(PathBuf::from))
         .or_else(|| paths::home_dir().map(|home| home.join(".codex")))
         .map(|dir| dir.join("config.toml"));
     let Some(text) = config.and_then(|path| std::fs::read_to_string(path).ok()) else {

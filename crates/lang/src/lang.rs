@@ -8,6 +8,7 @@
 
 use anyhow::{Context as _, Result};
 use std::borrow::Cow;
+use std::collections::{hash_map::Entry, HashMap, VecDeque};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::ops::Range;
 use std::path::Path;
@@ -430,11 +431,10 @@ impl Highlighter {
     /// Highlight the text and return a span column that is unique and in start ascending order.
     pub fn highlight(&self, text: &str) -> Vec<HighlightSpan> {
         let mut highlighter = TsHighlighter::new();
-        let events =
-            match highlighter.highlight(&self.config, text.as_bytes(), None, None, |_| None) {
-                Ok(events) => events,
-                Err(_) => return Vec::new(),
-            };
+        let Ok(events) = highlighter.highlight(&self.config, text.as_bytes(), None, None, |_| None)
+        else {
+            return Vec::new();
+        };
 
         let mut spans = Vec::new();
         let mut stack: Vec<usize> = Vec::new();
@@ -449,24 +449,23 @@ impl Highlighter {
                     if start >= end {
                         continue;
                     }
-                    if let Some(&index) = stack.last() {
-                        if let Some(name) = HIGHLIGHT_NAMES.get(index) {
-                            if let Some(kind) = kind_for_name(name) {
-                                // Concatenate if adjacent/same type as the previous span
-                                match spans.last_mut() {
-                                    Some(HighlightSpan {
-                                        range,
-                                        kind: last_kind,
-                                    }) if *last_kind == kind && range.end == start => {
-                                        range.end = end;
-                                    }
-                                    _ => spans.push(HighlightSpan {
-                                        range: start..end,
-                                        kind,
-                                    }),
-                                }
-                            }
+                    let Some(&index) = stack.last() else { continue };
+                    let Some(kind) = HIGHLIGHT_NAMES.get(index).copied().and_then(kind_for_name)
+                    else {
+                        continue;
+                    };
+                    // Concatenate if adjacent/same type as the previous span
+                    match spans.last_mut() {
+                        Some(HighlightSpan {
+                            range,
+                            kind: last_kind,
+                        }) if *last_kind == kind && range.end == start => {
+                            range.end = end;
                         }
+                        _ => spans.push(HighlightSpan {
+                            range: start..end,
+                            kind,
+                        }),
                     }
                 }
             }
@@ -711,6 +710,20 @@ impl Grammar {
     }
 }
 
+/// TS/TSX: the JavaScript query plus the TypeScript difference query (tree-sitter-typescript style).
+fn typescript_grammar(language: tree_sitter::Language) -> Grammar {
+    Grammar {
+        language,
+        highlights: Cow::Owned(format!(
+            "{}\n{}",
+            tree_sitter_javascript::HIGHLIGHT_QUERY,
+            tree_sitter_typescript::HIGHLIGHTS_QUERY
+        )),
+        injections: "",
+        locals: tree_sitter_javascript::LOCALS_QUERY,
+    }
+}
+
 /// Language → grammar and queries (tables common to both engines). Markdown has block/inline 2 grammar.
 /// It does not have one, and a dedicated [`MarkdownIncrementalHighlighter`] is in charge of it.
 fn grammar(language_id: LanguageId) -> Option<Grammar> {
@@ -725,27 +738,10 @@ fn grammar(language_id: LanguageId) -> Option<Grammar> {
             injections: tree_sitter_javascript::INJECTIONS_QUERY,
             locals: tree_sitter_javascript::LOCALS_QUERY,
         },
-        // TS/TSX concatenates JS query + TS difference query (tree-sitter-typescript style).
-        LanguageId::TypeScript => Grammar {
-            language: tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into(),
-            highlights: Cow::Owned(format!(
-                "{}\n{}",
-                tree_sitter_javascript::HIGHLIGHT_QUERY,
-                tree_sitter_typescript::HIGHLIGHTS_QUERY
-            )),
-            injections: "",
-            locals: tree_sitter_javascript::LOCALS_QUERY,
-        },
-        LanguageId::Tsx => Grammar {
-            language: tree_sitter_typescript::LANGUAGE_TSX.into(),
-            highlights: Cow::Owned(format!(
-                "{}\n{}",
-                tree_sitter_javascript::HIGHLIGHT_QUERY,
-                tree_sitter_typescript::HIGHLIGHTS_QUERY
-            )),
-            injections: "",
-            locals: tree_sitter_javascript::LOCALS_QUERY,
-        },
+        LanguageId::TypeScript => {
+            typescript_grammar(tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
+        }
+        LanguageId::Tsx => typescript_grammar(tree_sitter_typescript::LANGUAGE_TSX.into()),
         LanguageId::Python => Grammar::highlights_only(
             tree_sitter_python::LANGUAGE.into(),
             tree_sitter_python::HIGHLIGHTS_QUERY,
@@ -853,6 +849,16 @@ fn grammar(language_id: LanguageId) -> Option<Grammar> {
     })
 }
 
+/// Parse `text` with `language`. None when the grammar cannot be loaded or the text does not parse.
+pub(crate) fn parse_text(
+    language: &tree_sitter::Language,
+    text: &str,
+) -> Option<tree_sitter::Tree> {
+    let mut parser = tree_sitter::Parser::new();
+    parser.set_language(language).ok()?;
+    parser.parse(text, None)
+}
+
 struct StandardIncrementalHighlighter {
     parser: tree_sitter::Parser,
     query: tree_sitter::Query,
@@ -914,30 +920,18 @@ impl StandardIncrementalHighlighter {
     }
 
     fn spans(&self, text: &str, range: Range<usize>) -> Vec<HighlightSpan> {
-        use tree_sitter::StreamingIterator as _;
         let Some(tree) = self.tree.as_ref() else {
             return Vec::new();
         };
-        let mut cursor = tree_sitter::QueryCursor::new();
-        cursor.set_byte_range(range.clone());
-        let mut collected: Vec<HighlightSpan> = Vec::new();
-        let mut matches = cursor.matches(&self.query, tree.root_node(), text.as_bytes());
-        while let Some(found) = matches.next() {
-            for capture in found.captures() {
-                let Some(kind) = self.capture_kinds[capture.index as usize] else {
-                    continue;
-                };
-                let node_range = capture.node.byte_range();
-                let start = node_range.start.max(range.start);
-                let end = node_range.end.min(range.end);
-                if start < end {
-                    collected.push(HighlightSpan {
-                        range: start..end,
-                        kind,
-                    });
-                }
-            }
-        }
+        let mut collected = Vec::new();
+        collect_query_spans(
+            &self.query,
+            &self.capture_kinds,
+            tree,
+            text,
+            range,
+            &mut collected,
+        );
         normalize_spans(collected)
     }
 }
@@ -968,9 +962,9 @@ struct MarkdownIncrementalHighlighter {
     trees: Option<MarkdownTrees>,
     /// Parse the fence body only once in each language's Highlighter, and only cut off the visible range when drawing.
     fence_spans: Vec<HighlightSpan>,
-    fence_highlighters: std::collections::HashMap<LanguageId, Highlighter>,
-    fence_cache: std::collections::HashMap<FenceCacheKey, Vec<HighlightSpan>>,
-    fence_cache_order: std::collections::VecDeque<FenceCacheKey>,
+    fence_highlighters: HashMap<LanguageId, Highlighter>,
+    fence_cache: HashMap<FenceCacheKey, Vec<HighlightSpan>>,
+    fence_cache_order: VecDeque<FenceCacheKey>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -1009,9 +1003,9 @@ impl MarkdownIncrementalHighlighter {
             inline_capture_kinds,
             trees: None,
             fence_spans: Vec::new(),
-            fence_highlighters: std::collections::HashMap::new(),
-            fence_cache: std::collections::HashMap::new(),
-            fence_cache_order: std::collections::VecDeque::new(),
+            fence_highlighters: HashMap::new(),
+            fence_cache: HashMap::new(),
+            fence_cache_order: VecDeque::new(),
         })
     }
 
@@ -1138,11 +1132,13 @@ impl MarkdownIncrementalHighlighter {
             );
         }
         for span in spans_in_range(&self.fence_spans, range.start, range.end) {
-            let mut clipped = span.clone();
-            clipped.range.start = clipped.range.start.max(range.start);
-            clipped.range.end = clipped.range.end.min(range.end);
-            if clipped.range.start < clipped.range.end {
-                spans.push(clipped);
+            let start = span.range.start.max(range.start);
+            let end = span.range.end.min(range.end);
+            if start < end {
+                spans.push(HighlightSpan {
+                    range: start..end,
+                    kind: span.kind,
+                });
             }
         }
         normalize_spans(spans)
@@ -1182,9 +1178,9 @@ fn collect_query_spans(
 fn collect_fenced_code(
     node: tree_sitter::Node<'_>,
     text: &str,
-    highlighters: &mut std::collections::HashMap<LanguageId, Highlighter>,
-    cache: &mut std::collections::HashMap<FenceCacheKey, Vec<HighlightSpan>>,
-    cache_order: &mut std::collections::VecDeque<FenceCacheKey>,
+    highlighters: &mut HashMap<LanguageId, Highlighter>,
+    cache: &mut HashMap<FenceCacheKey, Vec<HighlightSpan>>,
+    cache_order: &mut VecDeque<FenceCacheKey>,
     spans: &mut Vec<HighlightSpan>,
 ) {
     if node.kind() == "fenced_code_block" {
@@ -1200,7 +1196,7 @@ fn collect_fenced_code(
                 kind: HighlightKind::Code,
             });
             if let Some(language) = language.filter(|language| *language != LanguageId::Markdown) {
-                if let std::collections::hash_map::Entry::Vacant(e) = highlighters.entry(language) {
+                if let Entry::Vacant(e) = highlighters.entry(language) {
                     if let Some(highlighter) = Highlighter::for_language(language) {
                         e.insert(highlighter);
                     }
@@ -1252,6 +1248,8 @@ fn descendant_of_kind<'tree>(
         return Some(node);
     }
     let mut cursor = node.walk();
+    // Bound to a local: the children iterator borrows `cursor`, and returning it directly would
+    // drop the iterator after `cursor` at the end of the block.
     let found = node
         .children(&mut cursor)
         .find_map(|child| descendant_of_kind(child, kind));
@@ -1375,10 +1373,7 @@ impl IncrementalHighlighter {
 fn point_at(text: &str, offset: usize) -> tree_sitter::Point {
     let prefix = &text[..offset.min(text.len())];
     let row = prefix.bytes().filter(|byte| *byte == b'\n').count();
-    let column = prefix
-        .rfind('\n')
-        .map(|last| offset - last - 1)
-        .unwrap_or(offset);
+    let column = prefix.rfind('\n').map_or(offset, |last| offset - last - 1);
     tree_sitter::Point::new(row, column)
 }
 
@@ -1388,7 +1383,7 @@ fn advance_point(start: tree_sitter::Point, s: &str) -> tree_sitter::Point {
     if newlines == 0 {
         tree_sitter::Point::new(start.row, start.column + s.len())
     } else {
-        let tail = s.rfind('\n').map(|last| s.len() - last - 1).unwrap_or(0);
+        let tail = s.rfind('\n').map_or(0, |last| s.len() - last - 1);
         tree_sitter::Point::new(start.row + newlines, tail)
     }
 }
@@ -1414,13 +1409,9 @@ pub fn outline(text: &str, extension: &str) -> Vec<OutlineItem> {
 }
 
 fn outline_rust(text: &str) -> Vec<OutlineItem> {
-    use tree_sitter::{Parser, Query, QueryCursor, StreamingIterator as _};
+    use tree_sitter::{Query, QueryCursor, StreamingIterator as _};
     let language: tree_sitter::Language = tree_sitter_rust::LANGUAGE.into();
-    let mut parser = Parser::new();
-    if parser.set_language(&language).is_err() {
-        return Vec::new();
-    }
-    let Some(tree) = parser.parse(text, None) else {
+    let Some(tree) = parse_text(&language, text) else {
         return Vec::new();
     };
     // Each name capture maps to a kind. For `impl` the type name is used as the label.
@@ -1471,14 +1462,10 @@ fn outline_rust(text: &str) -> Vec<OutlineItem> {
 /// Java outline using the query from zed-java-eclipse-jdtls (see `queries/java-outline.scm`).
 /// `name` supplies the label; the kind is taken from the `item` declaration node.
 fn outline_java(text: &str) -> Vec<OutlineItem> {
-    use tree_sitter::{Parser, Query, QueryCursor, StreamingIterator as _};
+    use tree_sitter::{Query, QueryCursor, StreamingIterator as _};
     const QUERY: &str = include_str!("../queries/java-outline.scm");
     let language: tree_sitter::Language = tree_sitter_java::LANGUAGE.into();
-    let mut parser = Parser::new();
-    if parser.set_language(&language).is_err() {
-        return Vec::new();
-    }
-    let Some(tree) = parser.parse(text, None) else {
+    let Some(tree) = parse_text(&language, text) else {
         return Vec::new();
     };
     let Ok(query) = Query::new(&language, QUERY) else {
@@ -1642,20 +1629,8 @@ mod multilang_tests {
 
     #[test]
     fn highlighters_compile_and_produce_spans_for_all_languages() {
-        // Non-core samples are appended below only when their feature is on, so `mut` is
-        // conditional (same pattern as `updater.rs`).
-        #[cfg_attr(
-            not(any(
-                feature = "lang-cpp",
-                feature = "lang-ruby",
-                feature = "lang-php",
-                feature = "lang-sql",
-                feature = "lang-elixir",
-                feature = "lang-zig"
-            )),
-            allow(unused_mut)
-        )]
-        let mut samples: Vec<(&str, &str)> = vec![
+        // Non-core samples are included only when their feature is on.
+        let samples = [
             ("rs", "fn main() { let x = 1; }"),
             ("js", "function f(a) { return a + 1; }"),
             ("ts", "function f(a: number): number { return a; }"),
@@ -1679,23 +1654,22 @@ mod multilang_tests {
                 "syntax = \"proto3\";\nmessage A { string b = 1; }\n",
             ),
             ("graphql", "query A { b(c: 1) { d } }"),
+            #[cfg(feature = "lang-cpp")]
+            (
+                "cpp",
+                "class Thing { public: int value() const { return 1; } };",
+            ),
+            #[cfg(feature = "lang-ruby")]
+            ("rb", "def f(a)\n  a + 1\nend\n"),
+            #[cfg(feature = "lang-php")]
+            ("php", "<?php\nfunction f($a) { return $a + 1; }\n"),
+            #[cfg(feature = "lang-sql")]
+            ("sql", "SELECT a FROM t WHERE b = 'c';"),
+            #[cfg(feature = "lang-elixir")]
+            ("ex", "defmodule A do\n  def f(a), do: a + 1\nend\n"),
+            #[cfg(feature = "lang-zig")]
+            ("zig", "pub fn f(a: u32) u32 { return a + 1; }"),
         ];
-        // Non-core languages are only sample-tested when their feature is on.
-        #[cfg(feature = "lang-cpp")]
-        samples.push((
-            "cpp",
-            "class Thing { public: int value() const { return 1; } };",
-        ));
-        #[cfg(feature = "lang-ruby")]
-        samples.push(("rb", "def f(a)\n  a + 1\nend\n"));
-        #[cfg(feature = "lang-php")]
-        samples.push(("php", "<?php\nfunction f($a) { return $a + 1; }\n"));
-        #[cfg(feature = "lang-sql")]
-        samples.push(("sql", "SELECT a FROM t WHERE b = 'c';"));
-        #[cfg(feature = "lang-elixir")]
-        samples.push(("ex", "defmodule A do\n  def f(a), do: a + 1\nend\n"));
-        #[cfg(feature = "lang-zig")]
-        samples.push(("zig", "pub fn f(a: u32) u32 { return a + 1; }"));
         for (extension, sample) in samples {
             let highlighter = Highlighter::for_extension(extension)
                 .unwrap_or_else(|| panic!("Unable to create highlighter for {extension}"));
@@ -1764,18 +1738,8 @@ mod multilang_tests {
     #[test]
     fn added_languages_highlight_keywords_strings_comments_and_numbers() {
         use HighlightKind::{Comment, Function, Keyword, Number, String, Type};
-        // Non-core cases are appended below only when their feature is on (see `samples` above).
-        #[cfg_attr(
-            not(any(
-                feature = "lang-ruby",
-                feature = "lang-php",
-                feature = "lang-sql",
-                feature = "lang-elixir",
-                feature = "lang-zig"
-            )),
-            allow(unused_mut)
-        )]
-        let mut cases: Vec<(LanguageId, &str, &[Expectation])> = vec![
+        // Non-core cases are included only when their feature is on (see `samples` above).
+        let cases: [(LanguageId, &str, &[Expectation]); _] = [
             (
                 LanguageId::Java,
                 "// greet the user\npublic class Greeter {\n    private static final int COUNT = 42;\n    public String greet(String name) {\n        return \"Hello, \" + name;\n    }\n}\n",
@@ -1865,82 +1829,82 @@ mod multilang_tests {
                     ("true", Some(Number)),
                 ],
             ),
+            // Non-core languages: same assertions, only compiled when their feature is on.
+            #[cfg(feature = "lang-ruby")]
+            (
+                LanguageId::Ruby,
+                "# greet the user\nclass Greeter\n  def greet(name)\n    count = 42\n    puts \"Hello, #{name}\"\n  end\nend\n",
+                &[
+                    ("# greet", Some(Comment)),
+                    ("class", Some(Keyword)),
+                    ("Greeter\n", Some(Type)),
+                    ("def", Some(Keyword)),
+                    ("greet(", Some(Function)),
+                    ("42", Some(Number)),
+                    ("puts", Some(Function)),
+                    ("\"Hello", Some(String)),
+                    ("end", Some(Keyword)),
+                ],
+            ),
+            #[cfg(feature = "lang-php")]
+            (
+                LanguageId::Php,
+                "<?php\n// greet the user\nfunction greet(string $name): string {\n    $count = 42;\n    return \"Hello, \" . $name;\n}\n",
+                &[
+                    ("// greet", Some(Comment)),
+                    ("function", Some(Keyword)),
+                    ("greet(", Some(Function)),
+                    ("string $name", Some(Type)),
+                    ("42", Some(Number)),
+                    ("return", Some(Keyword)),
+                    ("\"Hello, \"", Some(String)),
+                ],
+            ),
+            #[cfg(feature = "lang-sql")]
+            (
+                LanguageId::Sql,
+                "-- active users\nSELECT id, name FROM users WHERE age > 42 AND name = 'neco';\n",
+                &[
+                    ("-- active", Some(Comment)),
+                    ("SELECT", Some(Keyword)),
+                    ("FROM", Some(Keyword)),
+                    ("WHERE", Some(Keyword)),
+                    ("AND", Some(Keyword)),
+                    ("'neco'", Some(String)),
+                ],
+            ),
+            #[cfg(feature = "lang-elixir")]
+            (
+                LanguageId::Elixir,
+                "# greet the user\ndefmodule Greeter do\n  def greet(name) do\n    count = 42\n    \"Hello, #{name}\"\n  end\nend\n",
+                &[
+                    ("# greet", Some(Comment)),
+                    ("defmodule", Some(Keyword)),
+                    ("def greet", Some(Keyword)),
+                    ("greet(", Some(Function)),
+                    ("42", Some(Number)),
+                    ("\"Hello", Some(String)),
+                    ("end\n", Some(Keyword)),
+                ],
+            ),
+            #[cfg(feature = "lang-zig")]
+            (
+                LanguageId::Zig,
+                "// greet the user\nconst std = @import(\"std\");\npub fn main() void {\n    const count: u32 = 42;\n    const initial = 'n';\n    std.debug.print(\"Hello {d}\\n\", .{count});\n}\n",
+                &[
+                    ("// greet", Some(Comment)),
+                    ("'n'", Some(String)),
+                    ("const std", Some(Keyword)),
+                    ("pub", Some(Keyword)),
+                    ("fn", Some(Keyword)),
+                    ("main", Some(Function)),
+                    ("u32", Some(Type)),
+                    ("42", Some(Number)),
+                    ("\"std\"", Some(String)),
+                    ("print", Some(Function)),
+                ],
+            ),
         ];
-        // Non-core languages: same assertions, only compiled when their feature is on.
-        #[cfg(feature = "lang-ruby")]
-        cases.push((
-            LanguageId::Ruby,
-            "# greet the user\nclass Greeter\n  def greet(name)\n    count = 42\n    puts \"Hello, #{name}\"\n  end\nend\n",
-            &[
-                ("# greet", Some(Comment)),
-                ("class", Some(Keyword)),
-                ("Greeter\n", Some(Type)),
-                ("def", Some(Keyword)),
-                ("greet(", Some(Function)),
-                ("42", Some(Number)),
-                ("puts", Some(Function)),
-                ("\"Hello", Some(String)),
-                ("end", Some(Keyword)),
-            ],
-        ));
-        #[cfg(feature = "lang-php")]
-        cases.push((
-            LanguageId::Php,
-            "<?php\n// greet the user\nfunction greet(string $name): string {\n    $count = 42;\n    return \"Hello, \" . $name;\n}\n",
-            &[
-                ("// greet", Some(Comment)),
-                ("function", Some(Keyword)),
-                ("greet(", Some(Function)),
-                ("string $name", Some(Type)),
-                ("42", Some(Number)),
-                ("return", Some(Keyword)),
-                ("\"Hello, \"", Some(String)),
-            ],
-        ));
-        #[cfg(feature = "lang-sql")]
-        cases.push((
-            LanguageId::Sql,
-            "-- active users\nSELECT id, name FROM users WHERE age > 42 AND name = 'neco';\n",
-            &[
-                ("-- active", Some(Comment)),
-                ("SELECT", Some(Keyword)),
-                ("FROM", Some(Keyword)),
-                ("WHERE", Some(Keyword)),
-                ("AND", Some(Keyword)),
-                ("'neco'", Some(String)),
-            ],
-        ));
-        #[cfg(feature = "lang-elixir")]
-        cases.push((
-            LanguageId::Elixir,
-            "# greet the user\ndefmodule Greeter do\n  def greet(name) do\n    count = 42\n    \"Hello, #{name}\"\n  end\nend\n",
-            &[
-                ("# greet", Some(Comment)),
-                ("defmodule", Some(Keyword)),
-                ("def greet", Some(Keyword)),
-                ("greet(", Some(Function)),
-                ("42", Some(Number)),
-                ("\"Hello", Some(String)),
-                ("end\n", Some(Keyword)),
-            ],
-        ));
-        #[cfg(feature = "lang-zig")]
-        cases.push((
-            LanguageId::Zig,
-            "// greet the user\nconst std = @import(\"std\");\npub fn main() void {\n    const count: u32 = 42;\n    const initial = 'n';\n    std.debug.print(\"Hello {d}\\n\", .{count});\n}\n",
-            &[
-                ("// greet", Some(Comment)),
-                ("'n'", Some(String)),
-                ("const std", Some(Keyword)),
-                ("pub", Some(Keyword)),
-                ("fn", Some(Keyword)),
-                ("main", Some(Function)),
-                ("u32", Some(Type)),
-                ("42", Some(Number)),
-                ("\"std\"", Some(String)),
-                ("print", Some(Function)),
-            ],
-        ));
         for (language, source, expected) in cases {
             assert_kinds(language, source, expected);
         }

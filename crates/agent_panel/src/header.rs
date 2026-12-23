@@ -100,11 +100,15 @@ impl AgentPanel {
                     .flex_none()
                     .w(px(30.))
                     .h_full()
-                    .text_color(theme.fg2)
-                    .text_size(px(13.))
                     .cursor_pointer()
                     .hover(|style| style.text_color(theme.fg0).bg(theme.bg1))
-                    .child("🕘")
+                    // Outline icon like its neighbors: the 🕘 emoji was the one solid disc in the row.
+                    .child(
+                        svg()
+                            .path("icons/history.svg")
+                            .size(px(14.))
+                            .text_color(theme.fg2),
+                    )
                     .tooltip(Tooltip::text(i18n::t!("agent.history_tip"), theme.clone()))
                     .on_mouse_down(
                         MouseButton::Left,

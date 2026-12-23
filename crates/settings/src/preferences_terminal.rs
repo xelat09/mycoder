@@ -1,7 +1,25 @@
 //! Preferences rows for the terminal (color scheme, shell, Ghostty import) and folder pickers.
 
 use super::*;
-use gpui::{Div, MouseButton, Role};
+use gpui::{Div, MouseButton, Role, Stateful};
+
+/// Small outlined action button at the right of a preferences row.
+fn small_button(theme: &Theme, id: &'static str, label: String) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .px(px(8.))
+        .py(px(3.))
+        .rounded(px(5.))
+        .border_1()
+        .border_color(theme.border)
+        .text_size(px(11.))
+        .text_color(theme.fg1)
+        .cursor_pointer()
+        .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+        .child(SharedString::from(label))
+}
 
 impl SettingsView {
     /// Terminal color-scheme file (O25): "Choose..." / "Reset to Default". The subtitle shows the
@@ -12,22 +30,6 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> Div {
         let theme = self.theme.clone();
-        let small_button = |id: &'static str, label: String| {
-            div()
-                .id(id)
-                .role(Role::Button)
-                .aria_label(label.clone())
-                .px(px(8.))
-                .py(px(3.))
-                .rounded(px(5.))
-                .border_1()
-                .border_color(theme.border)
-                .text_size(px(11.))
-                .text_color(theme.fg1)
-                .cursor_pointer()
-                .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-                .child(SharedString::from(label))
-        };
         let current = settings.terminal_color_scheme.trim().to_string();
         let pick_focused = self.focus_run(|view, _, cx| view.pick_terminal_color_scheme(cx));
         let reset_focused = !current.is_empty()
@@ -41,6 +43,7 @@ impl SettingsView {
                 self.focus_ring(
                     pick_focused,
                     small_button(
+                        &theme,
                         "terminal-color-scheme-pick",
                         i18n::t!("settings.terminal_color_scheme_pick"),
                     ),
@@ -55,6 +58,7 @@ impl SettingsView {
                     self.focus_ring(
                         reset_focused,
                         small_button(
+                            &theme,
                             "terminal-color-scheme-reset",
                             i18n::t!("settings.terminal_color_scheme_reset"),
                         ),
@@ -193,22 +197,6 @@ impl SettingsView {
     /// shows the current shell.
     pub(crate) fn terminal_shell_row(&self, settings: &Settings, cx: &mut Context<Self>) -> Div {
         let theme = self.theme.clone();
-        let small_button = |id: &'static str, label: String| {
-            div()
-                .id(id)
-                .role(Role::Button)
-                .aria_label(label.clone())
-                .px(px(8.))
-                .py(px(3.))
-                .rounded(px(5.))
-                .border_1()
-                .border_color(theme.border)
-                .text_size(px(11.))
-                .text_color(theme.fg1)
-                .cursor_pointer()
-                .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-                .child(SharedString::from(label))
-        };
         let current = settings.terminal_shell.trim().to_string();
         let pick_focused = self.focus_run(|_view, _, cx| cx.emit(SettingsViewEvent::PickShell));
         let reset_focused = !current.is_empty()
@@ -221,6 +209,7 @@ impl SettingsView {
                 self.focus_ring(
                     pick_focused,
                     small_button(
+                        &theme,
                         "terminal-shell-pick",
                         i18n::t!("settings.terminal_shell_pick"),
                     ),
@@ -235,6 +224,7 @@ impl SettingsView {
                     self.focus_ring(
                         reset_focused,
                         small_button(
+                            &theme,
                             "terminal-shell-reset",
                             i18n::t!("settings.terminal_shell_reset"),
                         ),

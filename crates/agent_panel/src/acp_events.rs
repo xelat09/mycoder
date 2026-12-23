@@ -62,6 +62,9 @@ impl AgentPanel {
         };
         let mut permission_waiting = matches!(event, AgentEvent::PermissionRequest { .. });
         let elicitation_waiting = matches!(event, AgentEvent::ElicitationRequest { .. });
+        // A question settled as a side effect of this event (turn ended, auth failed): its transcript
+        // row changed height, so the list must remeasure it once the thread borrow ends.
+        let mut settled_question = None;
         let mut files_touched: Option<(Vec<std::path::PathBuf>, Hsla)> = None;
         let mut session_id_changed = false;
         let resumed_session = matches!(event, AgentEvent::SessionStarted { resumed: true, .. });
@@ -415,15 +418,25 @@ impl AgentPanel {
                 fields,
                 respond,
             } => {
-                // A question with choices. Show a card above the composer until answered (Blocked, like a permission card).
+                // A question with choices becomes a transcript turn: interactive while it waits, a compact
+                // record afterwards, so the conversation keeps what was asked and how it ended.
                 thread.digest = digest_tail(&message).or(thread.digest.take());
+                thread.entries.push(Entry::Question(QuestionRecord {
+                    message: message.clone().into(),
+                    answer: Vec::new(),
+                    outcome: None,
+                }));
+                let entry_index = thread.entries.len() - 1;
                 thread.pending_elicitation = Some(PendingElicitation::new(
-                    &thread.id,
-                    message,
-                    fields,
-                    respond,
-                    &self.theme,
-                    thread.color,
+                    QuestionArrival {
+                        entry_index,
+                        thread_id: thread.id.clone(),
+                        message,
+                        fields,
+                        respond,
+                        theme: self.theme.clone(),
+                        color: thread.color,
+                    },
                     cx,
                 ));
             }
@@ -637,9 +650,12 @@ impl AgentPanel {
                 // (while `thread` is borrowed, route to a later stage via the index)
                 thread.running = false;
                 thread.pending_permission = None; // just in case (normally cleared when responding)
-                                                  // Light the "unseen" mark on threads not being viewed (kept until viewed).
-                                                  // Even an open tab counts as unseen if it is in a background project, a hidden panel,
-                                                  // or another window. Only the currently viewed thread goes straight to Idle.
+                                                  // A question still waiting when the turn ends is cancelled (a stale question must not
+                                                  // keep the thread blocked); the transcript keeps the question with its outcome.
+                settled_question = thread.settle_question(QuestionOutcome::Cancelled);
+                // Light the "unseen" mark on threads not being viewed (kept until viewed).
+                // Even an open tab counts as unseen if it is in a background project, a hidden panel,
+                // or another window. Only the currently viewed thread goes straight to Idle.
                 if thread_index != active || !panel_visibly_active {
                     thread.done = Some(reason);
                     thread.done_at = Some(std::time::Instant::now());
@@ -697,7 +713,7 @@ impl AgentPanel {
                 let refused_prompt = std::mem::take(&mut thread.running);
                 thread.auth_resend |= refused_prompt;
                 thread.pending_permission = None;
-                thread.pending_elicitation = None;
+                settled_question = thread.settle_question(QuestionOutcome::Cancelled);
                 // `None` = notice for a discarded prompt (leave the in-progress login as-is); with a reason = it failed.
                 if detail.is_some() {
                     thread.auth_detail = detail;
@@ -739,7 +755,7 @@ impl AgentPanel {
                     thread.auth_required = true;
                     thread.auth_resend = true;
                     thread.pending_permission = None;
-                    thread.pending_elicitation = None;
+                    settled_question = thread.settle_question(QuestionOutcome::Cancelled);
                 }
                 // A session end (query stream died, abnormal process exit, resume failure) means any further send to the same
                 // channel is rejected, so discard it here and launch a new process on the next send.
@@ -752,6 +768,11 @@ impl AgentPanel {
                     thread.done_at = Some(std::time::Instant::now());
                 }
             }
+        }
+        // A question settled by this event changed its transcript row's height (answer lines added),
+        // so the list must remeasure it. Nothing to do for other threads' rows (they are not on screen).
+        if let Some(entry_index) = settled_question {
+            self.remeasure_question(thread_index, entry_index);
         }
         self.persist_unseen_changes();
         // Also persist continued conversations: when opening a past agent-side conversation (O15), only after load succeeds does
@@ -792,37 +813,7 @@ impl AgentPanel {
             self.maybe_auto_name(thread_index, cx); // after the first turn, ask AI for a title if still default (#6)
             self.maybe_tier2_summary(thread_index, cx); // ✳ one-line summary (P4, only on Done/Failed transitions)
             self.stamp_turn_checkpoint(thread_index, cx); // post-turn hashes for the checkpoint card (background)
-            if let Some(thread) = self.threads.get(thread_index) {
-                let elapsed = thread
-                    .turn_started_at
-                    .map(|at| human_elapsed(at.elapsed().as_secs()))
-                    .unwrap_or_default();
-                // In-window toast text, worded by outcome (it used to say "completed" even when launch failed;
-                // OS notifications were already distinguished via `AgentAlert::from_outcome`).
-                let summary = match turn_outcome {
-                    TurnOutcome::Failed => {
-                        SharedString::from(i18n::t!("agent.turn_failed", "elapsed" => elapsed))
-                    }
-                    TurnOutcome::Interrupted => {
-                        SharedString::from(i18n::t!("agent.turn_interrupted", "elapsed" => elapsed))
-                    }
-                    TurnOutcome::Completed if thread.touched_files.is_empty() => {
-                        SharedString::from(i18n::t!("agent.done", "elapsed" => elapsed))
-                    }
-                    TurnOutcome::Completed => SharedString::from(
-                        i18n::t!("agent.done_touched", "elapsed" => elapsed, "n" => thread.touched_files.len()),
-                    ),
-                };
-                cx.emit(PanelEvent::TurnEnded {
-                    thread: thread.name.clone(),
-                    thread_id: SharedString::from(thread.id.clone()),
-                    color: thread.color,
-                    summary,
-                    digest: thread.digest.clone(),
-                    outcome: turn_outcome,
-                    muted: thread.muted,
-                });
-            }
+            self.emit_turn_ended_notice(thread_index, turn_outcome, cx);
         }
         if turn_finished {
             self.preview_exists.borrow_mut().clear();

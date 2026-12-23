@@ -56,6 +56,7 @@ mod panel_storage;
 mod panel_threads;
 mod persist;
 mod pills;
+mod question;
 mod recipes;
 mod search;
 mod seat;
@@ -92,6 +93,7 @@ use export::*;
 #[cfg(test)]
 pub(crate) use gutter::*;
 use pills::*;
+use question::*;
 use transcript_model::*;
 
 pub use attention::{thread_state_layers, wants_attention, AttentionCounts, StateEdge};
@@ -656,10 +658,10 @@ impl AgentPanel {
                     .children(self.render_jump_to_previous_user(cx))
                     .children(self.render_jump_to_latest(cx)),
             )
-            // Pending permission request (if any, always shown just above the composer).
+            // Pending permission request (if any, always shown just above the composer). A question is not
+            // docked here: it is a transcript turn (`question/`), so the conversation keeps it.
             .children(self.render_auth_card(cx))
             .children(self.render_permission_card(window, cx))
-            .children(self.render_elicitation_card(cx))
             // Reason an agent exited immediately after launch (tail of stderr, screen only).
             .children(self.render_exit_card(cx))
             // Session-disconnected banner (with resume button) / resume note.

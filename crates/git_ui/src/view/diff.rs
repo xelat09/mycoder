@@ -5,23 +5,22 @@
 //! word-level, find-bar and selection highlights merged per line.
 
 use super::*;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+use std::sync::Arc;
 
 // ── diff rendering (diff_view model) ──
 
 /// Cached projection of one patch + view mode + fold state.
 pub(crate) struct DiffCache {
     pub(crate) hash: u64,
-    pub(crate) document: std::sync::Arc<DiffDocument>,
+    pub(crate) document: Arc<DiffDocument>,
     pub(crate) rows: Vec<DiffRow>,
-    pub(crate) highlights: std::sync::Arc<HighlightMap>,
-    pub(crate) moved: std::collections::HashMap<(usize, usize, usize), (usize, usize, usize)>,
+    pub(crate) highlights: Arc<HighlightMap>,
+    pub(crate) moved: HashMap<(usize, usize, usize), (usize, usize, usize)>,
 }
 
-fn diff_hash(
-    patch: &str,
-    split: bool,
-    expanded: &std::collections::HashSet<(String, usize, usize)>,
-) -> u64 {
+fn diff_hash(patch: &str, split: bool, expanded: &HashSet<(String, usize, usize)>) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     patch.hash(&mut hasher);
@@ -35,10 +34,8 @@ fn diff_hash(
 }
 
 /// Moved blocks indexed both ways by (file, hunk, line).
-fn moved_index(
-    document: &DiffDocument,
-) -> std::collections::HashMap<(usize, usize, usize), (usize, usize, usize)> {
-    let mut moved = std::collections::HashMap::new();
+fn moved_index(document: &DiffDocument) -> HashMap<(usize, usize, usize), (usize, usize, usize)> {
+    let mut moved = HashMap::new();
     for block in diff_view::moved_blocks(document) {
         for offset in 0..block.len() {
             let from = (block.from_file, block.from_hunk, block.from_start + offset);
@@ -72,7 +69,7 @@ const FOLD_MIN: usize = 6;
 pub(crate) fn build_rows(
     document: &DiffDocument,
     split: bool,
-    expanded: &std::collections::HashSet<(String, usize, usize)>,
+    expanded: &HashSet<(String, usize, usize)>,
 ) -> Vec<DiffRow> {
     let mut rows = Vec::new();
     for (file_index, file) in document.files.iter().enumerate() {
@@ -119,7 +116,7 @@ pub(crate) fn build_rows(
 pub(crate) fn find_rows(
     document: &DiffDocument,
     split: bool,
-    expanded: &std::collections::HashSet<(String, usize, usize)>,
+    expanded: &HashSet<(String, usize, usize)>,
     query: &str,
 ) -> Vec<usize> {
     build_rows(document, split, expanded)
@@ -221,7 +218,7 @@ pub(crate) fn row_open_target(document: &DiffDocument, row: &DiffRow) -> Option<
     }
 }
 
-type HighlightMap = std::collections::HashMap<(usize, usize, usize), Vec<patch::Segment>>;
+type HighlightMap = HashMap<(usize, usize, usize), Vec<patch::Segment>>;
 
 /// Pair removed runs with the following added runs so both sides highlight the
 /// edited words.
@@ -316,11 +313,11 @@ pub(super) fn patch_body(
     {
         Some(cache) => cache,
         None => {
-            let document = std::sync::Arc::new(diff_view::parse(patch_text));
+            let document = Arc::new(diff_view::parse(patch_text));
             let rows = build_rows(&document, split, &panel.expanded_gaps);
-            let highlights = std::sync::Arc::new(word_highlights(&document));
+            let highlights = Arc::new(word_highlights(&document));
             let moved = moved_index(&document);
-            let cache = std::sync::Arc::new(DiffCache {
+            let cache = Arc::new(DiffCache {
                 hash,
                 document,
                 rows,
@@ -331,14 +328,11 @@ pub(super) fn patch_body(
             cache
         }
     };
-    let document = cache.document.clone();
-    let rows = cache.rows.clone();
     let cache_rows = cache.clone();
+    let document = cache_rows.document.clone();
+    let rows = &cache_rows.rows;
     // Selection ranges per line (partial-line selection).
-    let mut selection_map: std::collections::HashMap<
-        (usize, usize, usize),
-        std::ops::Range<usize>,
-    > = std::collections::HashMap::new();
+    let mut selection_map: HashMap<(usize, usize, usize), Range<usize>> = HashMap::new();
     if let Some(text_selection) = panel.text_selection {
         for (file_index, file) in document.files.iter().enumerate() {
             for (hunk_index, hunk) in file.hunks.iter().enumerate() {
@@ -355,10 +349,9 @@ pub(super) fn patch_body(
             }
         }
     }
-    let selection_map = std::sync::Arc::new(selection_map);
     let row_bounds = panel.row_bounds.clone();
     panel.row_bounds.borrow_mut().clear();
-    let target = target.map(|(path, staged)| (path.to_path_buf(), staged));
+    let target_reverse = target.map(|(_, staged)| staged);
     let code_font = ui::code_font(cx);
     // Widest content line decides the horizontal extent; the list scrolls in both
     // directions instead of clipping long lines.
@@ -428,12 +421,12 @@ pub(super) fn patch_body(
         .flatten();
     let total = rows.len();
     let thumb = scroll_thumb(panel, &theme);
-    let ruler = overview_ruler(&rows, &document, total, &theme, thumb);
+    let ruler = overview_ruler(rows, &document, total, &theme, thumb);
     let theme_rows = theme.clone();
     let list = gpui::uniform_list(
         "git-patch",
         rows.len(),
-        cx.processor(move |_this, range: std::ops::Range<usize>, _window, cx| {
+        cx.processor(move |_this, range: Range<usize>, _window, cx| {
             range
                 .filter_map(|index| cache_rows.rows.get(index).map(|row| (index, row)))
                 .map(|(index, row)| {
@@ -447,49 +440,31 @@ pub(super) fn patch_body(
                     });
                     let selectable = matches!(*row, DiffRow::Line(..) | DiffRow::Split { .. });
                     let element = match *row {
-                        DiffRow::File(file) => {
-                            file_header_row(&cache_rows.document, file, &theme_rows)
+                        DiffRow::File(file) => file_header_row(&document, file, &theme_rows),
+                        DiffRow::Hunk(file, hunk) => {
+                            hunk_row(&document, file, hunk, target_reverse, &theme_rows, cx)
                         }
-                        DiffRow::Hunk(file, hunk) => hunk_row(
-                            &cache_rows.document,
-                            file,
-                            hunk,
-                            target.as_ref(),
-                            &theme_rows,
-                            cx,
-                        ),
                         DiffRow::Line(file, hunk, line) => line_row(
-                            &cache_rows.document,
+                            &document,
                             file,
                             hunk,
                             line,
-                            cache_rows.highlights.get(&(file, hunk, line)),
+                            cache_rows
+                                .highlights
+                                .get(&(file, hunk, line))
+                                .map(Vec::as_slice),
                             query.as_deref(),
                             syntax.as_deref(),
                             cache_rows.moved.get(&(file, hunk, line)).copied(),
                             selection_map.get(&(file, hunk, line)),
                             &theme_rows,
                         ),
-                        DiffRow::Fold(file, hunk, start, len) => fold_row(
-                            &cache_rows.document,
-                            file,
-                            hunk,
-                            start,
-                            len,
-                            true,
-                            &theme_rows,
-                            cx,
-                        ),
-                        DiffRow::FoldExpanded(file, hunk, start, len) => fold_row(
-                            &cache_rows.document,
-                            file,
-                            hunk,
-                            start,
-                            len,
-                            false,
-                            &theme_rows,
-                            cx,
-                        ),
+                        DiffRow::Fold(file, hunk, start, len) => {
+                            fold_row(&document, file, hunk, start, len, true, &theme_rows, cx)
+                        }
+                        DiffRow::FoldExpanded(file, hunk, start, len) => {
+                            fold_row(&document, file, hunk, start, len, false, &theme_rows, cx)
+                        }
                         DiffRow::Split { file, hunk, row } => split_row(
                             &document,
                             file,
@@ -696,7 +671,7 @@ fn hunk_row(
     document: &DiffDocument,
     file: usize,
     hunk: usize,
-    target: Option<&(PathBuf, bool)>,
+    reverse: Option<bool>,
     theme: &Theme,
     cx: &mut Context<GitPanel>,
 ) -> gpui::Div {
@@ -713,9 +688,8 @@ fn hunk_row(
         .overflow_hidden()
         .whitespace_nowrap()
         .child(SharedString::from(entry.header.clone()));
-    if let Some((_, reverse)) = target {
+    if let Some(reverse) = reverse {
         let patch = entry.patch.clone();
-        let reverse = *reverse;
         bar = bar.child(div().flex_1()).child(
             div()
                 .id(("git-hunk", file * 1000 + hunk))
@@ -758,11 +732,11 @@ fn line_row(
     file: usize,
     hunk: usize,
     line_index: usize,
-    segments: Option<&Vec<patch::Segment>>,
+    segments: Option<&[patch::Segment]>,
     query: Option<&str>,
     syntax: Option<&crate::DiffSyntax>,
     moved_to: Option<(usize, usize, usize)>,
-    selection: Option<&std::ops::Range<usize>>,
+    selection: Option<&Range<usize>>,
     theme: &Theme,
 ) -> gpui::Div {
     let line = &document.files[file].hunks[hunk].lines[line_index];
@@ -813,7 +787,7 @@ fn line_row(
         )
         .child(text_view(
             &line.text,
-            segments.map(Vec::as_slice),
+            segments,
             query,
             syntax_spans,
             selection.cloned(),
@@ -832,7 +806,7 @@ fn split_row(
     query: Option<&str>,
     syntax: Option<&crate::DiffSyntax>,
     moved_to: Option<(usize, usize, usize)>,
-    selection: &std::collections::HashMap<(usize, usize, usize), std::ops::Range<usize>>,
+    selection: &HashMap<(usize, usize, usize), Range<usize>>,
     theme: &Theme,
 ) -> gpui::Div {
     let entry = &document.files[file].hunks[hunk];
@@ -842,7 +816,7 @@ fn split_row(
             file,
             hunk,
             full,
-            highlights.get(&(file, hunk, full)),
+            highlights.get(&(file, hunk, full)).map(Vec::as_slice),
             query,
             syntax,
             None,
@@ -958,8 +932,8 @@ fn text_view(
     text: &str,
     segments: Option<&[patch::Segment]>,
     query: Option<&str>,
-    syntax: &[(std::ops::Range<usize>, lang::HighlightKind)],
-    selection: Option<std::ops::Range<usize>>,
+    syntax: &[(Range<usize>, lang::HighlightKind)],
+    selection: Option<Range<usize>>,
     color: Hsla,
     theme: &Theme,
 ) -> gpui::Div {
@@ -1001,7 +975,7 @@ fn text_view(
 }
 
 /// Case-insensitive byte ranges of `query` in `text` (char-boundary safe).
-fn match_ranges(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
+fn match_ranges(text: &str, query: &str) -> Vec<Range<usize>> {
     let needle = query.to_lowercase();
     if needle.is_empty() {
         return Vec::new();
@@ -1025,9 +999,9 @@ fn match_ranges(text: &str, query: &str) -> Vec<std::ops::Range<usize>> {
 fn styled_chunks(
     text: &str,
     segments: Option<&[patch::Segment]>,
-    matches: &[std::ops::Range<usize>],
-    syntax: &[(std::ops::Range<usize>, lang::HighlightKind)],
-    selection: Option<&std::ops::Range<usize>>,
+    matches: &[Range<usize>],
+    syntax: &[(Range<usize>, lang::HighlightKind)],
+    selection: Option<&Range<usize>>,
 ) -> Vec<(String, bool, bool, bool, Option<lang::HighlightKind>)> {
     let mut bounds = vec![0usize, text.len()];
     if let Some(segments) = segments {
@@ -1089,7 +1063,6 @@ fn styled_chunks(
     chunks
 }
 
-/// Small moved-code marker with the destination in its tooltip.
 /// Gutter widths before the code text.
 const UNIFIED_TEXT_LEFT: f32 = 38. + 38. + 12. + 14.;
 const SPLIT_TEXT_LEFT: f32 = 38.;
@@ -1164,51 +1137,76 @@ pub(crate) fn position_at(
 ) -> Option<crate::TextPosition> {
     let x = position.x.as_f32() - bounds.origin.x.as_f32();
     match *row {
-        DiffRow::Line(file, hunk, line) => {
-            let text = &document.files[file].hunks[hunk].lines[line].text;
-            Some(crate::TextPosition {
-                file,
-                hunk,
-                line,
-                offset: offset_at_x(text, x - UNIFIED_TEXT_LEFT, cell),
-            })
-        }
+        DiffRow::Line(file, hunk, line) => Some(text_position(
+            file,
+            hunk,
+            line,
+            &document.files[file].hunks[hunk].lines[line].text,
+            x,
+            UNIFIED_TEXT_LEFT,
+            cell,
+        )),
         DiffRow::Split { file, hunk, row } => {
             let entry = &document.files[file].hunks[hunk];
             if let Some(full) = row.full {
-                let text = &entry.lines[full].text;
-                return Some(crate::TextPosition {
+                return Some(text_position(
                     file,
                     hunk,
-                    line: full,
-                    offset: offset_at_x(text, x - UNIFIED_TEXT_LEFT, cell),
-                });
+                    full,
+                    &entry.lines[full].text,
+                    x,
+                    UNIFIED_TEXT_LEFT,
+                    cell,
+                ));
             }
             let half = (bounds.size.width.as_f32() - 1.0) / 2.0;
             if x < half {
                 let line = row.left?;
-                let text = &entry.lines[line].text;
-                Some(crate::TextPosition {
+                Some(text_position(
                     file,
                     hunk,
                     line,
-                    offset: offset_at_x(text, x - SPLIT_TEXT_LEFT, cell),
-                })
+                    &entry.lines[line].text,
+                    x,
+                    SPLIT_TEXT_LEFT,
+                    cell,
+                ))
             } else {
                 let line = row.right?;
-                let text = &entry.lines[line].text;
-                Some(crate::TextPosition {
+                Some(text_position(
                     file,
                     hunk,
                     line,
-                    offset: offset_at_x(text, x - half - 1.0 - SPLIT_TEXT_LEFT, cell),
-                })
+                    &entry.lines[line].text,
+                    x,
+                    half + 1.0 + SPLIT_TEXT_LEFT,
+                    cell,
+                ))
             }
         }
         _ => None,
     }
 }
 
+/// Caret at `x` inside one diff line, given the text's left gutter.
+fn text_position(
+    file: usize,
+    hunk: usize,
+    line: usize,
+    text: &str,
+    x: f32,
+    left: f32,
+    cell: f32,
+) -> crate::TextPosition {
+    crate::TextPosition {
+        file,
+        hunk,
+        line,
+        offset: offset_at_x(text, x - left, cell),
+    }
+}
+
+/// Small moved-code marker with the destination in its tooltip.
 fn moved_badge(
     document: &DiffDocument,
     target: Option<(usize, usize, usize)>,

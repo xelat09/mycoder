@@ -22,7 +22,7 @@ impl SettingsView {
             expanded_agent: None,
             agent_advanced_open: false,
             show_more_agents: false,
-            agent_jobs: std::collections::BTreeMap::new(),
+            agent_jobs: BTreeMap::new(),
             agent_job_ticker: false,
             theme_details_open: false,
             color_editor: None,
@@ -92,7 +92,7 @@ impl SettingsView {
         self.ghostty_config_present = settings_core::ghostty::config_candidates()
             .iter()
             .any(|path| path.is_file());
-        self.registry = acp_client::registry::load_cached().map(std::sync::Arc::new);
+        self.registry = acp_client::registry::load_cached().map(Arc::new);
     }
     /// Called when settings home is opened or reopened. Lists are reloaded immediately here (so a
     /// JSON file added to `themes/` is picked up at once), but **vendor CLI probing is scheduled for
@@ -132,8 +132,7 @@ impl SettingsView {
                     // On Windows, pick up node / claude installed after launch here (so "Recheck"
                     // works without a restart).
                     host::refresh_search_path();
-                    let cwd =
-                        std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+                    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
                     let auth_states = acp_client::refresh_agent_auth_states(cwd, &disabled).await;
                     let facts = acp_client::readiness::local_facts(
                         &agents,

@@ -44,40 +44,43 @@ pub(super) fn history_list(
             .h(px(GRAPH_ROW_H))
             .w(px(cell_w.max(10.)));
         let lane_x = |lane: usize| lane as f32 * lane_w + lane_w / 2.0;
+        let segment = |left: f32, top: f32, width: f32, height: f32, color: Hsla| {
+            div()
+                .absolute()
+                .left(px(left))
+                .top(px(top))
+                .w(px(width))
+                .h(px(height))
+                .bg(color)
+        };
         for &lane in &commit.lanes_in {
-            cell = cell.child(
-                div()
-                    .absolute()
-                    .left(px(lane_x(lane) - thick / 2.0))
-                    .top(px(0.))
-                    .w(px(thick))
-                    .h(px(mid))
-                    .bg(lane_color(lane)),
-            );
+            cell = cell.child(segment(
+                lane_x(lane) - thick / 2.0,
+                0.,
+                thick,
+                mid,
+                lane_color(lane),
+            ));
         }
         for &lane in &commit.lanes_out {
-            cell = cell.child(
-                div()
-                    .absolute()
-                    .left(px(lane_x(lane) - thick / 2.0))
-                    .top(px(mid))
-                    .w(px(thick))
-                    .h(px(GRAPH_ROW_H - mid))
-                    .bg(lane_color(lane)),
-            );
+            cell = cell.child(segment(
+                lane_x(lane) - thick / 2.0,
+                mid,
+                thick,
+                GRAPH_ROW_H - mid,
+                lane_color(lane),
+            ));
         }
         for &lane in &commit.connectors {
             let start = lane_x(commit.dot_lane).min(lane_x(lane));
             let end = lane_x(commit.dot_lane).max(lane_x(lane));
-            cell = cell.child(
-                div()
-                    .absolute()
-                    .left(px(start))
-                    .top(px(mid - thick / 2.0))
-                    .w(px(end - start))
-                    .h(px(thick))
-                    .bg(lane_color(commit.dot_lane)),
-            );
+            cell = cell.child(segment(
+                start,
+                mid - thick / 2.0,
+                end - start,
+                thick,
+                lane_color(commit.dot_lane),
+            ));
         }
         cell = cell.child(
             div()
@@ -190,6 +193,7 @@ pub(super) fn history_refs(
     let accent = panel.accent;
     let scope = snapshot.history_scope.clone();
     let favorites = panel.favorites.clone();
+    let is_scoped = |name: &str| scope.as_deref() == Some(name);
 
     let row = |id: usize,
                label: String,
@@ -197,11 +201,10 @@ pub(super) fn history_refs(
                active: bool,
                revision: Option<String>,
                pin: Option<String>,
-               favorite: bool,
-               theme: &Theme,
-               cx: &mut Context<GitPanel>|
-     -> AnyElement {
-        let pin = pin.clone();
+               cx: &mut Context<GitPanel>| {
+        let favorite = pin
+            .as_deref()
+            .is_some_and(|name| favorites.iter().any(|favorite| favorite == name));
         div()
             .id(("git-ref-row", id))
             .flex()
@@ -244,16 +247,15 @@ pub(super) fn history_refs(
                 )
             })
             .when_some(pin, |row, name| {
-                row.child(ref_pin(id, name, favorite, theme, cx))
+                row.child(ref_pin(id, name, favorite, &theme, cx))
             })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, _window, cx| this.scope_history(revision.clone(), cx)),
             )
-            .into_any_element()
     };
 
-    let group = |label: String, theme: &Theme| {
+    let group = |label: String| {
         div()
             .px(px(16.))
             .pt(px(10.))
@@ -286,31 +288,26 @@ pub(super) fn history_refs(
         scope.is_none(),
         None,
         None,
-        false,
-        &theme,
         cx,
     ));
     if !favorites.is_empty() {
-        column = column.child(group("Pinned".to_string(), &theme));
+        column = column.child(group("Pinned".to_string()));
         for (index, name) in favorites.iter().enumerate() {
             column = column.child(row(
                 900 + index,
                 name.clone(),
                 None,
-                scope.as_deref() == Some(name.as_str()),
+                is_scoped(name),
                 Some(name.clone()),
                 Some(name.clone()),
-                true,
-                &theme,
                 cx,
             ));
         }
     }
     if !snapshot.branches.is_empty() {
-        column = column.child(group(i18n::t!("git.branches"), &theme));
+        column = column.child(group(i18n::t!("git.branches")));
         for (index, branch) in snapshot.branches.iter().enumerate() {
-            let active = scope.as_deref() == Some(branch.name.as_str());
-            let favorite = panel.is_favorite(&branch.name);
+            let active = is_scoped(&branch.name);
             column = column.child(row(
                 2_000 + index,
                 branch.name.clone(),
@@ -318,17 +315,14 @@ pub(super) fn history_refs(
                 active,
                 Some(branch.name.clone()),
                 Some(branch.name.clone()),
-                favorite,
-                &theme,
                 cx,
             ));
         }
     }
     if !snapshot.tags.is_empty() {
-        column = column.child(group("Tags".to_string(), &theme));
+        column = column.child(group("Tags".to_string()));
         for (index, tag) in snapshot.tags.iter().enumerate() {
-            let active = scope.as_deref() == Some(tag.name.as_str());
-            let favorite = panel.is_favorite(&tag.name);
+            let active = is_scoped(&tag.name);
             column = column.child(row(
                 3_000 + index,
                 tag.name.clone(),
@@ -336,8 +330,6 @@ pub(super) fn history_refs(
                 active,
                 Some(tag.name.clone()),
                 Some(tag.name.clone()),
-                favorite,
-                &theme,
                 cx,
             ));
         }
@@ -396,8 +388,8 @@ fn batch_commit_detail(
     let count = selected.len();
     let patch_text = snapshot
         .batch_patch
-        .as_ref()
-        .map(|patch| patch.to_string())
+        .as_deref()
+        .map(String::as_str)
         .unwrap_or_default();
     // Oldest first for cherry-pick, newest first for revert.
     let cherry: Vec<String> = selected
@@ -499,7 +491,7 @@ fn batch_commit_detail(
         .flex()
         .flex_col()
         .child(header)
-        .child(diff::patch_body(panel, &patch_text, None, cx))
+        .child(diff::patch_body(panel, patch_text, None, cx))
         .into_any_element()
 }
 
@@ -516,25 +508,27 @@ pub(super) fn commit_detail(
         return empty_detail(&theme, i18n::t!("git.select_commit"));
     };
     let selected_file = panel.selected_file.clone();
-    let patch_text = snapshot
-        .commit_patch
-        .as_ref()
-        .map(|patch| patch.to_string())
+    let filtered = selected_file.as_ref().map(|file| {
+        let document = diff_view::parse(
+            snapshot
+                .commit_patch
+                .as_deref()
+                .map(String::as_str)
+                .unwrap_or_default(),
+        );
+        document
+            .files
+            .iter()
+            .find(|entry| {
+                Path::new(&entry.path).ends_with(file) || file.ends_with(Path::new(&entry.path))
+            })
+            .map(|entry| entry.patch())
+            .unwrap_or_default()
+    });
+    let patch_text = filtered
+        .as_deref()
+        .or_else(|| snapshot.commit_patch.as_deref().map(String::as_str))
         .unwrap_or_default();
-    let patch_text = match &selected_file {
-        Some(file) => {
-            let document = diff_view::parse(&patch_text);
-            document
-                .files
-                .iter()
-                .find(|entry| {
-                    Path::new(&entry.path).ends_with(file) || file.ends_with(Path::new(&entry.path))
-                })
-                .map(|entry| entry.patch())
-                .unwrap_or_default()
-        }
-        None => patch_text,
-    };
 
     let mut header = div()
         .flex_none()
@@ -584,13 +578,7 @@ pub(super) fn commit_detail(
                 .child(SharedString::from(commit.body.clone())),
         );
     }
-    header = header.child(files_strip(
-        &theme,
-        &commit,
-        selected_file.as_deref(),
-        panel,
-        cx,
-    ));
+    header = header.child(files_strip(&theme, &commit, selected_file.as_deref(), cx));
     let action_oid = commit.oid.clone();
     header = header.child(
         div()
@@ -627,49 +615,31 @@ pub(super) fn commit_detail(
                     .text_color(theme.fg2)
                     .child(SharedString::from("Reset")),
             )
-            .child(detail_button(
+            .child(reset_button(
                 "git-reset-soft",
                 "Soft",
+                "soft",
+                &action_oid,
                 &theme,
                 panel.busy,
-                {
-                    let oid = action_oid.clone();
-                    move |cx| {
-                        cx.emit(GitPanelEvent::ResetTo {
-                            oid: oid.clone(),
-                            mode: "soft".to_string(),
-                        })
-                    }
-                },
                 cx,
             ))
-            .child(detail_button(
+            .child(reset_button(
                 "git-reset-mixed",
                 "Mixed",
+                "mixed",
+                &action_oid,
                 &theme,
                 panel.busy,
-                {
-                    let oid = action_oid.clone();
-                    move |cx| {
-                        cx.emit(GitPanelEvent::ResetTo {
-                            oid: oid.clone(),
-                            mode: "mixed".to_string(),
-                        })
-                    }
-                },
                 cx,
             ))
-            .child(detail_button(
+            .child(reset_button(
                 "git-reset-hard",
                 "Hard",
+                "hard",
+                &action_oid,
                 &theme,
                 panel.busy,
-                move |cx| {
-                    cx.emit(GitPanelEvent::ResetTo {
-                        oid: action_oid.clone(),
-                        mode: "hard".to_string(),
-                    })
-                },
                 cx,
             ))
             .child(detail_button(
@@ -773,7 +743,7 @@ pub(super) fn commit_detail(
         .flex()
         .flex_col()
         .child(header)
-        .child(diff::patch_body(panel, &patch_text, None, cx))
+        .child(diff::patch_body(panel, patch_text, None, cx))
         .into_any_element()
 }
 
@@ -781,7 +751,6 @@ fn files_strip(
     theme: &Theme,
     commit: &CommitDetail,
     selected: Option<&Path>,
-    panel: &mut GitPanel,
     cx: &mut Context<GitPanel>,
 ) -> AnyElement {
     let mut strip = div()
@@ -835,6 +804,31 @@ fn files_strip(
                 ),
         );
     }
-    let _ = panel;
     strip.into_any_element()
+}
+
+/// Reset button: `git reset --<mode>` HEAD to `oid`.
+fn reset_button(
+    id: &'static str,
+    label: &'static str,
+    mode: &'static str,
+    oid: &str,
+    theme: &Theme,
+    busy: bool,
+    cx: &mut Context<GitPanel>,
+) -> AnyElement {
+    let oid = oid.to_string();
+    detail_button(
+        id,
+        label,
+        theme,
+        busy,
+        move |cx| {
+            cx.emit(GitPanelEvent::ResetTo {
+                oid: oid.clone(),
+                mode: mode.to_string(),
+            })
+        },
+        cx,
+    )
 }

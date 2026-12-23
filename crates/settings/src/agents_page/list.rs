@@ -214,7 +214,6 @@ impl SettingsView {
     }
 
     /// One row (header + expanded content if open). `known` is the assessment on this host (`None` if not yet read).
-    #[allow(clippy::too_many_arguments)]
     fn agent_row(
         &self,
         index: usize,

@@ -573,7 +573,7 @@ impl Workspace {
     fn render_captain_bar(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = self.theme.clone();
         let accent = self.accent();
-        let agent = settings::get(cx).captain_agent.clone();
+        let agent = settings::get(cx).captain_agent;
         // 2nd line = last orchestration 1 line (✳ = LLM generation mark). If not, just a word about your role.
         let last = self
             .notifications
@@ -1471,8 +1471,8 @@ impl Workspace {
                     let detail = branch
                         .clone()
                         .map_or_else(|| "(detached)".to_string(), |branch| format!("⎇ {branch}"));
-                    let adopt_path = path.clone();
-                    let adopt_branch = branch.clone();
+                    let adopt_path = path;
+                    let adopt_branch = branch;
                     list = list.child(
                         div()
                             .id(("fleet-external-row", seq))

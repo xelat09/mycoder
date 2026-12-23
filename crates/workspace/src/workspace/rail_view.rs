@@ -46,7 +46,7 @@ impl Workspace {
             .cursor_pointer()
             .hover(|style| style.bg(theme.bg2))
             .child(svg().path(icon).size(px(17.)).text_color(color))
-            .tooltip(Tooltip::text(tooltip, theme.clone()))
+            .tooltip(Tooltip::text(tooltip, theme))
     }
 
     /// Keys handled while the rail has focus (bubble from the root div carrying `chrome.rail_focus`).

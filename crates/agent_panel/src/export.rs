@@ -113,6 +113,21 @@ fn entries_to_markdown(entries: &[Entry], range: Range<usize>) -> String {
             Entry::Checkpoint { label, .. } => {
                 out.push_str(&format!("*checkpoint: {}*\n\n", label));
             }
+            Entry::Question(record) => {
+                agent_heading(&mut out, &mut agent_heading_done);
+                out.push_str(&format!("**\u{2731} {}**\n\n", record.message.trim()));
+                if let Some(outcome) = record.outcome {
+                    let answer = match outcome {
+                        QuestionOutcome::Answered if !record.answer.is_empty() => {
+                            record.answer.join(" · ")
+                        }
+                        QuestionOutcome::Answered => i18n::t!("agent.question_unanswered"),
+                        QuestionOutcome::Declined => i18n::t!("agent.question_declined"),
+                        QuestionOutcome::Cancelled => i18n::t!("agent.question_cancelled"),
+                    };
+                    out.push_str(&format!("\u{21B3} {answer}\n\n"));
+                }
+            }
         }
     }
     if out.is_empty() {

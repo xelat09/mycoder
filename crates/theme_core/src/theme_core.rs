@@ -9,12 +9,13 @@
 //! - **Project color / thread color**: rotating palettes for identification ([`project_color`] / [`thread_color`]).
 //!   They rotate independently of any theme.
 //!
-//! Dependency direction (ARCHITECTURE §1): the foundation layer. Depends only on external gpui and is referenced by higher crates.
+//! Dependency direction (ARCHITECTURE §1): the foundation layer, referenced by higher crates.
 
 use anyhow::{Context as _, Result};
 use gpui::{rgb, Hsla, Rgba, SharedString};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// Whether a surface is light or dark. Used to choose the default theme and as a premise for syn-* tokens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,7 +208,7 @@ const EMBEDDED_THEME_JSONS: &[(&str, &str)] = &[
 /// Parse the bundled themes once and return them. The JSON is embedded at build time; breakage is
 /// caught by the `embedded_themes_parse` test (at runtime, only the bad theme is dropped and we continue).
 fn embedded_themes() -> &'static [(&'static str, Theme)] {
-    static CELL: std::sync::OnceLock<Vec<(&'static str, Theme)>> = std::sync::OnceLock::new();
+    static CELL: OnceLock<Vec<(&'static str, Theme)>> = OnceLock::new();
     CELL.get_or_init(|| {
         EMBEDDED_THEME_JSONS
             .iter()
@@ -351,6 +352,17 @@ pub fn parse_hex(value: &str) -> Option<Hsla> {
     }
 }
 
+/// The `*.json` files directly under a themes folder. A missing or unreadable folder has no themes.
+fn user_theme_paths(dir: &Path) -> Vec<PathBuf> {
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    read.flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().and_then(|extension| extension.to_str()) == Some("json"))
+        .collect()
+}
+
 /// The list of themes offered as choices (2 built-ins + bundled themes + `*.json` directly under `themes_dir`).
 /// Each entry is (display name, source). For a user theme the display name is the JSON's `name`, or the filename if absent.
 pub fn available_themes(themes_dir: Option<&Path>) -> Vec<(SharedString, ThemeSource)> {
@@ -370,26 +382,20 @@ pub fn available_themes(themes_dir: Option<&Path>) -> Vec<(SharedString, ThemeSo
             .map(|(id, theme)| (theme.name.clone(), ThemeSource::BuiltIn(id))),
     );
     if let Some(dir) = themes_dir {
-        if let Ok(read) = std::fs::read_dir(dir) {
-            let mut users: Vec<(SharedString, ThemeSource)> = Vec::new();
-            for entry in read.flatten() {
-                let path = entry.path();
-                if path.extension().and_then(|extension| extension.to_str()) != Some("json") {
-                    continue;
-                }
-                let display = load_user_theme(&path)
-                    .map(|theme| theme.name.to_string())
-                    .ok()
-                    .or_else(|| {
-                        path.file_stem()
-                            .map(|stem| stem.to_string_lossy().to_string())
-                    })
-                    .unwrap_or_else(|| path.display().to_string());
-                users.push((SharedString::from(display), ThemeSource::User(path)));
-            }
-            users.sort_by(|left, right| left.0.cmp(&right.0));
-            themes.extend(users);
+        let mut users: Vec<(SharedString, ThemeSource)> = Vec::new();
+        for path in user_theme_paths(dir) {
+            let display = load_user_theme(&path)
+                .map(|theme| theme.name.to_string())
+                .ok()
+                .or_else(|| {
+                    path.file_stem()
+                        .map(|stem| stem.to_string_lossy().to_string())
+                })
+                .unwrap_or_else(|| path.display().to_string());
+            users.push((SharedString::from(display), ThemeSource::User(path)));
         }
+        users.sort_by(|left, right| left.0.cmp(&right.0));
+        themes.extend(users);
     }
     themes
 }
@@ -401,20 +407,13 @@ pub fn resolve(name: &str, themes_dir: Option<&Path>) -> Theme {
         return theme;
     }
     if let Some(dir) = themes_dir {
-        if let Ok(read) = std::fs::read_dir(dir) {
-            for entry in read.flatten() {
-                let path = entry.path();
-                if path.extension().and_then(|extension| extension.to_str()) != Some("json") {
-                    continue;
-                }
-                let stem_match = path
-                    .file_stem()
-                    .map(|stem| stem.to_string_lossy() == name)
-                    .unwrap_or(false);
-                if let Ok(theme) = load_user_theme(&path) {
-                    if stem_match || theme.name.as_ref() == name {
-                        return theme;
-                    }
+        for path in user_theme_paths(dir) {
+            let stem_match = path
+                .file_stem()
+                .is_some_and(|stem| stem.to_string_lossy() == name);
+            if let Ok(theme) = load_user_theme(&path) {
+                if stem_match || theme.name.as_ref() == name {
+                    return theme;
                 }
             }
         }
@@ -708,13 +707,7 @@ pub fn apply_overrides<'a>(
 /// Convert Hsla to a `#rrggbb` (opaque) or `#rrggbbaa` (with alpha) string. Used when writing settings.json.
 pub fn hex_string(color: Hsla) -> String {
     let rgba = Rgba::from(color);
-    let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let (red, green, blue, alpha) = (
-        channel(rgba.r),
-        channel(rgba.g),
-        channel(rgba.b),
-        channel(rgba.a),
-    );
+    let [red, green, blue, alpha] = [rgba.r, rgba.g, rgba.b, rgba.a].map(channel);
     if alpha == u8::MAX {
         format!("#{red:02x}{green:02x}{blue:02x}")
     } else {
@@ -792,8 +785,8 @@ pub fn color_from_hex(value: u32) -> Hsla {
 /// Convert Hsla to 0xRRGGBB (the inverse of [`color_from_hex`]; discards alpha). Used when baking into the DB.
 pub fn hex_from_color(color: Hsla) -> u32 {
     let rgba = Rgba::from(color);
-    let channel = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u32;
-    (channel(rgba.r) << 16) | (channel(rgba.g) << 8) | channel(rgba.b)
+    let [red, green, blue] = [rgba.r, rgba.g, rgba.b].map(channel);
+    (u32::from(red) << 16) | (u32::from(green) << 8) | u32::from(blue)
 }
 
 /// The `index`-th thread color (cycling through the palette).
@@ -812,6 +805,11 @@ pub fn accent_dim(accent: Hsla) -> Hsla {
 /// Convert an RGB hex (`0xRRGGBB`) to an opaque [`Hsla`].
 fn hex(value: u32) -> Hsla {
     rgb(value).into()
+}
+
+/// One color channel as 0–255 (clamped and rounded).
+fn channel(value: f32) -> u8 {
+    (value.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
 /// Linear interpolation between two colors in sRGB space (equivalent to CSS `color-mix(in srgb, a `ratio`, b)`).

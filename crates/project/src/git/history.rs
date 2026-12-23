@@ -105,11 +105,7 @@ fn layout_graph(raws: &[RawCommit]) -> Vec<GraphCommit> {
     let mut result = Vec::with_capacity(raws.len());
 
     for raw in raws {
-        let lanes_in: Vec<usize> = lanes
-            .iter()
-            .enumerate()
-            .filter_map(|(i, lane)| lane.as_ref().map(|_| i))
-            .collect();
+        let lanes_in = occupied_lanes(&lanes);
 
         // Dot lane: the lane waiting for this commit; if none, a free lane (= branch tip).
         let dot_lane = match lanes
@@ -160,11 +156,7 @@ fn layout_graph(raws: &[RawCommit]) -> Vec<GraphCommit> {
             lanes.pop();
         }
 
-        let lanes_out: Vec<usize> = lanes
-            .iter()
-            .enumerate()
-            .filter_map(|(i, lane)| lane.as_ref().map(|_| i))
-            .collect();
+        let lanes_out = occupied_lanes(&lanes);
 
         result.push(GraphCommit {
             short_hash: raw.hash.clone(),
@@ -178,6 +170,15 @@ fn layout_graph(raws: &[RawCommit]) -> Vec<GraphCommit> {
         });
     }
     result
+}
+
+/// Lanes that hold a pending commit at this row (the vertical lines to draw).
+fn occupied_lanes(lanes: &[Option<String>]) -> Vec<usize> {
+    lanes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, lane)| lane.as_ref().map(|_| index))
+        .collect()
 }
 
 #[cfg(test)]

@@ -166,23 +166,7 @@ pub fn create_named_task_on(
     title: &str,
     run_setup: bool,
 ) -> Result<(PathBuf, String, Option<String>)> {
-    let worktrees = task_worktree_dir(root).context("no location for creating the worktree")?;
-    let stem = task_slug(title);
-    let used = git_branches_on(host, root);
-    let mut number = 1;
-    let (branch, target) = loop {
-        let suffix = if number == 1 {
-            stem.clone()
-        } else {
-            format!("{stem}-{number}")
-        };
-        let branch = format!("task/{suffix}");
-        let target = worktrees.join(&suffix);
-        if !used.contains(&branch) && host.metadata(&target).is_err() {
-            break (branch, target);
-        }
-        number += 1;
-    };
+    let (target, branch) = free_task_target(host, root, &task_slug(title))?;
     match repository_task_base_on(host, root) {
         Some(base) => create_task_worktree_from_on(host, root, &target, &branch, &base)?,
         None => create_task_worktree_on(host, root, &target, &branch)?,
@@ -259,9 +243,7 @@ pub fn create_task_with_on(
         // Existing branch = create its worktree (git refuses if it's used by another worktree).
         add_task_worktree_on(host, root, &target, None, branch)?;
     } else {
-        let valid = run_git(host, root, ["check-ref-format", "--branch", branch])
-            .is_ok_and(|output| output.success());
-        anyhow::ensure!(valid, "branch name contains invalid characters: {branch}");
+        ensure_valid_branch_name_on(host, root, branch)?;
         create_task_worktree_from_on(host, root, &target, branch, base.unwrap_or("HEAD"))?;
     }
     let failure = prepare_task_worktree_on(host, root, &target, branch, run_setup)
@@ -308,16 +290,7 @@ pub fn rename_task_branch_on(host: &dyn Host, dir: &Path, old: &str, stem: &str)
     if candidate == old {
         return Ok(candidate);
     }
-    let valid = run_git(
-        host,
-        dir,
-        ["check-ref-format", "--branch", candidate.as_str()],
-    )
-    .is_ok_and(|output| output.success());
-    anyhow::ensure!(
-        valid,
-        "branch name contains invalid characters: {candidate}"
-    );
+    ensure_valid_branch_name_on(host, dir, &candidate)?;
     let renamed = run_git(host, dir, ["branch", "-m", old, candidate.as_str()])?;
     anyhow::ensure!(
         renamed.success(),
@@ -403,9 +376,7 @@ pub fn ensure_planned_task_worktree_on(
             created_worktree: true,
         });
     }
-    let valid = run_git(host, root, ["check-ref-format", "--branch", branch])
-        .is_ok_and(|output| output.success());
-    anyhow::ensure!(valid, "branch name contains invalid characters: {branch}");
+    ensure_valid_branch_name_on(host, root, branch)?;
     let base = repository_task_base_on(host, root);
     create_task_worktree_from_on(
         host,
@@ -439,6 +410,14 @@ fn free_task_target(host: &dyn Host, root: &Path, stem: &str) -> Result<(PathBuf
         }
         number += 1;
     }
+}
+
+/// Ensure `branch` is a valid git branch name (git's own `check-ref-format`).
+fn ensure_valid_branch_name_on(host: &dyn Host, dir: &Path, branch: &str) -> Result<()> {
+    let valid = run_git(host, dir, ["check-ref-format", "--branch", branch])
+        .is_ok_and(|output| output.success());
+    anyhow::ensure!(valid, "branch name contains invalid characters: {branch}");
+    Ok(())
 }
 
 /// Create a new branch and worktree from base `base` (`git worktree add -b <branch> <path> <base>`).

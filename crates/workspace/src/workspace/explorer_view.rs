@@ -926,33 +926,20 @@ impl Workspace {
                     let path = accumulated.clone();
                     header = header
                         .child(div().px(px(1.)).text_color(theme.fg2).child("›"))
-                        .child(
-                            div()
-                                .id(("crumb", index + 1))
-                                .px(px(3.))
-                                .py(px(1.))
-                                .rounded(px(4.))
-                                .cursor_pointer()
-                                .when(is_current, |element| {
-                                    element
-                                        .text_color(theme.fg0)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                })
-                                .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-                                .child(SharedString::from(label))
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _, _window, cx| {
-                                        this.enter_dir(path.clone(), cx)
-                                    }),
-                                ),
-                        );
+                        .child(breadcrumb_segment(
+                            ("crumb", index + 1),
+                            label,
+                            path,
+                            is_current,
+                            &theme,
+                            cx,
+                        ));
                 }
             }
         } else {
             // Browsing outside the root: ⌂ project (back) plus up to the last three levels to
             // `current`.
-            let root_for_click = root.clone();
+            let root_for_click = root;
             header = header.child(
                 div()
                     .id("crumb-home")
@@ -998,27 +985,14 @@ impl Workspace {
                     .unwrap_or_else(|| path.display().to_string());
                 header = header
                     .child(div().px(px(1.)).text_color(theme.fg2).child("›"))
-                    .child(
-                        div()
-                            .id(("crumb-out", index))
-                            .px(px(3.))
-                            .py(px(1.))
-                            .rounded(px(4.))
-                            .cursor_pointer()
-                            .when(is_current, |element| {
-                                element
-                                    .text_color(theme.fg0)
-                                    .font_weight(FontWeight::SEMIBOLD)
-                            })
-                            .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-                            .child(SharedString::from(label))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _window, cx| {
-                                    this.enter_dir(path.clone(), cx)
-                                }),
-                            ),
-                    );
+                    .child(breadcrumb_segment(
+                        ("crumb-out", index),
+                        label,
+                        path,
+                        is_current,
+                        &theme,
+                        cx,
+                    ));
             }
         }
         // Manual refresh (user request, 2026-09-03): a way to reload the tree and git colors when
@@ -1213,7 +1187,7 @@ impl Workspace {
                         ),
                 );
             }
-            let copy_path = path.clone();
+            let copy_path = path;
             menu_box = menu_box.child(
                 item("ctx-copy", i18n::t!("explorer.ctx_copy_path")).on_mouse_down(
                     MouseButton::Left,
@@ -1365,7 +1339,7 @@ impl Workspace {
                 cx.listener(move |this, _, window, cx| this.trash_entry(base.clone(), window, cx)),
             ),
         );
-        let copy_path = path.clone();
+        let copy_path = path;
         menu_box = menu_box.child(
             item("ctx-copy", i18n::t!("explorer.ctx_copy_path")).on_mouse_down(
                 MouseButton::Left,
@@ -1545,4 +1519,32 @@ impl Workspace {
     }
 
     // Hot-exit restore/discard bar (shown when a previous unsaved snapshot is found at startup, M10).
+}
+
+/// One clickable breadcrumb segment; `is_current` marks the folder shown now.
+fn breadcrumb_segment(
+    id: (&'static str, usize),
+    label: String,
+    path: PathBuf,
+    is_current: bool,
+    theme: &Theme,
+    cx: &mut Context<Workspace>,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .px(px(3.))
+        .py(px(1.))
+        .rounded(px(4.))
+        .cursor_pointer()
+        .when(is_current, |element| {
+            element
+                .text_color(theme.fg0)
+                .font_weight(FontWeight::SEMIBOLD)
+        })
+        .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+        .child(SharedString::from(label))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, _, _window, cx| this.enter_dir(path.clone(), cx)),
+        )
 }

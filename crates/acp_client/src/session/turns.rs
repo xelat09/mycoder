@@ -1,6 +1,7 @@
 //! The turn loop: prompt, updates, steering, cancel, and connector restarts.
 
 use super::*;
+use std::collections::VecDeque;
 
 /// Booleans that shape one turn loop, grouped so the signature stays readable.
 #[derive(Clone, Copy, Default)]
@@ -17,7 +18,7 @@ pub(crate) async fn run_turns(
     session: &mut acp::v1::ActiveSession<'_, acp::Agent>,
     command_rx: &mut mpsc::UnboundedReceiver<SessionCommand>,
     event_tx: &mpsc::UnboundedSender<AgentEvent>,
-    deferred: &mut std::collections::VecDeque<SessionCommand>,
+    deferred: &mut VecDeque<SessionCommand>,
     steering: &mut Steering,
     session_id: &v1::SessionId,
     restarts: usize,

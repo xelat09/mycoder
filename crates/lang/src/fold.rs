@@ -9,7 +9,7 @@
 //! - is a multi-line comment or string (there is no statement structure there,
 //!   but folding it is still useful).
 
-use crate::{grammar, LanguageId};
+use crate::{grammar, parse_text, LanguageId};
 use std::ops::Range;
 
 /// Foldable row spans `[start_row, end_row)` for `text` parsed as `extension`.
@@ -19,11 +19,7 @@ pub fn fold_ranges(text: &str, language: LanguageId) -> Vec<Range<usize>> {
     let Some(grammar) = grammar(language) else {
         return Vec::new();
     };
-    let mut parser = tree_sitter::Parser::new();
-    if parser.set_language(&grammar.language).is_err() {
-        return Vec::new();
-    }
-    let Some(tree) = parser.parse(text, None) else {
+    let Some(tree) = parse_text(&grammar.language, text) else {
         return Vec::new();
     };
     let mut ranges = Vec::new();

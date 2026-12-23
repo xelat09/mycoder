@@ -30,6 +30,7 @@ use gpui::{
     BoxShadow, Context, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, KeyDownEvent,
     MouseButton, Render, ScrollHandle, SharedString, Window,
 };
+use std::cmp::Reverse;
 use std::path::PathBuf;
 use std::time::Duration;
 use theme_core::Theme;
@@ -149,7 +150,7 @@ pub fn rank_items(query: &str, items: &[PickerItem]) -> Vec<usize> {
                 .map(|score| (index, score.saturating_add(item.boost)))
         })
         .collect();
-    scored.sort_by_key(|a| std::cmp::Reverse(a.1));
+    scored.sort_by_key(|a| Reverse(a.1));
     scored.into_iter().map(|(index, _)| index).collect()
 }
 

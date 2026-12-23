@@ -11,7 +11,7 @@
 
 use super::*;
 use acp_client::connections::{self as conn, Harness, Preset, Protocol, Refusal};
-use gpui::Focusable as _;
+use gpui::{Div, Focusable as _, Role, Stateful, Toggled};
 
 /// Dialog for adding / editing a connection.
 pub(crate) struct ConnectionEditor {
@@ -23,6 +23,44 @@ pub(crate) struct ConnectionEditor {
     pub(crate) name: Entity<EditorView>,
     pub(crate) base_url: Entity<EditorView>,
     pub(crate) error: Option<SharedString>,
+}
+
+impl SettingsView {
+    /// Choice chip shared by the connections page and its editor (selected = bg3 + fg0, no
+    /// identity color, UI-SPEC §1.3).
+    pub(crate) fn choice_chip(
+        &self,
+        id: (&'static str, usize),
+        label: String,
+        chosen: bool,
+    ) -> Stateful<Div> {
+        let theme = self.theme.clone();
+        div()
+            .id(id)
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .aria_toggled(if chosen {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+            .flex_none()
+            .px(px(9.))
+            .h(px(24.))
+            .flex()
+            .items_center()
+            .rounded(px(5.))
+            .text_size(px(11.5))
+            .cursor_pointer()
+            .when(chosen, |chip| chip.bg(theme.bg3).text_color(theme.fg0))
+            .when(!chosen, |chip| {
+                chip.border_1()
+                    .border_color(theme.border)
+                    .text_color(theme.fg1)
+                    .hover(|style| style.text_color(theme.fg0))
+            })
+            .child(SharedString::from(label))
+    }
 }
 
 /// The connection name shown in lists and notices (`name` → template name (the two generic ones are i18n) → id).

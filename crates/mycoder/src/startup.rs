@@ -252,20 +252,6 @@ fn stage(startup: &Instant, name: &str) {
     }
 }
 
-/// Decide which windows to open at startup (and drop persistence for offscreen capture).
-fn plan_windows(
-    storage: Option<&storage::Storage>,
-    screenshot_mode: bool,
-) -> Vec<windows::WindowPlan> {
-    let mut plans = windows::resolve_windows(storage);
-    if screenshot_mode {
-        for plan in &mut plans {
-            plan.window_id = None;
-        }
-    }
-    plans
-}
-
 /// What `main` resolves before GPUI starts: the shared DB, the windows to open, and whether this
 /// is an offscreen capture.
 pub(crate) struct PreparedStartup {
@@ -273,7 +259,7 @@ pub(crate) struct PreparedStartup {
     pub(crate) plans: Vec<windows::WindowPlan>,
     pub(crate) screenshot_mode: bool,
     /// `project_colors` rows, read once here so window construction never blocks on the DB.
-    pub(crate) project_colors: Option<std::collections::HashMap<(String, String), u32>>,
+    pub(crate) project_colors: Option<windows::ProjectColors>,
 }
 
 /// Open the local DB and plan the startup windows. Blocking storage work belongs here, before
@@ -293,21 +279,17 @@ pub(crate) fn prepare(startup: &Instant) -> PreparedStartup {
         workspace::open_default_storage()
     };
     stage(startup, "storage_opened");
-    let plans = plan_windows(storage.as_ref(), screenshot_mode);
+    let mut plans = windows::resolve_windows(storage.as_ref());
+    if screenshot_mode {
+        // Offscreen capture never writes a window session.
+        for plan in &mut plans {
+            plan.window_id = None;
+        }
+    }
     stage(startup, "projects_resolved");
     // One bulk read, before the UI thread exists: project colors are needed while the first
     // window is constructed, and writing them back there would block the UI thread.
-    let project_colors = storage.as_ref().and_then(|storage| {
-        storage
-            .load_project_colors()
-            .map(|rows| {
-                rows.into_iter()
-                    .map(|(scope, path, color)| ((scope, path), color))
-                    .collect()
-            })
-            .map_err(|error| eprintln!("could not read project colors: {error:#}"))
-            .ok()
-    });
+    let project_colors = storage.as_ref().and_then(windows::load_project_colors);
     PreparedStartup {
         storage,
         plans,
@@ -318,8 +300,7 @@ pub(crate) fn prepare(startup: &Instant) -> PreparedStartup {
 
 /// Put settings (default → user → project) into the reactive global and start file watching.
 fn install_settings(cx: &mut App, sources: &[ProjectSource], screenshot_mode: bool) {
-    // Put settings (default → user → project) into a **reactive global** and start file watching.
-    // From then on, UI toggles, CLI, MCP, and hand edits all update this one store and propagate live.
+    // UI toggles, CLI, MCP, and hand edits all update this one store and propagate live.
     // The main window is the **last** plan entry; its project settings are the startup layer.
     // (Rail switches move the project layer via `settings::set_project_dir`.)
     let local_settings_root = sources.last().map(|source| source.root().to_path_buf());
@@ -402,12 +383,11 @@ fn primary_window_on_open(
 
 /// Deliver file URLs opened by the OS (Finder/Dock "Open With") to the frontmost window.
 fn forward_open_urls(
-    open_urls_rx: futures::channel::mpsc::UnboundedReceiver<Vec<String>>,
+    mut open_urls_rx: futures::channel::mpsc::UnboundedReceiver<Vec<String>>,
     cx: &mut App,
 ) {
     // Document open is a different event from Dock reopen. Even after closing the last window, restore a window and
     // deliver to the currently frontmost Workspace, not the one captured at startup.
-    let mut open_urls_rx = open_urls_rx;
     cx.spawn(async move |cx| {
         use futures::StreamExt as _;
         while let Some(urls) = open_urls_rx.next().await {

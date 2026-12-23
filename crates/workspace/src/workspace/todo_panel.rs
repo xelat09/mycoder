@@ -390,36 +390,11 @@ impl Workspace {
         line: usize,
         cx: &mut Context<Self>,
     ) {
-        let Some(worktree) = self
-            .project_sessions
-            .projects
-            .get(session_index)
-            .map(|slot| slot.worktree.clone())
-        else {
-            return;
-        };
-        let panel = self.project_sessions.projects[session_index]
-            .session
-            .todo_panel
-            .clone();
-        let accent = self.project_sessions.projects[session_index].color;
-        let root = worktree.root().to_path_buf();
-        let host = worktree.host().clone();
-        cx.spawn(async move |workspace, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move { project::todos::toggle_todo_on(host.as_ref(), &root, line) })
-                .await;
-            let _ = workspace.update(cx, |workspace, cx| {
-                if let Err(error) = result {
-                    workspace.push_toast(SharedString::from(format!("{error:#}")), accent, cx);
-                }
-                if let Some(index) = workspace.todo_session_index(&panel) {
-                    workspace.reload_todo_board_for(index, cx);
-                }
-            });
-        })
-        .detach();
+        self.run_todo_write(
+            session_index,
+            move |host, root| project::todos::toggle_todo_on(host, root, line).map(|_| ()),
+            cx,
+        );
     }
 
     pub(crate) fn send_todo_to_agent_for(
@@ -505,6 +480,20 @@ impl Workspace {
         text: String,
         cx: &mut Context<Self>,
     ) {
+        self.run_todo_write(
+            session_index,
+            move |host, root| project::todos::add_todo_on(host, root, &text),
+            cx,
+        );
+    }
+
+    /// Run one Todo board write in the background, toast a failure, then reload the board.
+    fn run_todo_write(
+        &mut self,
+        session_index: usize,
+        write: impl FnOnce(&dyn Host, &Path) -> anyhow::Result<()> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let Some(worktree) = self
             .project_sessions
             .projects
@@ -523,7 +512,7 @@ impl Workspace {
         cx.spawn(async move |workspace, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { project::todos::add_todo_on(host.as_ref(), &root, &text) })
+                .spawn(async move { write(host.as_ref(), &root) })
                 .await;
             let _ = workspace.update(cx, |workspace, cx| {
                 if let Err(error) = result {

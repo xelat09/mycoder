@@ -52,12 +52,13 @@ use host::Host;
 use project::review::{
     DiffLineKind, FileChangeKind, FileDiff, ReviewBase, ReviewCancel, ReviewDiff, ReviewError,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{hash_map::DefaultHasher, HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use storage::{ReviewNoteState, Storage};
 use theme_core::Theme;
 use ui::Tooltip;
@@ -77,7 +78,7 @@ const MENU_COMMITS: usize = 30;
 /// The number of files to calculate the full text and highlights at once in the background (colors are added based on the number of files received).
 const SYNTAX_CHUNK: usize = 8;
 /// Interval of reordering lines each time a full text is received (R02 - Do not reorder all lines for each chunk).
-const ROW_REBUILD_INTERVAL: std::time::Duration = std::time::Duration::from_millis(120);
+const ROW_REBUILD_INTERVAL: Duration = Duration::from_millis(120);
 /// Height of the bottom tray strip.
 const TRAY_HEIGHT: f32 = 34.;
 
@@ -107,8 +108,7 @@ struct ReviewedMark {
 /// File difference fingerprint (R01). It is used only to determine whether the line has changed after viewing it (does not save it).
 /// Binary/oversized files do not have lines of content, so only changes in the number and types of lines can be picked up.
 fn file_fingerprint(file: &FileDiff) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut hasher = DefaultHasher::new();
     file.path.hash(&mut hasher);
     file.old_path.hash(&mut hasher);
     file.kind.letter().hash(&mut hasher);
@@ -603,6 +603,11 @@ impl ReviewView {
         })
     }
 
+    /// Full text highlights of one file (same subscript as `diff.files`, `None` until read).
+    fn file_syntax(&self, file: usize) -> Option<Arc<FileSyntax>> {
+        self.syntax.get(file).cloned().flatten()
+    }
+
     fn apply_diff(
         &mut self,
         diff: Arc<ReviewDiff>,
@@ -675,10 +680,8 @@ impl ReviewView {
         }
         // The selection is carried over to "which row" (points to the same row even if the row order changes).
         let selection = self.selection.and_then(|selection| {
-            Some((
-                self.row_anchor(selection.anchor)?,
-                self.row_anchor(selection.head)?,
-            ))
+            self.row_anchor(selection.anchor)
+                .zip(self.row_anchor(selection.head))
         });
         self.rows = build_rows(&RowInputs {
             files: &diff.files,
@@ -689,10 +692,9 @@ impl ReviewView {
         });
         self.list.reset(self.rows.len());
         self.selection = selection.and_then(|(anchor, head)| {
-            Some(LineSelection {
-                anchor: self.find_exact_anchor(&anchor)?,
-                head: self.find_exact_anchor(&head)?,
-            })
+            self.find_exact_anchor(&anchor)
+                .zip(self.find_exact_anchor(&head))
+                .map(|(anchor, head)| LineSelection { anchor, head })
         });
         if let Some((anchor, offset)) = anchor {
             if let Some(item_ix) = self.find_anchor(&anchor) {
@@ -777,13 +779,17 @@ impl ReviewView {
         }
     }
 
-    fn expand(&mut self, file: usize, gap: Gap, cx: &mut Context<Self>) {
-        let Some(path) = self
-            .diff
-            .as_ref()
-            .and_then(|diff| diff.files.get(file))
+    /// Path of a file in the diff (same subscript as `diff.files`).
+    fn file_path(&self, file: usize) -> Option<String> {
+        self.diff
+            .as_ref()?
+            .files
+            .get(file)
             .map(|file| file.path.clone())
-        else {
+    }
+
+    fn expand(&mut self, file: usize, gap: Gap, cx: &mut Context<Self>) {
+        let Some(path) = self.file_path(file) else {
             return;
         };
         let key = (path, gap.index);
@@ -794,12 +800,7 @@ impl ReviewView {
     }
 
     fn toggle_file_collapsed(&mut self, file: usize, cx: &mut Context<Self>) {
-        let Some(path) = self
-            .diff
-            .as_ref()
-            .and_then(|diff| diff.files.get(file))
-            .map(|file| file.path.clone())
-        else {
+        let Some(path) = self.file_path(file) else {
             return;
         };
         if !self.collapsed_files.remove(&path) {
@@ -934,6 +935,7 @@ impl ReviewView {
                     (branches, commits)
                 })
                 .await;
+            // If the view was closed while the branches and commits were read, there is nothing to show them in.
             let _ = this.update(cx, |this, cx| {
                 if let Some(menu) = this.base_menu.as_mut() {
                     menu.branches = Some(branches);
@@ -1173,54 +1175,39 @@ fn styled_code(
     spans: &[(Range<usize>, lang::HighlightKind)],
     theme: &Theme,
 ) -> StyledText {
-    if !text.contains('\t') {
+    let highlight = |kind: lang::HighlightKind| HighlightStyle {
+        color: Some(editor_view::syntax_color(kind, &theme.syntax)),
+        ..Default::default()
+    };
+    let (body, highlights) = if !text.contains('\t') {
         let highlights = spans
             .iter()
             .filter(|(range, _)| range.end <= text.len())
-            .map(|(range, kind)| {
-                (
-                    range.clone(),
-                    HighlightStyle {
-                        color: Some(editor_view::syntax_color(*kind, &theme.syntax)),
-                        ..Default::default()
-                    },
-                )
-            })
+            .map(|(range, kind)| (range.clone(), highlight(*kind)))
             .collect::<Vec<_>>();
-        let styled = StyledText::new(SharedString::from(text.to_string()));
-        return if highlights.is_empty() {
-            styled
-        } else {
-            styled.with_highlights(highlights)
-        };
-    }
-    // Mapping from the string used to open the tab to positions after expansion (original byte positions).
-    let mut expanded = String::with_capacity(text.len() + 8);
-    let mut map = vec![0usize; text.len() + 1];
-    for (index, character) in text.char_indices() {
-        map[index] = expanded.len();
-        if character == '\t' {
-            expanded.push_str(TAB_SPACES);
-        } else {
-            expanded.push(character);
+        (text.to_string(), highlights)
+    } else {
+        // Mapping from the string used to open the tab to positions after expansion (original byte positions).
+        let mut expanded = String::with_capacity(text.len() + 8);
+        let mut map = vec![0usize; text.len() + 1];
+        for (index, character) in text.char_indices() {
+            map[index] = expanded.len();
+            if character == '\t' {
+                expanded.push_str(TAB_SPACES);
+            } else {
+                expanded.push(character);
+            }
         }
-    }
-    map[text.len()] = expanded.len();
-    let highlights = spans
-        .iter()
-        .filter(|(range, _)| range.end <= text.len())
-        .map(|(range, kind)| {
-            (
-                map[range.start]..map[range.end],
-                HighlightStyle {
-                    color: Some(editor_view::syntax_color(*kind, &theme.syntax)),
-                    ..Default::default()
-                },
-            )
-        })
-        .filter(|(range, _)| !range.is_empty())
-        .collect::<Vec<_>>();
-    let styled = StyledText::new(SharedString::from(expanded));
+        map[text.len()] = expanded.len();
+        let highlights = spans
+            .iter()
+            .filter(|(range, _)| range.end <= text.len())
+            .map(|(range, kind)| (map[range.start]..map[range.end], highlight(*kind)))
+            .filter(|(range, _)| !range.is_empty())
+            .collect::<Vec<_>>();
+        (expanded, highlights)
+    };
+    let styled = StyledText::new(SharedString::from(body));
     if highlights.is_empty() {
         styled
     } else {
@@ -1688,10 +1675,13 @@ impl ReviewView {
                                 .text_color(if stale { theme.warn } else { theme.fg2 })
                                 .child(SharedString::from(if reviewed {
                                     "✓".to_string()
-                                } else if stale {
-                                    format!("↻ {}", counts_label(entry))
                                 } else {
-                                    counts_label(entry)
+                                    let counts = counts_label(entry);
+                                    if stale {
+                                        format!("↻ {counts}")
+                                    } else {
+                                        counts
+                                    }
                                 })),
                         )
                         .on_mouse_down(
@@ -1750,7 +1740,7 @@ impl ReviewView {
                 let Some(line) = entry.hunks.get(hunk).and_then(|hunk| hunk.lines.get(line)) else {
                     return div().into_any_element();
                 };
-                let syntax = self.syntax.get(file).cloned().flatten();
+                let syntax = self.file_syntax(file);
                 let highlighted = syntax.as_ref().and_then(|syntax| match line.kind {
                     DiffLineKind::Removed => syntax
                         .old
@@ -1786,7 +1776,7 @@ impl ReviewView {
                 old_line,
                 new_line,
             } => {
-                let syntax = self.syntax.get(file).cloned().flatten();
+                let syntax = self.file_syntax(file);
                 let (text, spans) = syntax
                     .as_ref()
                     .and_then(|syntax| syntax.new.as_ref())
@@ -1894,7 +1884,7 @@ impl ReviewView {
                                     .child(SharedString::from(name)),
                             ),
                     )
-                    .when_some(entry.old_path.clone(), |header, old| {
+                    .when_some(entry.old_path.as_deref(), |header, old| {
                         header.child(
                             div()
                                 .flex_none()
@@ -2296,26 +2286,34 @@ mod tests {
         assert_eq!(default_base(&editor), ReviewBase::Head);
     }
 
-    /// Create a temporary repo (80 lines, lines 5 and 60 rewritten). `None` if git is unavailable.
-    fn temp_repo(tag: &str) -> Option<PathBuf> {
+    /// Fresh temporary directory for a test repository.
+    fn repo_dir(tag: &str) -> Option<PathBuf> {
         let dir =
             std::env::temp_dir().join(format!("mycoder_review_view_{tag}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).ok()?;
-        let git = |args: &[&str]| {
-            child_process::command("git")
-                .current_dir(&dir)
-                .args(["-c", "user.email=t@t", "-c", "user.name=t"])
-                .args(args)
-                .output()
-        };
-        if !git(&["init", "-q", "-b", "main"]).is_ok_and(|output| output.status.success()) {
+        Some(dir)
+    }
+
+    /// Run git in a test repository with a fixed identity.
+    fn git(dir: &Path, args: &[&str]) -> std::io::Result<std::process::Output> {
+        child_process::command("git")
+            .current_dir(dir)
+            .args(["-c", "user.email=t@t", "-c", "user.name=t"])
+            .args(args)
+            .output()
+    }
+
+    /// Create a temporary repo (80 lines, lines 5 and 60 rewritten). `None` if git is unavailable.
+    fn temp_repo(tag: &str) -> Option<PathBuf> {
+        let dir = repo_dir(tag)?;
+        if !git(&dir, &["init", "-q", "-b", "main"]).is_ok_and(|output| output.status.success()) {
             return None;
         }
         let original: String = (1..=80).map(|line| format!("line {line}\n")).collect();
         std::fs::write(dir.join("a.rs"), &original).ok()?;
-        git(&["add", "-A"]).ok()?;
-        git(&["commit", "-qm", "base"]).ok()?;
+        git(&dir, &["add", "-A"]).ok()?;
+        git(&dir, &["commit", "-qm", "base"]).ok()?;
         let changed = original
             .replace("line 5\n", "LINE 5\n")
             .replace("line 60\n", "LINE 60\n");
@@ -2338,16 +2336,7 @@ mod tests {
             );
             view.activate(cx);
         });
-        for _ in 0..200 {
-            cx.run_until_parked();
-            let ready = view.read_with(cx, |view, _| {
-                view.load == Load::Ready && view.syntax.iter().all(Option::is_some)
-            });
-            if ready {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        wait_until_loaded(view, cx);
     }
 
     /// Select a line and write a note, then save → send → sent → resolve → unresolved.
@@ -2605,18 +2594,8 @@ mod tests {
 
     /// A temporary repo with `files` Rust files (30 lines each) and line 1 of every file rewritten.
     fn many_files_repo(tag: &str, files: usize) -> Option<PathBuf> {
-        let dir =
-            std::env::temp_dir().join(format!("mycoder_review_view_{tag}_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).ok()?;
-        let git = |args: &[&str]| {
-            child_process::command("git")
-                .current_dir(&dir)
-                .args(["-c", "user.email=t@t", "-c", "user.name=t"])
-                .args(args)
-                .output()
-        };
-        if !git(&["init", "-q", "-b", "main"]).is_ok_and(|output| output.status.success()) {
+        let dir = repo_dir(tag)?;
+        if !git(&dir, &["init", "-q", "-b", "main"]).is_ok_and(|output| output.status.success()) {
             return None;
         }
         let body: String = (1..=30)
@@ -2625,8 +2604,8 @@ mod tests {
         for index in 0..files {
             std::fs::write(dir.join(format!("f{index:02}.rs")), &body).ok()?;
         }
-        git(&["add", "-A"]).ok()?;
-        git(&["commit", "-qm", "base"]).ok()?;
+        git(&dir, &["add", "-A"]).ok()?;
+        git(&dir, &["commit", "-qm", "base"]).ok()?;
         for index in 0..files {
             let changed = body.replacen("let x1 = 1;", &format!("let y = {index};"), 1);
             std::fs::write(dir.join(format!("f{index:02}.rs")), changed).ok()?;
@@ -2841,17 +2820,7 @@ mod tests {
     }
 
     fn wait_until_loaded(view: &Entity<ReviewView>, cx: &mut gpui::VisualTestContext) {
-        for _ in 0..200 {
-            cx.run_until_parked();
-            let ready = view.read_with(cx, |view, _| {
-                view.load == Load::Ready && view.syntax.iter().all(Option::is_some)
-            });
-            if ready {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        panic!("change review never finishes loading");
+        run_until(view, cx, loaded_fully);
     }
 
     /// R03: even when edit → resolve → delete are queued in sequence, the order reaching the DB is the order queued (a deleted note does not come back).
@@ -3055,27 +3024,9 @@ mod tests {
     /// Load a temporary repo for real and verify that expanding a fold keeps the scroll-position row.
     #[gpui::test]
     fn loads_a_temp_repo_and_expands_folds(cx: &mut gpui::TestAppContext) {
-        let dir = std::env::temp_dir().join(format!("mycoder_review_view_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let git = |args: &[&str]| {
-            child_process::command("git")
-                .current_dir(&dir)
-                .args(["-c", "user.email=t@t", "-c", "user.name=t"])
-                .args(args)
-                .output()
-        };
-        if !git(&["init", "-q", "-b", "main"]).is_ok_and(|output| output.status.success()) {
+        let Some(dir) = temp_repo("folds") else {
             return;
-        }
-        let original: String = (1..=80).map(|line| format!("line {line}\n")).collect();
-        std::fs::write(dir.join("a.rs"), &original).unwrap();
-        git(&["add", "-A"]).ok();
-        git(&["commit", "-qm", "base"]).ok();
-        let changed = original
-            .replace("line 5\n", "LINE 5\n")
-            .replace("line 60\n", "LINE 60\n");
-        std::fs::write(dir.join("a.rs"), changed).unwrap();
+        };
 
         let view = cx.new(|cx| ReviewView::new(Theme::dark(), cx));
         view.update(cx, |view, cx| {
@@ -3093,16 +3044,7 @@ mod tests {
             view.activate(cx);
         });
         // git and full-text loading run in the background; keep running until done.
-        for _ in 0..200 {
-            cx.run_until_parked();
-            let ready = view.read_with(cx, |view, _| {
-                view.load == Load::Ready && view.syntax.iter().all(Option::is_some)
-            });
-            if ready {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        run_until(&view, cx, loaded_fully);
         view.update(cx, |view, cx| {
             assert_eq!(view.file_count(), 1);
             let folds = |view: &ReviewView| {

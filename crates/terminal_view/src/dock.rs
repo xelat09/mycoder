@@ -375,12 +375,7 @@ impl TerminalDock {
     /// Change the background opacity of every terminal in this dock (created now or later).
     pub fn set_background_alpha(&mut self, alpha: f32, cx: &mut Context<Self>) {
         self.background_alpha = alpha.clamp(0.2, 1.0);
-        let terminals: Vec<Entity<TerminalView>> = self
-            .docked()
-            .chain(self.detached.values())
-            .cloned()
-            .collect();
-        for terminal in terminals {
+        for terminal in self.all_terminals() {
             terminal.update(cx, |terminal, _cx| {
                 terminal.background_alpha = self.background_alpha
             });
@@ -435,6 +430,15 @@ impl TerminalDock {
             .flat_map(|tab| tab.root.leaves().into_iter())
     }
 
+    /// Every terminal this dock owns (dock tabs including splits, then detached ones), copied out
+    /// so a caller can update them without holding a borrow of `self`.
+    fn all_terminals(&self) -> Vec<Entity<TerminalView>> {
+        self.docked()
+            .chain(self.detached.values())
+            .cloned()
+            .collect()
+    }
+
     /// Close button tooltip override (when placed other than the bottom dock/O24 floating terminal).
     pub fn with_close_tip(mut self, tip: impl Into<SharedString>) -> Self {
         self.close_tip = Some(tip.into());
@@ -450,12 +454,7 @@ impl TerminalDock {
     /// When the project color changes (rail color change). Distribute it to your existing devices as well.
     pub fn set_accent(&mut self, accent: Hsla, cx: &mut Context<Self>) {
         self.accent = accent;
-        let terminals: Vec<Entity<TerminalView>> = self
-            .docked()
-            .chain(self.detached.values())
-            .cloned()
-            .collect();
-        for terminal in terminals {
+        for terminal in self.all_terminals() {
             terminal.update(cx, |terminal, cx| terminal.set_accent(accent, cx));
         }
     }
@@ -618,10 +617,7 @@ impl TerminalDock {
             terminal.update(cx, |terminal, _cx| {
                 terminal.background_alpha = self.background_alpha
             });
-            self.tabs.push(TerminalTab::single(terminal));
-            self.active = self.tabs.len() - 1;
-            self.focus_active(window, cx);
-            cx.notify();
+            self.push_tab(terminal, window, cx);
         }
     }
 
@@ -688,15 +684,25 @@ impl TerminalDock {
         window.focus(&terminal.read(cx).focus_handle(), cx);
     }
 
+    /// Add a tab holding `terminal`, make it the active tab, and focus it.
+    fn push_tab(
+        &mut self,
+        terminal: Entity<TerminalView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.tabs.push(TerminalTab::single(terminal));
+        self.active = self.tabs.len() - 1;
+        self.focus_active(window, cx);
+        cx.notify();
+    }
+
     /// Open a new tab. It keeps the working directory of the terminal in front (cwd inheritance),
     /// falling back to the dock default.
     pub fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let launch = self.launch_with_cwd(self.inherited_cwd(cx), cx);
         let terminal = self.create_terminal(launch, cx);
-        self.tabs.push(TerminalTab::single(terminal));
-        self.active = self.tabs.len() - 1;
-        self.focus_active(window, cx);
-        cx.notify();
+        self.push_tab(terminal, window, cx);
     }
 
     /// Is it the terminal at hand (launch with the working folder = SSH, not the previous `ssh -tt …`? [`TerminalLaunch::with_shell`]
@@ -730,10 +736,7 @@ impl TerminalDock {
     pub fn add_with_cwd(&mut self, cwd: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let launch = self.launch_with_cwd(Some(cwd), cx);
         let terminal = self.create_terminal(launch, cx);
-        self.tabs.push(TerminalTab::single(terminal));
-        self.active = self.tabs.len() - 1;
-        self.focus_active(window, cx);
-        cx.notify();
+        self.push_tab(terminal, window, cx);
     }
 
     /// Split the tab in front side by side (O24·C02): a new terminal to the right of the terminal
@@ -803,10 +806,7 @@ impl TerminalDock {
         terminal
             .read(cx)
             .send_input(&format!("{}\n", command.command));
-        self.tabs.push(TerminalTab::single(terminal));
-        self.active = self.tabs.len() - 1;
-        self.focus_active(window, cx);
-        cx.notify();
+        self.push_tab(terminal, window, cx);
     }
 
     /// Open a new tab in the terminal where you want to run the command (such as "Install" in Settings). `title` is the tab name
@@ -822,10 +822,7 @@ impl TerminalDock {
         if title.is_some() {
             terminal.update(cx, |terminal, cx| terminal.set_custom_title(title, cx));
         }
-        self.tabs.push(TerminalTab::single(terminal));
-        self.active = self.tabs.len() - 1;
-        self.focus_active(window, cx);
-        cx.notify();
+        self.push_tab(terminal, window, cx);
     }
 
     pub fn is_any_focused(&self, window: &Window, cx: &App) -> bool {
@@ -834,21 +831,13 @@ impl TerminalDock {
     }
 
     pub fn focus_active_if_present(&self, window: &mut Window, cx: &mut App) {
-        if let Some(terminal) = self
-            .tabs
-            .get(self.active)
-            .and_then(|tab| tab.focused_pane())
-        {
+        if let Some(terminal) = self.active_terminal() {
             window.focus(&terminal.read(cx).focus_handle(), cx);
         }
     }
 
     pub fn insert_text(&self, text: &str, window: &mut Window, cx: &mut App) {
-        if let Some(terminal) = self
-            .tabs
-            .get(self.active)
-            .and_then(|tab| tab.focused_pane())
-        {
+        if let Some(terminal) = self.active_terminal() {
             terminal.read(cx).insert_text(text);
             window.focus(&terminal.read(cx).focus_handle(), cx);
         }
@@ -856,12 +845,7 @@ impl TerminalDock {
 
     pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
         self.theme = theme.clone();
-        let terminals: Vec<Entity<TerminalView>> = self
-            .docked()
-            .chain(self.detached.values())
-            .cloned()
-            .collect();
-        for terminal in terminals {
+        for terminal in self.all_terminals() {
             terminal.update(cx, |terminal, cx| terminal.set_theme(theme.clone(), cx));
         }
         cx.notify();
@@ -1029,6 +1013,19 @@ impl Render for TerminalDock {
         let theme = self.theme.clone();
         let active = self.active;
         let alpha = self.background_alpha;
+        // Shared chrome of the header's icon buttons; each call adds its own glyph and handler.
+        let button = |id: &'static str, width: f32| {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .justify_center()
+                .w(px(width))
+                .h_full()
+                .text_color(theme.fg2)
+                .cursor_pointer()
+                .hover(|style| style.text_color(theme.fg0).bg(theme.bg1))
+        };
         let mut header = div()
             .flex()
             .items_center()
@@ -1150,16 +1147,7 @@ impl Render for TerminalDock {
             .unwrap_or_default();
         let header = header
             .child(
-                div()
-                    .id("term-add")
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(px(28.))
-                    .h_full()
-                    .text_color(theme.fg2)
-                    .cursor_pointer()
-                    .hover(|style| style.text_color(theme.fg0).bg(theme.bg1))
+                button("term-add", 28.)
                     .child("+")
                     .tooltip(Tooltip::text(i18n::t!("terminal.add_tip"), theme.clone()))
                     .on_mouse_down(
@@ -1171,17 +1159,8 @@ impl Render for TerminalDock {
             // Only the terminal at hand (SSH The shell at the end is the one you are connecting to).
             .when(self.is_local(), |header| {
                 header.child(
-                    div()
-                        .id("term-add-shell")
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .w(px(18.))
-                        .h_full()
+                    button("term-add-shell", 18.)
                         .text_size(px(10.))
-                        .text_color(theme.fg2)
-                        .cursor_pointer()
-                        .hover(|style| style.text_color(theme.fg0).bg(theme.bg1))
                         .child("▾")
                         .tooltip(Tooltip::text(
                             i18n::t!("terminal.add_shell_tip"),
@@ -1198,16 +1177,7 @@ impl Render for TerminalDock {
             // Split horizontally (O24·⌘\). Open a new terminal to the right of the terminal in front of the previous tab.
             .when(!self.tabs.is_empty(), |header| {
                 header.child(
-                    div()
-                        .id("term-split")
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .w(px(28.))
-                        .h_full()
-                        .text_color(theme.fg2)
-                        .cursor_pointer()
-                        .hover(|style| style.text_color(theme.fg0).bg(theme.bg1))
+                    button("term-split", 28.)
                         .child(
                             svg()
                                 .path("icons/columns-2.svg")
@@ -1230,16 +1200,7 @@ impl Render for TerminalDock {
             // Split stacked (top / bottom): the second direction of the pane tree.
             .when(!self.tabs.is_empty(), |header| {
                 header.child(
-                    div()
-                        .id("term-split-down")
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .w(px(28.))
-                        .h_full()
-                        .text_color(theme.fg2)
-                        .cursor_pointer()
-                        .hover(|style| style.text_color(theme.fg0).bg(theme.bg1))
+                    button("term-split-down", 28.)
                         .child(
                             svg()
                                 .path("icons/rows-2.svg")
@@ -1263,18 +1224,10 @@ impl Render for TerminalDock {
             .when(!quick_commands.is_empty(), |header| {
                 let open = self.quick_open;
                 header.child(
-                    div()
-                        .id("term-quick")
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .w(px(28.))
-                        .h_full()
+                    button("term-quick", 28.)
                         .text_size(px(10.))
                         .text_color(if open { theme.fg0 } else { theme.fg2 })
                         .when(open, |element| element.bg(theme.bg1))
-                        .cursor_pointer()
-                        .hover(|style| style.text_color(theme.fg0).bg(theme.bg1))
                         .child("▶")
                         .tooltip(Tooltip::text(i18n::t!("terminal.quick_tip"), theme.clone()))
                         .on_mouse_down(
@@ -1291,16 +1244,7 @@ impl Render for TerminalDock {
                 // Floating terminal: maximize / move-to-bottom-dock / new tab in a chosen folder.
                 header
                     .child(
-                        div()
-                            .id("term-float-maximize")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .w(px(28.))
-                            .h_full()
-                            .text_color(theme.fg2)
-                            .cursor_pointer()
-                            .hover(|style| style.text_color(theme.fg0).bg(theme.bg1))
+                        button("term-float-maximize", 28.)
                             .child(
                                 svg()
                                     .path("icons/maximize.svg")
@@ -1320,16 +1264,7 @@ impl Render for TerminalDock {
                     )
                     .when(!self.tabs.is_empty(), |header| {
                         header.child(
-                            div()
-                                .id("term-float-to-dock")
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .w(px(28.))
-                                .h_full()
-                                .text_color(theme.fg2)
-                                .cursor_pointer()
-                                .hover(|style| style.text_color(theme.fg0).bg(theme.bg1))
+                            button("term-float-to-dock", 28.)
                                 .child(
                                     svg()
                                         .path("icons/panel-bottom.svg")
@@ -1350,16 +1285,7 @@ impl Render for TerminalDock {
                     })
                     .when(self.is_local(), |header| {
                         header.child(
-                            div()
-                                .id("term-float-folder")
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .w(px(28.))
-                                .h_full()
-                                .text_color(theme.fg2)
-                                .cursor_pointer()
-                                .hover(|style| style.text_color(theme.fg0).bg(theme.bg1))
+                            button("term-float-folder", 28.)
                                 .child(
                                     svg()
                                         .path("icons/folder-plus.svg")

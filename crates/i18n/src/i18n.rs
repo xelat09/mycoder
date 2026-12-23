@@ -1,15 +1,11 @@
-//! i18n — Translation platform for mycoder.
+//! UI translations for mycoder: `area.key` strings from the embedded `locales/en.toml`.
 //!
-//! Implement the discipline of ARCHITECTURE §6 / UI-SPEC §10: **All UI strings go through [`t!`]**,
-//! The key is `area.key`, and the included locale is one of `en` (Japanese UI will be abolished on 2026-11-26.
-//! Language settings and OS automatic selection are also deleted. Past multilingual support is available in docs/comet.
-//! See english-only-ui change).
-//!
-//! Implementation note: rust-i18n has macros closed to the `crate::` scope, and layered multiple crates.
-//! It doesn't match the configuration (ui / editor_view / workspace / agent_panel each use `t!`).
-//! Therefore, according to "Libraries can be replaced as long as `t!` boundaries are respected" (ARCHITECTURE §6),
-//! Made a thin implementation that can be uniformly called with `i18n::t!` from within the workspace. If you need advanced plural forms etc.
-//! Replace with fluent-rs etc. in this crate (the caller remains unchanged).
+//! ARCHITECTURE §6 / UI-SPEC §10 require every UI string to go through [`t!`], and the only
+//! bundled locale is `en`. This is a deliberately thin implementation of that boundary:
+//! rust-i18n's macros are closed to the `crate::` scope and cannot be layered across
+//! ui / editor_view / workspace / agent_panel, so every caller uses `i18n::t!`. A richer
+//! backend (fluent-rs for plural forms, say) would replace the body of this crate without
+//! changing callers.
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -23,7 +19,8 @@ pub fn translate(key: &str) -> String {
     STRINGS.get(key).cloned().unwrap_or_else(|| key.to_string())
 }
 
-/// Is the key in the bundled locale (to check the existence of the auxiliary table; use [`translate`] for translation).
+/// Whether the bundled locale defines `key` (for checking a table key; use [`translate`]
+/// to get text).
 pub fn has_key(key: &str) -> bool {
     STRINGS.contains_key(key)
 }
@@ -32,8 +29,9 @@ fn parse_or_empty(text: &str) -> HashMap<String, String> {
     match parse_locale(text) {
         Ok(map) => map,
         Err(error) => {
-            // Detect corruption in embedded TOML with parse tests. At runtime, save to an empty map,
-            // t! returns the key name (screen breaks but doesn't fall). Don't shut up and crush it, just leave it on standard error.
+            // A malformed embedded TOML is a build-time bug the parse tests catch. At
+            // runtime keep the app running instead of crashing: an empty map makes t!
+            // return key names, and the error still reaches stderr.
             eprintln!("i18n: Failed to parse locale TOML (replaced by key name): {error}");
             HashMap::new()
         }
@@ -77,7 +75,8 @@ fn flatten(prefix: &str, value: &toml::Value, out: &mut HashMap<String, String>)
     }
 }
 
-/// Pull the UI string. Replace `t!("\u{9818}\u{57df}.\u{30ad}\u{30fc}")` or `%{name}` with `t!("\u{9818}\u{57df}.\u{30ad}\u{30fc}", "\u{540d}\u{524d}" => value)`.
+/// Look up a UI string. `%{name}` placeholders are filled by extra `"name" => value`
+/// arguments.
 ///
 /// ```
 /// assert_eq!(i18n::t!("app.name"), "mycoder");
@@ -108,11 +107,11 @@ mod tests {
         assert!(parse_locale(include_str!("../../../locales/en.toml")).is_ok());
     }
 
-    /// The only replacement spelling is `%{name}`. The `{name}` that dropped `%` appears on the UI as is,
-    /// Since it bypasses the test that only looks at key matches, I play it as a way to write the value.
+    /// The only replacement spelling is `%{name}`. A bare `{name}` shows on screen as-is,
+    /// so a test that only matches keys would miss it; this one checks every value.
     #[test]
     fn placeholders_are_written_with_percent() {
-        let map = parse_locale(include_str!("../../../locales/en.toml")).expect("Can be analyzed");
+        let map = parse_locale(include_str!("../../../locales/en.toml")).expect("en.toml parses");
         for (key, value) in &map {
             let bytes: Vec<char> = value.chars().collect();
             for (index, character) in bytes.iter().enumerate() {
@@ -128,22 +127,22 @@ mod tests {
                         || !name
                             .chars()
                             .all(|candidate| candidate.is_ascii_lowercase() || candidate == '_'),
-                    "en.toml \u{306e} {key} \u{304c} `{{{name}}}` \u{3092}\u{66f8}\u{3044}\u{3066}\u{3044}\u{308b}\u{ff08}`%{{{name}}}` \u{304c}\u{6b63}\u{3057}\u{3044}\u{7db4}\u{308a}\u{ff09}"
+                    "en.toml {key} writes `{{{name}}}` (the correct spelling is `%{{{name}}}`)"
                 );
             }
         }
     }
 
-    /// Do not write key symbols directly into locale. They would not follow a rebind, and the UI
-    /// shows the key actually bound; after receiving `%{key}`, the caller inserts
-    /// `keymap_core::keystroke_label("ctrl-w")` (2026-10-19).
+    /// Locale values must not hard-code key symbols: they would not follow a rebind, and
+    /// the UI shows the key actually bound. After receiving `%{key}`, the caller inserts
+    /// `keymap_core::keystroke_label("ctrl-w")`.
     #[test]
     fn no_mac_key_symbols_in_the_locale() {
-        let map = parse_locale(include_str!("../../../locales/en.toml")).expect("Can be analyzed");
+        let map = parse_locale(include_str!("../../../locales/en.toml")).expect("en.toml parses");
         for (key, value) in &map {
             assert!(
                 !value.contains(['⌘', '⌃', '⌥', '⇧', '⏎', '↵', '⌫']),
-                "en.toml \u{306e} {key} \u{306b} mac \u{306e}\u{30ad}\u{30fc}\u{8a18}\u{53f7}\u{304c}\u{76f4}\u{66f8}\u{304d}\u{3055}\u{308c}\u{3066}\u{3044}\u{308b}\u{ff08}`%{{key}}` + keystroke_label \u{3067}\u{5dee}\u{3057}\u{8fbc}\u{3080}\u{ff09}: {value}"
+                "en.toml {key} hard-codes a mac key symbol (use `%{{key}}` + keystroke_label): {value}"
             );
         }
     }
@@ -151,7 +150,7 @@ mod tests {
     #[test]
     fn nested_keys_flatten_to_dotted() {
         let text = "[explorer.context]\nopen = \"Open\"\n";
-        let map = parse_locale(text).expect("Can be analyzed");
+        let map = parse_locale(text).expect("the test locale parses");
         assert_eq!(
             map.get("explorer.context.open").map(String::as_str),
             Some("Open")

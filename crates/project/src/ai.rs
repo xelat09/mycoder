@@ -151,12 +151,7 @@ pub fn inline_command_on(
     let payload = format!("Task: {instruction}");
     let text = oneshot_text_on(host, dir, &payload, template, INLINE_COMMAND_PROMPT)?;
     // Only the first non-empty line (even if multiple lines are returned, keep one command).
-    let command = text
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or_default()
-        .to_string();
+    let command = first_nonempty_line(&text).to_string();
     anyhow::ensure!(!command.is_empty(), "generated result is empty");
     Ok(command)
 }
@@ -263,6 +258,14 @@ pub fn helper_prompts() -> &'static [&'static str] {
     ]
 }
 
+/// First non-empty line, trimmed (`""` when there is none).
+fn first_nonempty_line(text: &str) -> &str {
+    text.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
+}
+
 /// Generic one-line generation (shared by thread naming and Tier 2 transition snapshot summaries, FLEET-CONTROL-PLAN P4).
 /// Take the first non-empty line from [`oneshot_text_on`]'s result, strip quotes, and truncate to `max_chars`.
 pub fn oneshot_line_on(
@@ -275,11 +278,7 @@ pub fn oneshot_line_on(
 ) -> Result<String> {
     let text = oneshot_text_on(host, dir, input, template, prompt)?;
     // First non-empty line; strip surrounding quotes/brackets/whitespace; clamp to `max_chars` (curb LLM verbosity).
-    let line: String = text
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or_default()
+    let line: String = first_nonempty_line(&text)
         .trim_matches(|c: char| {
             matches!(
                 c,

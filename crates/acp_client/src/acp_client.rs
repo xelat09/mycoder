@@ -1,10 +1,9 @@
-//! acp_client — Connection layer (M4) that wraps Claude Code in ACP (Agent Client Protocol).
+//! acp_client — the ACP (Agent Client Protocol) layer between mycoder and agent CLIs.
 //!
-//! ROADMAP M4: Start `claude-agent-acp` as a child process and talk with ACP. This layer consists of connections, sessions,
-//! Responsible for sending prompts/receiving updates, and drives the UI (agent_panel) over the channel.
-//! First of all, **Start initialize handshake** (= the foundation of "connecting"). session/prompt continues.
-//!
-//! Runtime verification: `claude-agent-acp` binary Claude authentication required (live verified in real environment).
+//! Owns the agent catalog and launch resolution (PATH, npm, registry, binary deployment), the
+//! resident session and turn loop, connection routing, MCP server resolution, login, history
+//! replay, and usage mapping. It is UI-independent: the UI (agent_panel) drives it over channels
+//! and renders the [`AgentEvent`]s it emits.
 // Clippy baseline: type_complexity: GPUI callbacks and protocol payloads intentionally carry wide tuple types.
 #![allow(clippy::type_complexity)]
 

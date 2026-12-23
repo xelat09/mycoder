@@ -15,6 +15,7 @@ use gpui::{
 };
 use host::Host;
 use search::FileMatch;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -72,9 +73,9 @@ pub struct SearchPanel {
     /// Invalidates pending debounce timers whenever a search starts.
     search_timer_gen: u64,
     /// Collapsed file groups (indices into `results`).
-    collapsed: std::collections::HashSet<usize>,
+    collapsed: HashSet<usize>,
     /// Files where a "+N more" click removed the per-file line cap.
-    expanded: std::collections::HashSet<usize>,
+    expanded: HashSet<usize>,
     /// The row list the view draws (rebuilt on results / collapse changes).
     rows: Vec<Row>,
     /// Scroll state of the results `uniform_list`.
@@ -151,8 +152,8 @@ impl SearchPanel {
             active_search: None,
             next_search_id: 1,
             search_timer_gen: 0,
-            collapsed: std::collections::HashSet::new(),
-            expanded: std::collections::HashSet::new(),
+            collapsed: HashSet::new(),
+            expanded: HashSet::new(),
             rows: Vec::new(),
             list_scroll: gpui::UniformListScrollHandle::new(),
             list_scrollbar: ui::ScrollbarState::new(),
@@ -543,7 +544,7 @@ impl SearchPanel {
     /// Cancel an in-flight search, keeping the current results (the search tab was closed).
     pub fn cancel_search(&mut self, cx: &mut Context<Self>) {
         if let Some(cancel) = self.cancel.take() {
-            cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            cancel.store(true, Ordering::Relaxed);
         }
         self.running = false;
         self.active_search = None;

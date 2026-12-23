@@ -97,20 +97,15 @@ pub fn key_for_action(sections: &[KeymapSection], action: &str) -> Option<String
         .map(|(keystrokes, _)| keystrokes.clone())
 }
 
-/// Turn a keystroke into the label shown in the UI (`ctrl-shift-p` → `Ctrl+Shift+P`).
+/// Turn a keystroke into the label shown in the UI (`ctrl-shift-p` → `Ctrl+Shift+P`), in Linux
+/// conventional notation.
 ///
 /// The UI passes the same notation the keymap uses, so a hint can never advertise a key that is not
 /// actually bound (the welcome screen once hardcoded `⌘O` and showed mac symbols on Linux,
-/// 2026-08-22).
+/// 2026-08-22). `cmd` is the Super key on Linux, so it is spelled out rather than drawn as a mac
+/// symbol.
 pub fn keystroke_label(keystroke: &str) -> String {
-    linux_keystroke(keystroke)
-}
-
-/// Linux conventional notation (`ctrl-shift-p` → `Ctrl+Shift+P`).
-///
-/// `cmd` is the Super key on Linux, so it is spelled out rather than drawn as a mac symbol.
-fn linux_keystroke(keystrokes: &str) -> String {
-    keystrokes
+    keystroke
         .split_whitespace()
         .map(|chord| {
             let mut parts: Vec<String> = Vec::new();
@@ -434,7 +429,7 @@ pub const DEFAULT_KEYMAP_JSON: &str = r#"[
   }
 ]"#;
 
-/// Terminal context name (the last section of [`DEFAULT_KEYMAP_JSON`]).
+/// Terminal context name (the terminal section of [`DEFAULT_KEYMAP_JSON`]).
 pub const TERMINAL_CONTEXT: &str = "Terminal";
 
 /// A gpui built-in action that cancels a lower-priority binding (like `null`). The key still reaches

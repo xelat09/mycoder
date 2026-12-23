@@ -1,7 +1,8 @@
 //! Window sessions: one row per window holding the open projects and tabs it should restore.
 
 use anyhow::{Context as _, Result};
-use redb::{ReadableDatabase as _, ReadableTable as _};
+use redb::{ReadableDatabase as _, ReadableTable};
+use std::cmp::Ordering;
 
 use crate::schema::{WindowRow, WINDOW_SESSIONS};
 use crate::util::{de, json, unix_ms};
@@ -37,12 +38,7 @@ impl Storage {
                     .unwrap_or(0);
                 let now = now.max(latest + 1);
                 // ON CONFLICT updates payload + updated_at; closed_at is untouched (except on insert).
-                let closed_at = table
-                    .get(window_id.as_str())
-                    .context("failed to read window_sessions")?
-                    .map(|value| de::<WindowRow>(value.value()).map(|row| row.closed_at))
-                    .transpose()?
-                    .flatten();
+                let closed_at = window_row(&table, &window_id)?.and_then(|row| row.closed_at);
                 table
                     .insert(
                         window_id.as_str(),
@@ -71,11 +67,7 @@ impl Storage {
                 let mut table = txn
                     .open_table(WINDOW_SESSIONS)
                     .context("window_sessions table")?;
-                let current = table
-                    .get(window_id.as_str())
-                    .context("failed to read window_sessions")?
-                    .map(|value| de::<WindowRow>(value.value()));
-                if let Some(mut row) = current.transpose()? {
+                if let Some(mut row) = window_row(&table, &window_id)? {
                     row.closed_at = Some(now);
                     table
                         .insert(window_id.as_str(), json(&row).as_str())
@@ -114,11 +106,7 @@ impl Storage {
                     .filter(|id| !live_ids.contains(id))
                     .collect();
                 for id in stale {
-                    let current = table
-                        .get(id.as_str())
-                        .context("failed to read window_sessions")?
-                        .map(|value| de::<WindowRow>(value.value()));
-                    if let Some(mut row) = current.transpose()? {
+                    if let Some(mut row) = window_row(&table, &id)? {
                         row.closed_at = Some(now);
                         table
                             .insert(id.as_str(), json(&row).as_str())
@@ -161,11 +149,7 @@ impl Storage {
                     result = live;
                 } else {
                     // The most recently closed window is the restore candidate.
-                    closed.sort_by(|a, b| {
-                        b.1.closed_at
-                            .cmp(&a.1.closed_at)
-                            .then_with(|| b.1.updated_at.cmp(&a.1.updated_at))
-                    });
+                    closed.sort_by(closed_recency);
                     if let Some((id, window)) = closed.into_iter().next() {
                         result = vec![(id.clone(), window)];
                         reopen_id = Some(id);
@@ -178,11 +162,7 @@ impl Storage {
                     let mut table = txn
                         .open_table(WINDOW_SESSIONS)
                         .context("window_sessions table")?;
-                    let current = table
-                        .get(id.as_str())
-                        .context("failed to read window_sessions")?
-                        .map(|value| de::<WindowRow>(value.value()));
-                    if let Some(mut row) = current.transpose()? {
+                    if let Some(mut row) = window_row(&table, &id)? {
                         row.closed_at = None;
                         table
                             .insert(id.as_str(), json(&row).as_str())
@@ -197,6 +177,25 @@ impl Storage {
                 .collect())
         })
     }
+}
+
+/// One window row by id, or `None` when the row is absent.
+fn window_row(
+    table: &impl ReadableTable<&'static str, &'static str>,
+    window_id: &str,
+) -> Result<Option<WindowRow>> {
+    table
+        .get(window_id)
+        .context("failed to read window_sessions")?
+        .map(|value| de::<WindowRow>(value.value()))
+        .transpose()
+}
+
+/// Most recently closed first; ties go to the last updated.
+fn closed_recency(a: &(String, WindowRow), b: &(String, WindowRow)) -> Ordering {
+    b.1.closed_at
+        .cmp(&a.1.closed_at)
+        .then_with(|| b.1.updated_at.cmp(&a.1.updated_at))
 }
 
 /// Delete closed window-session rows. `keep` = an id to always spare (the just-closed window);
@@ -225,11 +224,7 @@ pub(crate) fn delete_closed_windows(
             }
         }
         None => {
-            closed.sort_by(|a, b| {
-                b.1.closed_at
-                    .cmp(&a.1.closed_at)
-                    .then_with(|| b.1.updated_at.cmp(&a.1.updated_at))
-            });
+            closed.sort_by(closed_recency);
             for (id, _) in closed.iter().skip(1) {
                 table
                     .remove(id.as_str())

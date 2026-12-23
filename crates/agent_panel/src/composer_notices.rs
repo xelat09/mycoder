@@ -357,12 +357,18 @@ impl AgentPanel {
         }
         let target = self.pending_work_target()?;
         let theme = self.theme.clone();
-        let label = i18n::t!(
-            "agent.pending_work_chip",
-            "running" => work.running,
-            "queued" => work.queued,
-            "waiting" => work.waiting
-        );
+        // Show only the non-zero counts: "▶0 ⇥0 ✋1" carried two zeros that said nothing.
+        let mut parts: Vec<String> = Vec::new();
+        if work.running > 0 {
+            parts.push(i18n::t!("agent.pending_work_running", "n" => work.running));
+        }
+        if work.queued > 0 {
+            parts.push(i18n::t!("agent.pending_work_queued", "n" => work.queued));
+        }
+        if work.waiting > 0 {
+            parts.push(i18n::t!("agent.pending_work_waiting", "n" => work.waiting));
+        }
+        let label = parts.join(" ");
         let tip = i18n::t!(
             "agent.pending_work_tip",
             "running" => work.running,
@@ -381,7 +387,7 @@ impl AgentPanel {
             .rounded(px(5.))
             .border_1()
             .border_color(theme.border)
-            .text_size(px(10.))
+            .text_size(px(11.))
             .text_color(theme.fg1)
             .font_family(ui::code_font(cx))
             .cursor_pointer()

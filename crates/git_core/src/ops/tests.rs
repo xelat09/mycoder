@@ -1,17 +1,5 @@
 use super::*;
-
-fn git(root: &Path, args: &[&str]) -> bool {
-    std::process::Command::new("git")
-        .current_dir(root)
-        .args(args)
-        .env("GIT_AUTHOR_NAME", "t")
-        .env("GIT_AUTHOR_EMAIL", "t@example.com")
-        .env("GIT_COMMITTER_NAME", "t")
-        .env("GIT_COMMITTER_EMAIL", "t@example.com")
-        .output()
-        .map(|output| output.status.success())
-        .unwrap_or(false)
-}
+use crate::test_support::git_ok;
 
 fn cached_diff(root: &Path) -> String {
     let output = std::process::Command::new("git")
@@ -26,12 +14,12 @@ fn cached_diff(root: &Path) -> String {
 fn stages_and_unstages_one_hunk() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    if !git(root, &["init", "-q"]) {
+    if !git_ok(root, &["init", "-q"]) {
         return; // no git in this environment
     }
     std::fs::write(root.join("a.txt"), "1\n2\n3\n4\n5\n").unwrap();
-    assert!(git(root, &["add", "-A"]));
-    assert!(git(root, &["commit", "-qm", "init"]));
+    assert!(git_ok(root, &["add", "-A"]));
+    assert!(git_ok(root, &["commit", "-qm", "init"]));
     std::fs::write(root.join("a.txt"), "1\n2\nthree\n4\n5\n").unwrap();
 
     let patch = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,5 +1,5 @@\n 1\n 2\n-3\n+three\n 4\n 5\n";
@@ -58,36 +46,24 @@ fn pushes_up_to_a_commit() {
     let work = dir.path().join("work");
     std::fs::create_dir_all(&work).unwrap();
     let remote = dir.path().join("remote.git");
-    let git = |cwd: &Path, args: &[&str]| {
-        std::process::Command::new("git")
-            .current_dir(cwd)
-            .args(args)
-            .env("GIT_AUTHOR_NAME", "t")
-            .env("GIT_AUTHOR_EMAIL", "t@example.com")
-            .env("GIT_COMMITTER_NAME", "t")
-            .env("GIT_COMMITTER_EMAIL", "t@example.com")
-            .output()
-            .map(|output| output.status.success())
-            .unwrap_or(false)
-    };
-    if !git(
+    if !git_ok(
         dir.path(),
         &["init", "-q", "--bare", remote.to_str().unwrap()],
-    ) || !git(&work, &["init", "-q"])
+    ) || !git_ok(&work, &["init", "-q"])
     {
         return; // no git in this environment
     }
-    assert!(git(&work, &["checkout", "-q", "-b", "main"]));
+    assert!(git_ok(&work, &["checkout", "-q", "-b", "main"]));
     std::fs::write(work.join("a.txt"), "one\n").unwrap();
-    assert!(git(&work, &["add", "-A"]) && git(&work, &["commit", "-qm", "one"]));
-    assert!(git(
+    assert!(git_ok(&work, &["add", "-A"]) && git_ok(&work, &["commit", "-qm", "one"]));
+    assert!(git_ok(
         &work,
         &["remote", "add", "origin", remote.to_str().unwrap()]
     ));
-    assert!(git(&work, &["push", "-q", "-u", "origin", "main"]));
+    assert!(git_ok(&work, &["push", "-q", "-u", "origin", "main"]));
 
     std::fs::write(work.join("a.txt"), "two\n").unwrap();
-    assert!(git(&work, &["commit", "-qam", "two"]));
+    assert!(git_ok(&work, &["commit", "-qam", "two"]));
     let second = String::from_utf8_lossy(
         &std::process::Command::new("git")
             .current_dir(&work)
@@ -121,18 +97,21 @@ fn pushes_up_to_a_commit() {
 fn interactive_rebase_follows_the_todo() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    if !git(root, &["init", "-q"]) {
+    if !git_ok(root, &["init", "-q"]) {
         return; // no git in this environment
     }
-    // The rebase runs outside the helper below, so give the repository its own
-    // identity: CI has no global user.name / user.email to create commits with.
-    assert!(git(root, &["config", "user.name", "t"]));
-    assert!(git(root, &["config", "user.email", "t@example.com"]));
-    assert!(git(root, &["commit", "-q", "--allow-empty", "-m", "base"]));
+    // The rebase runs Git itself, so give the repository its own identity:
+    // CI has no global user.name / user.email to create commits with.
+    assert!(git_ok(root, &["config", "user.name", "t"]));
+    assert!(git_ok(root, &["config", "user.email", "t@example.com"]));
+    assert!(git_ok(
+        root,
+        &["commit", "-q", "--allow-empty", "-m", "base"]
+    ));
     for (file, content) in [("a.txt", "a\n"), ("b.txt", "b\n"), ("c.txt", "c\n")] {
         std::fs::write(root.join(file), content).unwrap();
-        assert!(git(root, &["add", "-A"]));
-        assert!(git(root, &["commit", "-qm", file]));
+        assert!(git_ok(root, &["add", "-A"]));
+        assert!(git_ok(root, &["commit", "-qm", file]));
     }
     let base = String::from_utf8_lossy(
         &std::process::Command::new("git")

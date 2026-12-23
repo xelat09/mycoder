@@ -320,10 +320,11 @@ impl GitService {
                             status::Untracked::All,
                             cancel.as_ref(),
                         )?;
-                        let stamp = snapshot
-                            .is_some()
-                            .then(|| RefStamp::capture(host.as_ref(), &root))
-                            .flatten();
+                        let stamp = if snapshot.is_some() {
+                            RefStamp::capture(host.as_ref(), &root)
+                        } else {
+                            None
+                        };
                         let operation = git_core::stamp::operation(host.as_ref(), &root);
                         Ok::<_, anyhow::Error>(
                             snapshot.map(|snapshot| (snapshot, stamp, operation)),
@@ -459,6 +460,7 @@ impl GitService {
                         if cancel.load(Ordering::Acquire) {
                             return None;
                         }
+                        // One failed section must not blank the rest, so each list defaults to empty.
                         let branches = branches::list(host.as_ref(), &root).unwrap_or_default();
                         let tags = branches::list_tags(host.as_ref(), &root).unwrap_or_default();
                         let worktrees = worktrees::list(host.as_ref(), &root).unwrap_or_default();
@@ -547,12 +549,8 @@ impl GitService {
                     slot.snapshot.commit_patch = Some(Arc::new(patch));
                     slot.snapshot.error = None;
                 }
-                let repeat = std::mem::take(&mut slot.commit.repeat);
                 cx.emit(GitServiceEvent::Updated(key.clone()));
                 cx.notify();
-                if repeat {
-                    // A newer selection arrived meanwhile; the view asks again.
-                }
             });
         })
         .detach();
@@ -583,63 +581,27 @@ impl GitService {
         context: usize,
         cx: &mut Context<Self>,
     ) {
-        let key = RepoKey::new(host.as_ref(), root);
-        let slot = self.repos.entry(key.clone()).or_default();
-        // Last selection wins: cancel the previous read and let its generation go stale.
-        slot.file.cancel.store(true, Ordering::Release);
-        let (generation, cancel) = slot.file.begin();
-        cx.spawn(async move |service, cx| {
-            let result = cx
-                .background_executor()
-                .spawn({
-                    let host = host.clone();
-                    let root = key.root.clone();
-                    let path = path.clone();
-                    async move {
-                        if cancel.load(Ordering::Acquire) {
-                            return None;
-                        }
-                        let patch = if untracked && !staged {
-                            diff::untracked_file(host.as_ref(), &path).unwrap_or_default()
-                        } else {
-                            diff::working_file_with_context(
-                                host.as_ref(),
-                                &root,
-                                &path,
-                                staged,
-                                context,
-                            )
-                            .unwrap_or_default()
-                        };
-                        Some(FileDiffPreview {
-                            path,
-                            staged,
-                            patch,
-                            context,
-                        })
-                    }
-                })
-                .await;
-            let _ = service.update(cx, |service, cx| {
-                let Some(slot) = service.repos.get_mut(&key) else {
-                    return;
+        self.spawn_read(
+            host,
+            root,
+            |slot| &mut slot.file,
+            move |host, root| {
+                let patch = if untracked && !staged {
+                    diff::untracked_file(host, &path).unwrap_or_default()
+                } else {
+                    diff::working_file_with_context(host, root, &path, staged, context)
+                        .unwrap_or_default()
                 };
-                if slot.file.generation != generation {
-                    return;
-                }
-                slot.file.running = false;
-                if let Some(preview) = result {
-                    slot.snapshot.file_diff = Some(Arc::new(preview));
-                }
-                let repeat = std::mem::take(&mut slot.file.repeat);
-                cx.emit(GitServiceEvent::Updated(key.clone()));
-                cx.notify();
-                if repeat {
-                    // Superseded by a newer selection; it will ask again.
-                }
-            });
-        })
-        .detach();
+                Some(FileDiffPreview {
+                    path,
+                    staged,
+                    patch,
+                    context,
+                })
+            },
+            |snapshot, preview| snapshot.file_diff = Some(Arc::new(preview)),
+            cx,
+        );
     }
 
     /// Combined patch for a multi-commit selection (one `git show` process).
@@ -650,40 +612,14 @@ impl GitService {
         oids: Vec<String>,
         cx: &mut Context<Self>,
     ) {
-        let key = RepoKey::new(host.as_ref(), root);
-        let slot = self.repos.entry(key.clone()).or_default();
-        slot.batch.cancel.store(true, Ordering::Release);
-        let (generation, cancel) = slot.batch.begin();
-        cx.spawn(async move |service, cx| {
-            let result = cx
-                .background_executor()
-                .spawn({
-                    let host = host.clone();
-                    let root = key.root.clone();
-                    async move {
-                        if cancel.load(Ordering::Acquire) {
-                            return None;
-                        }
-                        diff::commits_patch(host.as_ref(), &root, &oids).ok()
-                    }
-                })
-                .await;
-            let _ = service.update(cx, |service, cx| {
-                let Some(slot) = service.repos.get_mut(&key) else {
-                    return;
-                };
-                if slot.batch.generation != generation {
-                    return;
-                }
-                slot.batch.running = false;
-                if let Some(patch) = result {
-                    slot.snapshot.batch_patch = Some(Arc::new(patch));
-                }
-                cx.emit(GitServiceEvent::Updated(key.clone()));
-                cx.notify();
-            });
-        })
-        .detach();
+        self.spawn_read(
+            host,
+            root,
+            |slot| &mut slot.batch,
+            move |host, root| diff::commits_patch(host, root, &oids).ok(),
+            |snapshot, patch| snapshot.batch_patch = Some(Arc::new(patch)),
+            cx,
+        );
     }
 
     /// Blame of one working-tree file (cancellable, last selection wins).
@@ -694,43 +630,18 @@ impl GitService {
         path: PathBuf,
         cx: &mut Context<Self>,
     ) {
-        let key = RepoKey::new(host.as_ref(), root);
-        let slot = self.repos.entry(key.clone()).or_default();
-        slot.blame.cancel.store(true, Ordering::Release);
-        let (generation, cancel) = slot.blame.begin();
-        cx.spawn(async move |service, cx| {
-            let result = cx
-                .background_executor()
-                .spawn({
-                    let host = host.clone();
-                    let root = key.root.clone();
-                    let path = path.clone();
-                    async move {
-                        if cancel.load(Ordering::Acquire) {
-                            return None;
-                        }
-                        blame::read(host.as_ref(), &root, &path)
-                            .ok()
-                            .map(|lines| BlamePreview { path, lines })
-                    }
-                })
-                .await;
-            let _ = service.update(cx, |service, cx| {
-                let Some(slot) = service.repos.get_mut(&key) else {
-                    return;
-                };
-                if slot.blame.generation != generation {
-                    return;
-                }
-                slot.blame.running = false;
-                if let Some(blame) = result {
-                    slot.snapshot.blame = Some(Arc::new(blame));
-                }
-                cx.emit(GitServiceEvent::Updated(key.clone()));
-                cx.notify();
-            });
-        })
-        .detach();
+        self.spawn_read(
+            host,
+            root,
+            |slot| &mut slot.blame,
+            move |host, root| {
+                blame::read(host, root, &path)
+                    .ok()
+                    .map(|lines| BlamePreview { path, lines })
+            },
+            |snapshot, blame| snapshot.blame = Some(Arc::new(blame)),
+            cx,
+        );
     }
 
     /// Force a metadata re-read (after a shelf write the ref stamp is unchanged).
@@ -751,40 +662,14 @@ impl GitService {
         name: String,
         cx: &mut Context<Self>,
     ) {
-        let key = RepoKey::new(host.as_ref(), root);
-        let slot = self.repos.entry(key.clone()).or_default();
-        slot.shelf.cancel.store(true, Ordering::Release);
-        let (generation, cancel) = slot.shelf.begin();
-        cx.spawn(async move |service, cx| {
-            let result = cx
-                .background_executor()
-                .spawn({
-                    let host = host.clone();
-                    let root = key.root.clone();
-                    async move {
-                        if cancel.load(Ordering::Acquire) {
-                            return None;
-                        }
-                        shelf::read(host.as_ref(), &root, &name).ok()
-                    }
-                })
-                .await;
-            let _ = service.update(cx, |service, cx| {
-                let Some(slot) = service.repos.get_mut(&key) else {
-                    return;
-                };
-                if slot.shelf.generation != generation {
-                    return;
-                }
-                slot.shelf.running = false;
-                if let Some(patch) = result {
-                    slot.snapshot.shelf_patch = Some(Arc::new(patch));
-                }
-                cx.emit(GitServiceEvent::Updated(key.clone()));
-                cx.notify();
-            });
-        })
-        .detach();
+        self.spawn_read(
+            host,
+            root,
+            |slot| &mut slot.shelf,
+            move |host, root| shelf::read(host, root, &name).ok(),
+            |snapshot, patch| snapshot.shelf_patch = Some(Arc::new(patch)),
+            cx,
+        );
     }
 
     /// Old/new bytes of one image. `old_rev` / `new_rev` are Git revisions
@@ -798,53 +683,23 @@ impl GitService {
         new_rev: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let key = RepoKey::new(host.as_ref(), root);
-        let slot = self.repos.entry(key.clone()).or_default();
-        slot.image.cancel.store(true, Ordering::Release);
-        let (generation, cancel) = slot.image.begin();
-        cx.spawn(async move |service, cx| {
-            let result = cx
-                .background_executor()
-                .spawn({
-                    let host = host.clone();
-                    let root = key.root.clone();
-                    let path = path.clone();
-                    async move {
-                        if cancel.load(Ordering::Acquire) {
-                            return None;
-                        }
-                        let old = match old_rev {
-                            Some(rev) => diff::file_at(host.as_ref(), &root, &rev, &path)
-                                .ok()
-                                .flatten(),
-                            None => None,
-                        };
-                        let new = match new_rev {
-                            Some(rev) => diff::file_at(host.as_ref(), &root, &rev, &path)
-                                .ok()
-                                .flatten(),
-                            None => host.read_file(&path).ok().map(|content| content.bytes),
-                        };
-                        Some(ImagePair { path, old, new })
-                    }
-                })
-                .await;
-            let _ = service.update(cx, |service, cx| {
-                let Some(slot) = service.repos.get_mut(&key) else {
-                    return;
+        self.spawn_read(
+            host,
+            root,
+            |slot| &mut slot.image,
+            move |host, root| {
+                let old = old_rev
+                    .as_deref()
+                    .and_then(|rev| diff::file_at(host, root, rev, &path).ok().flatten());
+                let new = match new_rev {
+                    Some(rev) => diff::file_at(host, root, &rev, &path).ok().flatten(),
+                    None => host.read_file(&path).ok().map(|content| content.bytes),
                 };
-                if slot.image.generation != generation {
-                    return;
-                }
-                slot.image.running = false;
-                if let Some(pair) = result {
-                    slot.snapshot.image_pair = Some(Arc::new(pair));
-                }
-                cx.emit(GitServiceEvent::Updated(key.clone()));
-                cx.notify();
-            });
-        })
-        .detach();
+                Some(ImagePair { path, old, new })
+            },
+            |snapshot, pair| snapshot.image_pair = Some(Arc::new(pair)),
+            cx,
+        );
     }
 
     /// Commits that touched one file (for the file history pane).
@@ -855,43 +710,18 @@ impl GitService {
         path: PathBuf,
         cx: &mut Context<Self>,
     ) {
-        let key = RepoKey::new(host.as_ref(), root);
-        let slot = self.repos.entry(key.clone()).or_default();
-        slot.file_history.cancel.store(true, Ordering::Release);
-        let (generation, cancel) = slot.file_history.begin();
-        cx.spawn(async move |service, cx| {
-            let result = cx
-                .background_executor()
-                .spawn({
-                    let host = host.clone();
-                    let root = key.root.clone();
-                    let path = path.clone();
-                    async move {
-                        if cancel.load(Ordering::Acquire) {
-                            return None;
-                        }
-                        history::file_log(host.as_ref(), &root, &path, HISTORY_LIMIT)
-                            .ok()
-                            .map(|commits| FileHistory { path, commits })
-                    }
-                })
-                .await;
-            let _ = service.update(cx, |service, cx| {
-                let Some(slot) = service.repos.get_mut(&key) else {
-                    return;
-                };
-                if slot.file_history.generation != generation {
-                    return;
-                }
-                slot.file_history.running = false;
-                if let Some(history) = result {
-                    slot.snapshot.file_history = Some(Arc::new(history));
-                }
-                cx.emit(GitServiceEvent::Updated(key.clone()));
-                cx.notify();
-            });
-        })
-        .detach();
+        self.spawn_read(
+            host,
+            root,
+            |slot| &mut slot.file_history,
+            move |host, root| {
+                history::file_log(host, root, &path, HISTORY_LIMIT)
+                    .ok()
+                    .map(|commits| FileHistory { path, commits })
+            },
+            |snapshot, history| snapshot.file_history = Some(Arc::new(history)),
+            cx,
+        );
     }
 
     /// Commits for the interactive rebase planner (`upstream..HEAD`).
@@ -902,43 +732,18 @@ impl GitService {
         upstream: String,
         cx: &mut Context<Self>,
     ) {
-        let key = RepoKey::new(host.as_ref(), root);
-        let slot = self.repos.entry(key.clone()).or_default();
-        slot.rebase.cancel.store(true, Ordering::Release);
-        let (generation, cancel) = slot.rebase.begin();
-        cx.spawn(async move |service, cx| {
-            let result = cx
-                .background_executor()
-                .spawn({
-                    let host = host.clone();
-                    let root = key.root.clone();
-                    let upstream = upstream.clone();
-                    async move {
-                        if cancel.load(Ordering::Acquire) {
-                            return None;
-                        }
-                        history::rebase_candidates(host.as_ref(), &root, &upstream)
-                            .ok()
-                            .map(|commits| RebaseData { upstream, commits })
-                    }
-                })
-                .await;
-            let _ = service.update(cx, |service, cx| {
-                let Some(slot) = service.repos.get_mut(&key) else {
-                    return;
-                };
-                if slot.rebase.generation != generation {
-                    return;
-                }
-                slot.rebase.running = false;
-                if let Some(rebase) = result {
-                    slot.snapshot.rebase = Some(Arc::new(rebase));
-                }
-                cx.emit(GitServiceEvent::Updated(key.clone()));
-                cx.notify();
-            });
-        })
-        .detach();
+        self.spawn_read(
+            host,
+            root,
+            |slot| &mut slot.rebase,
+            move |host, root| {
+                history::rebase_candidates(host, root, &upstream)
+                    .ok()
+                    .map(|commits| RebaseData { upstream, commits })
+            },
+            |snapshot, rebase| snapshot.rebase = Some(Arc::new(rebase)),
+            cx,
+        );
     }
 
     /// Read base / ours / theirs plus the current working text of a conflicted file.
@@ -949,59 +754,35 @@ impl GitService {
         path: PathBuf,
         cx: &mut Context<Self>,
     ) {
-        let key = RepoKey::new(host.as_ref(), root);
-        let slot = self.repos.entry(key.clone()).or_default();
-        slot.conflict.cancel.store(true, Ordering::Release);
-        let (generation, cancel) = slot.conflict.begin();
-        cx.spawn(async move |service, cx| {
-            let result = cx
-                .background_executor()
-                .spawn({
-                    let host = host.clone();
-                    let root = key.root.clone();
-                    let path = path.clone();
-                    async move {
-                        if cancel.load(Ordering::Acquire) {
-                            return None;
-                        }
-                        let side = |stage: u8| {
-                            diff::conflict_side(host.as_ref(), &root, &path, stage)
-                                .ok()
-                                .flatten()
-                                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                                .unwrap_or_default()
-                        };
-                        let working = host
-                            .read_file(&path)
-                            .map(|content| String::from_utf8_lossy(&content.bytes).into_owned())
-                            .unwrap_or_default();
-                        let (base, ours, theirs) = (side(1), side(2), side(3));
-                        Some(ConflictData {
-                            path,
-                            base,
-                            ours,
-                            theirs,
-                            working,
-                        })
-                    }
-                })
-                .await;
-            let _ = service.update(cx, |service, cx| {
-                let Some(slot) = service.repos.get_mut(&key) else {
-                    return;
+        self.spawn_read(
+            host,
+            root,
+            |slot| &mut slot.conflict,
+            move |host, root| {
+                // A missing stage just means that side is absent; show it empty.
+                let side = |stage: u8| {
+                    diff::conflict_side(host, root, &path, stage)
+                        .ok()
+                        .flatten()
+                        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                        .unwrap_or_default()
                 };
-                if slot.conflict.generation != generation {
-                    return;
-                }
-                slot.conflict.running = false;
-                if let Some(conflict) = result {
-                    slot.snapshot.conflict = Some(Arc::new(conflict));
-                }
-                cx.emit(GitServiceEvent::Updated(key.clone()));
-                cx.notify();
-            });
-        })
-        .detach();
+                let working = host
+                    .read_file(&path)
+                    .map(|content| String::from_utf8_lossy(&content.bytes).into_owned())
+                    .unwrap_or_default();
+                let (base, ours, theirs) = (side(1), side(2), side(3));
+                Some(ConflictData {
+                    path,
+                    base,
+                    ours,
+                    theirs,
+                    working,
+                })
+            },
+            |snapshot, conflict| snapshot.conflict = Some(Arc::new(conflict)),
+            cx,
+        );
     }
 
     /// Patch of one stash entry (shown under the stash actions).
@@ -1012,43 +793,18 @@ impl GitService {
         selector: String,
         cx: &mut Context<Self>,
     ) {
-        let key = RepoKey::new(host.as_ref(), root);
-        let slot = self.repos.entry(key.clone()).or_default();
-        slot.stash_patch.cancel.store(true, Ordering::Release);
-        let (generation, cancel) = slot.stash_patch.begin();
-        cx.spawn(async move |service, cx| {
-            let result = cx
-                .background_executor()
-                .spawn({
-                    let host = host.clone();
-                    let root = key.root.clone();
-                    let selector = selector.clone();
-                    async move {
-                        if cancel.load(Ordering::Acquire) {
-                            return None;
-                        }
-                        stash::patch(host.as_ref(), &root, &selector)
-                            .ok()
-                            .map(|patch| StashPatch { selector, patch })
-                    }
-                })
-                .await;
-            let _ = service.update(cx, |service, cx| {
-                let Some(slot) = service.repos.get_mut(&key) else {
-                    return;
-                };
-                if slot.stash_patch.generation != generation {
-                    return;
-                }
-                slot.stash_patch.running = false;
-                if let Some(patch) = result {
-                    slot.snapshot.stash_patch = Some(Arc::new(patch));
-                }
-                cx.emit(GitServiceEvent::Updated(key.clone()));
-                cx.notify();
-            });
-        })
-        .detach();
+        self.spawn_read(
+            host,
+            root,
+            |slot| &mut slot.stash_patch,
+            move |host, root| {
+                stash::patch(host, root, &selector)
+                    .ok()
+                    .map(|patch| StashPatch { selector, patch })
+            },
+            |snapshot, patch| snapshot.stash_patch = Some(Arc::new(patch)),
+            cx,
+        );
     }
 
     /// Sync preview for a linked worktree against the main worktree.
@@ -1060,21 +816,50 @@ impl GitService {
         main: PathBuf,
         cx: &mut Context<Self>,
     ) {
-        let key = RepoKey::new(host.as_ref(), target);
+        self.spawn_read(
+            host,
+            target,
+            |slot| &mut slot.worktree_sync,
+            move |host, target| worktrees::sync_preview(host, target, &main).ok(),
+            |snapshot, preview| snapshot.worktree_sync = Some(Arc::new(preview)),
+            cx,
+        );
+    }
+
+    /// Spawn one cancellable read and store its result in the slot's snapshot.
+    ///
+    /// Every read kind follows the same protocol: cancel the previous read of
+    /// that kind, take a generation, drop a stale result, then emit once.
+    /// `state` selects the read slot, `read` does the background work and
+    /// `apply` stores the result when one came back.
+    fn spawn_read<T, R>(
+        &mut self,
+        host: Arc<dyn Host>,
+        root: PathBuf,
+        state: fn(&mut RepoSlot) -> &mut ReadState,
+        read: R,
+        apply: fn(&mut RepoSnapshot, T),
+        cx: &mut Context<Self>,
+    ) where
+        T: Send + 'static,
+        R: FnOnce(&dyn Host, &Path) -> Option<T> + Send + 'static,
+    {
+        let key = RepoKey::new(host.as_ref(), root);
         let slot = self.repos.entry(key.clone()).or_default();
-        slot.worktree_sync.cancel.store(true, Ordering::Release);
-        let (generation, cancel) = slot.worktree_sync.begin();
+        // Last selection wins: cancel the previous read and let its generation go stale.
+        let read_state = state(slot);
+        read_state.cancel.store(true, Ordering::Release);
+        let (generation, cancel) = read_state.begin();
         cx.spawn(async move |service, cx| {
             let result = cx
                 .background_executor()
                 .spawn({
-                    let host = host.clone();
-                    let target = key.root.clone();
+                    let root = key.root.clone();
                     async move {
                         if cancel.load(Ordering::Acquire) {
                             return None;
                         }
-                        worktrees::sync_preview(host.as_ref(), &target, &main).ok()
+                        read(host.as_ref(), &root)
                     }
                 })
                 .await;
@@ -1082,12 +867,13 @@ impl GitService {
                 let Some(slot) = service.repos.get_mut(&key) else {
                     return;
                 };
-                if slot.worktree_sync.generation != generation {
+                let read_state = state(slot);
+                if read_state.generation != generation {
                     return;
                 }
-                slot.worktree_sync.running = false;
-                if let Some(preview) = result {
-                    slot.snapshot.worktree_sync = Some(Arc::new(preview));
+                read_state.running = false;
+                if let Some(value) = result {
+                    apply(&mut slot.snapshot, value);
                 }
                 cx.emit(GitServiceEvent::Updated(key.clone()));
                 cx.notify();
@@ -1103,8 +889,7 @@ pub fn github_slug(host: &dyn Host, dir: &Path) -> Option<String> {
     if !output.success() {
         return None;
     }
-    let url = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    parse_github_slug(&url)
+    parse_github_slug(String::from_utf8_lossy(&output.stdout).trim())
 }
 
 /// Pure URL → slug conversion (https, ssh, git and scp forms; GitHub hosts only).

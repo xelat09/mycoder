@@ -273,7 +273,7 @@ impl Workspace {
         let branch_label = if chosen_branch.is_empty() {
             format!("task/{slug}")
         } else {
-            chosen_branch.clone()
+            chosen_branch
         };
         let branch_line = if chosen_base.is_empty() {
             format!("⎇ {branch_label}")

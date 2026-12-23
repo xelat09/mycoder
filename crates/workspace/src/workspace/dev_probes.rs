@@ -1230,7 +1230,7 @@ impl Workspace {
             return;
         };
         let target = if argument.is_empty() {
-            root.clone()
+            root
         } else {
             root.join(argument)
         };

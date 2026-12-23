@@ -443,8 +443,8 @@ impl Workspace {
                         panel: representative.4.clone(),
                         thread_index: representative.0,
                         color: representative.1,
-                        title: card_title.clone(),
-                        branch: branch.clone(),
+                        title: card_title,
+                        branch,
                         kind: AttentionKind::Failed { digest, tier2 },
                     }),
                     TaskPhase::ReviewReady
@@ -454,8 +454,8 @@ impl Workspace {
                         panel: representative.4.clone(),
                         thread_index: representative.0,
                         color: representative.1,
-                        title: card_title.clone(),
-                        branch: branch.clone(),
+                        title: card_title,
+                        branch,
                         kind: AttentionKind::Review {
                             phase: slot.task_space.phase,
                             digest,
@@ -825,6 +825,8 @@ impl Workspace {
                             cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.immerse_from_control(session_index, thread_index, window, cx);
+                                // Answering needs the room: one column and a collapsed dock.
+                                this.give_answer_room(cx);
                             }),
                         ),
                     ),

@@ -49,32 +49,37 @@ pub fn language_server_for(path: &Path) -> Option<LanguageServerSpec> {
         env: Vec::new(),
         needs_install: false,
     };
-    let executable = |binary: &str| find_executable(binary);
     match extension.as_str() {
         "rs" => rust_analyzer_path().map(|command| server("rust", command, &[])),
-        "ts" | "tsx" | "mts" | "cts" => executable("typescript-language-server")
+        "ts" | "tsx" | "mts" | "cts" => find_executable("typescript-language-server")
             .map(|command| server("typescript", command, &["--stdio"])),
-        "js" | "jsx" | "mjs" | "cjs" => executable("typescript-language-server")
+        "js" | "jsx" | "mjs" | "cjs" => find_executable("typescript-language-server")
             .map(|command| server("javascript", command, &["--stdio"])),
-        "py" | "pyi" => executable("pyright-langserver")
+        "py" | "pyi" => find_executable("pyright-langserver")
             .map(|command| server("python", command, &["--stdio"]))
-            .or_else(|| executable("pylsp").map(|command| server("python", command, &[]))),
-        "go" => executable("gopls").map(|command| server("go", command, &[])),
-        "c" | "h" => executable("clangd").map(|command| server("c", command, &[])),
+            .or_else(|| find_executable("pylsp").map(|command| server("python", command, &[]))),
+        "go" => find_executable("gopls").map(|command| server("go", command, &[])),
+        "c" | "h" => find_executable("clangd").map(|command| server("c", command, &[])),
         "cpp" | "cc" | "cxx" | "hpp" | "hh" => {
-            executable("clangd").map(|command| server("cpp", command, &[]))
+            find_executable("clangd").map(|command| server("cpp", command, &[]))
         }
-        "lua" => executable("lua-language-server").map(|command| server("lua", command, &[])),
-        "zig" => executable("zls").map(|command| server("zig", command, &[])),
+        "lua" => find_executable("lua-language-server").map(|command| server("lua", command, &[])),
+        "zig" => find_executable("zls").map(|command| server("zig", command, &[])),
         // Eclipse JDT LS, launched through the wrapper bundled by the Zed Java extension.
         // Its arguments are empty: the wrapper picks the platform config and a per-folder data dir.
-        "java" => Some(LanguageServerSpec {
-            language_id: "java",
-            command: jdtls_binary_path().unwrap_or_else(|| PathBuf::from("jdtls")),
-            args: Vec::new(),
-            env: java_server_env(),
-            needs_install: jdtls_binary_path().is_none(),
-        }),
+        "java" => {
+            let (command, needs_install) = match jdtls_binary_path() {
+                Some(path) => (path, false),
+                None => (PathBuf::from("jdtls"), true),
+            };
+            Some(LanguageServerSpec {
+                language_id: "java",
+                command,
+                args: Vec::new(),
+                env: java_server_env(),
+                needs_install,
+            })
+        }
         _ => None,
     }
 }
@@ -119,8 +124,7 @@ fn rust_analyzer_path() -> Option<PathBuf> {
             return Some(path);
         }
     }
-    let home = paths::home_dir();
-    if let Some(home) = &home {
+    if let Some(home) = paths::home_dir() {
         let toolchains = home.join(".rustup/toolchains");
         if let Ok(entries) = std::fs::read_dir(toolchains) {
             for entry in entries.flatten() {
@@ -191,20 +195,19 @@ pub fn install_jdtls() -> Result<PathBuf> {
         return Ok(binary);
     }
     std::fs::create_dir_all(&cache_root).context("cannot create the cache directory")?;
-    let archive_name = if cfg!(windows) {
-        "eclipse.jdt.ls.zip"
+    // The pinned release ships a tar.gz for Unix and a zip for Windows; each has its own hash.
+    let (archive_name, url, expected_sha) = if cfg!(windows) {
+        (
+            "eclipse.jdt.ls.zip",
+            JDTLS_ARCHIVE_URL.replace(".tar.gz", ".zip"),
+            "1aa78fdf4dcc0caf0e067df67c25cc7e89cf00a5fce93b05c900c8e5824bca46",
+        )
     } else {
-        "eclipse.jdt.ls.tar.gz"
-    };
-    let url = if cfg!(windows) {
-        JDTLS_ARCHIVE_URL.replace(".tar.gz", ".zip")
-    } else {
-        JDTLS_ARCHIVE_URL.to_string()
-    };
-    let expected_sha = if cfg!(windows) {
-        "1aa78fdf4dcc0caf0e067df67c25cc7e89cf00a5fce93b05c900c8e5824bca46"
-    } else {
-        JDTLS_ARCHIVE_SHA256
+        (
+            "eclipse.jdt.ls.tar.gz",
+            JDTLS_ARCHIVE_URL.to_string(),
+            JDTLS_ARCHIVE_SHA256,
+        )
     };
     let archive = cache_root.join(archive_name);
     let output = child_process::command("curl")
@@ -269,6 +272,7 @@ pub fn install_jdtls() -> Result<PathBuf> {
         std::fs::remove_dir_all(&install_dir)?;
     }
     std::fs::rename(&staging, &install_dir).context("cannot move jdtls into place")?;
+    // Best effort: the install succeeded, a leftover archive is harmless.
     let _ = std::fs::remove_file(&archive);
     Ok(binary)
 }
@@ -290,6 +294,13 @@ pub struct RpcError {
 /// Lock a mutex (recover from poisoning with `into_inner` rather than panicking).
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+/// Write one `Content-Length` framed JSON-RPC body to the server's stdin.
+fn write_frame(stdin: &Mutex<Box<dyn Write + Send>>, body: &str) -> std::io::Result<()> {
+    let mut stdin = lock(stdin);
+    write!(stdin, "Content-Length: {}\r\n\r\n{body}", body.len())?;
+    stdin.flush()
 }
 
 /// One language-server connection per project.
@@ -380,9 +391,7 @@ impl LspClient {
 
     fn write_message(&self, message: &Value) -> std::io::Result<()> {
         let body = serde_json::to_string(message)?;
-        let mut stdin = lock(&self.stdin);
-        write!(stdin, "Content-Length: {}\r\n\r\n{}", body.len(), body)?;
-        stdin.flush()
+        write_frame(&self.stdin, &body)
     }
 
     /// Send only the initialize request and return its receiver (for GPUI: don't hold `&self`
@@ -403,15 +412,12 @@ impl LspClient {
     /// for tests and standalone use).
     pub async fn initialize(&self, root: &Path) -> Result<Value> {
         let outcome = self
-            .request(
-                "initialize",
-                initialize_params(root, self.client_process_id),
-            )
+            .initialize_request(root)
             .await
             .context("no response to initialize")?;
         let result =
             outcome.map_err(|error| anyhow::anyhow!("initialize error: {}", error.message))?;
-        self.notify("initialized", json!({}));
+        self.initialized();
         Ok(result)
     }
 
@@ -690,9 +696,7 @@ fn dispatch(
                 }),
             };
             if let Ok(body) = serde_json::to_string(&reply) {
-                let mut guard = lock(stdin);
-                let _ = write!(guard, "Content-Length: {}\r\n\r\n{}", body.len(), body);
-                let _ = guard.flush();
+                let _ = write_frame(stdin, &body);
             }
         }
         // Notification (no id, has method) → forward upward.
@@ -790,23 +794,14 @@ pub fn parse_hover_lines(value: &Value) -> Vec<String> {
         push_marked(contents, &mut lines);
     }
 
-    let mut compact = Vec::new();
+    let mut compact: Vec<String> = Vec::new();
     for line in lines {
-        if line.trim().is_empty()
-            && compact
-                .last()
-                .map(|last: &String| last.trim().is_empty())
-                .unwrap_or(true)
-        {
+        if line.trim().is_empty() && compact.last().is_none_or(|last| last.trim().is_empty()) {
             continue;
         }
         compact.push(line);
     }
-    while compact
-        .last()
-        .map(|line| line.trim().is_empty())
-        .unwrap_or(false)
-    {
+    while compact.last().is_some_and(|line| line.trim().is_empty()) {
         compact.pop();
     }
     compact
@@ -894,12 +889,10 @@ pub fn apply_text_edits_to_string(text: &str, edits: &[TextEdit]) -> String {
 
 /// Return the first entry of a go-to-definition result (Location / Location[] / LocationLink[]).
 pub fn parse_definition(value: &Value) -> Option<DefinitionLocation> {
-    let location = if value.is_array() {
-        value.as_array()?.first()?
-    } else if value.is_object() {
-        value
-    } else {
-        return None;
+    let location = match value {
+        Value::Array(locations) => locations.first()?,
+        Value::Object(_) => value,
+        _ => return None,
     };
     let (uri, range) = if let Some(uri) = location.get("targetUri").and_then(Value::as_str) {
         let range = location
@@ -977,9 +970,11 @@ fn initialize_params(root: &Path, client_process_id: Option<u32>) -> Value {
 /// `file://...` URI → path. Correctly decodes LSP URI percent encoding.
 pub fn uri_to_path(uri: &str) -> Option<PathBuf> {
     let uri = url::Url::parse(uri).ok()?;
-    (uri.scheme() == "file")
-        .then(|| uri.to_file_path().ok())
-        .flatten()
+    if uri.scheme() == "file" {
+        uri.to_file_path().ok()
+    } else {
+        None
+    }
 }
 
 /// Path → `file://...` URI.

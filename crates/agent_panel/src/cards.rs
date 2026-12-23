@@ -2,116 +2,8 @@ use super::*;
 
 /// A pending permission request (state held in the UI while `session/request_permission` is outstanding).
 /// Sending the chosen option's index to `respond` makes acp_client reply (the current turn of this thread is
-/// blocked until then). A card is shown above the composer until the user answers.
-/// A question with choices posed by the agent (Elicitation). A card is shown above the composer until answered
-/// (assumed not to coexist with a permission card; if both arrive, the permission card takes priority).
-pub(crate) struct PendingElicitation {
-    /// The question text (`CreateElicitationRequest.message`).
-    pub(crate) message: SharedString,
-    /// Selectable fields (after acp_client has rejected unsupported form types).
-    pub(crate) fields: Vec<ElicitationField>,
-    /// Current selections per field (field.name → chosen values). Single-select has one element; multi-select
-    /// toggles on each click. It becomes enabled once **every field has been answered** (selected or typed in free text),
-    /// and "Answer" is enabled.
-    pub(crate) selections: std::collections::BTreeMap<String, Vec<String>>,
-    /// Free-text fields (O17): field.name → input. Only present for questions with an Other option.
-    pub(crate) custom_inputs: std::collections::BTreeMap<String, Entity<EditorView>>,
-    /// Copies of free-text input (field.name → current text). Rendering and the "answered" check read these.
-    pub(crate) custom_texts: std::collections::BTreeMap<String, String>,
-    /// Answer channel: `Some(selections)` = Accept / `None` = Decline. Dropping it also declines.
-    pub(crate) respond: mpsc::UnboundedSender<Option<Vec<(String, Vec<String>)>>>,
-    /// Time the question arrived (Action Required sorts by longest wait, O12).
-    pub(crate) since: std::time::Instant,
-    /// Subscriptions for free-text fields (copies and Enter confirmation). Removed along with the question.
-    pub(crate) _subscriptions: Vec<gpui::Subscription>,
-}
-
-impl PendingElicitation {
-    /// Build the question-card state. For questions with an Other option, prepare a free-text field (O17), subscribe to
-    /// its copies and Enter confirmation. `thread_id` is the key to re-derive the question's thread from the subscription (indices shift).
-    pub(crate) fn new(
-        thread_id: &str,
-        message: String,
-        fields: Vec<ElicitationField>,
-        respond: mpsc::UnboundedSender<Option<Vec<(String, Vec<String>)>>>,
-        theme: &Theme,
-        color: Hsla,
-        cx: &mut Context<AgentPanel>,
-    ) -> Self {
-        let mut custom_inputs = std::collections::BTreeMap::new();
-        let mut subscriptions = Vec::new();
-        for field in fields.iter().filter(|field| field.custom_answer.is_some()) {
-            // Confirm on Enter (do not emit Submit for the Enter that confirms IME composition).
-            let input = cx.new(|cx| EditorView::plain(theme.clone(), color, true, cx));
-            let (thread, name) = (thread_id.to_string(), field.name.clone());
-            subscriptions.push(cx.observe(&input, move |panel, input, cx| {
-                let text = input.read(cx).plain_text();
-                panel.note_custom_answer(&thread, &name, text, cx);
-            }));
-            let thread = thread_id.to_string();
-            subscriptions.push(cx.subscribe(
-                &input,
-                move |panel, _input, event: &ComposerEvent, cx| {
-                    if matches!(event, ComposerEvent::Submit) {
-                        panel.submit_elicitation_from_input(&thread, cx);
-                    }
-                },
-            ));
-            custom_inputs.insert(field.name.clone(), input);
-        }
-        Self {
-            message: SharedString::from(message),
-            fields,
-            selections: std::collections::BTreeMap::new(),
-            custom_inputs,
-            custom_texts: std::collections::BTreeMap::new(),
-            respond,
-            since: std::time::Instant::now(),
-            _subscriptions: subscriptions,
-        }
-    }
-
-    /// Current free-text value (trimmed; empty if nothing typed).
-    pub(crate) fn custom_text(&self, field_name: &str) -> &str {
-        self.custom_texts
-            .get(field_name)
-            .map(|text| text.trim())
-            .unwrap_or("")
-    }
-
-    /// Whether the question is answered: selected an option or typed free text (O17).
-    pub(crate) fn answered(&self, field: &ElicitationField) -> bool {
-        let picked = self
-            .selections
-            .get(&field.name)
-            .is_some_and(|values| !values.is_empty());
-        picked || (field.custom_answer.is_some() && !self.custom_text(&field.name).is_empty())
-    }
-
-    /// The answer to return. `Some` only when every field is answered. Selections include only chosen questions; free text includes typed
-    /// questions under the Other field's name (both if both exist; the agent decides how to interpret them).
-    pub(crate) fn answers(&self) -> Option<Vec<(String, Vec<String>)>> {
-        if !self.fields.iter().all(|field| self.answered(field)) {
-            return None;
-        }
-        let mut answers = Vec::new();
-        for field in &self.fields {
-            if let Some(values) = self
-                .selections
-                .get(&field.name)
-                .filter(|values| !values.is_empty())
-            {
-                answers.push((field.name.clone(), values.clone()));
-            }
-            let text = self.custom_text(&field.name);
-            if let Some(custom_name) = field.custom_answer.as_ref().filter(|_| !text.is_empty()) {
-                answers.push((custom_name.clone(), vec![text.to_string()]));
-            }
-        }
-        Some(answers)
-    }
-}
-
+/// blocked until then). A card is shown above the composer until the user answers. A question (Elicitation) is
+/// **not** a card here: it is a transcript turn owned by `question/`, so the conversation keeps it.
 pub(crate) struct PendingPermission {
     /// Correlation key for one permission request (a new value per request). Prevents a remote response and the Captain's recommendation (workspace)
     /// from being attached to a different approval that reused the same index.
@@ -153,11 +45,14 @@ pub(crate) enum DiffTone {
     Added,
 }
 
-/// Show one edit diff (file path + compact line diff), in monospace.
+/// Show one edit diff (compact line diff in monospace; the path header only when `show_path`).
+/// The step title usually already names the file, so the transcript draws diffs without the header
+/// (a second copy of a long path reads as clutter); the approval card keeps it.
 pub(crate) fn render_diff(
     diff: &PermissionDiff,
     theme: &Theme,
     code_font: SharedString,
+    show_path: bool,
 ) -> impl IntoElement {
     let lines = compact_line_diff(diff.old_text.as_deref(), &diff.new_text);
     let body = div()
@@ -168,24 +63,26 @@ pub(crate) fn render_diff(
         .border_1()
         .border_color(theme.border)
         .overflow_hidden()
-        .child(
-            div()
-                .px(px(9.))
-                .py(px(4.))
-                .border_b_1()
-                .border_color(theme.border)
-                .font_family(code_font.clone())
-                .text_size(px(10.5))
-                .text_color(theme.fg1)
-                .child(SharedString::from(reveal_hidden_chars(&diff.path).text)),
-        );
+        .when(show_path, |body| {
+            body.child(
+                div()
+                    .px(px(9.))
+                    .py(px(4.))
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .font_family(code_font.clone())
+                    .text_size(px(12.))
+                    .text_color(theme.fg1)
+                    .child(SharedString::from(reveal_hidden_chars(&diff.path).text)),
+            )
+        });
     let mut rows = div()
         .flex()
         .flex_col()
         .px(px(9.))
         .py(px(5.))
         .font_family(code_font.clone())
-        .text_size(px(11.));
+        .text_size(px(12.));
     for (tone, text) in lines {
         let (prefix, tone_color) = match tone {
             DiffTone::Context => (" ", theme.fg2),
@@ -400,8 +297,8 @@ impl AgentPanel {
         })
     }
 
-    /// For Action Required (O12): material for a waiting-question card (question text and wait time). Choose the answer on the thread's card
-    /// (choices may span multiple fields, so they are not listed on the Action Required card).
+    /// For Action Required (O12): material for a waiting-question card (question text and wait time). Answer on the
+    /// thread's question turn in the transcript (choices may span multiple fields, so they are not listed here).
     pub fn question_card(&self, thread_index: usize) -> Option<QuestionCard> {
         let thread = self.threads.get(thread_index)?;
         let pending = thread.pending_elicitation.as_ref()?;
@@ -500,158 +397,6 @@ impl AgentPanel {
         self.sync_running_registry(cx);
         cx.notify();
     }
-
-    /// Press one Elicitation choice (active thread). Replace for single-select;
-    /// **toggle** for multi-select (press again to deselect). A question with exactly one single-select field (four choices)
-    /// submits immediately on selection; otherwise collect choices and confirm with "Answer".
-    pub(crate) fn choose_elicitation_option(
-        &mut self,
-        field_name: String,
-        value: String,
-        cx: &mut Context<Self>,
-    ) {
-        let submit_now = if let Some(thread) = self.threads.get_mut(self.active) {
-            let Some(pending) = thread.pending_elicitation.as_mut() else {
-                return;
-            };
-            let multi = pending
-                .fields
-                .iter()
-                .find(|field| field.name == field_name)
-                .is_some_and(|field| field.multi);
-            let selected = pending.selections.entry(field_name).or_default();
-            if multi {
-                match selected.iter().position(|chosen| chosen == &value) {
-                    Some(index) => {
-                        selected.remove(index);
-                    }
-                    None => selected.push(value),
-                }
-            } else {
-                *selected = vec![value];
-            }
-            // With multi-select we cannot tell when selection is finished, so always wait for "Answer".
-            !multi && pending.fields.len() == 1
-        } else {
-            return;
-        };
-        if submit_now {
-            self.submit_elicitation(cx);
-        } else {
-            cx.notify();
-        }
-    }
-
-    /// Submit an Elicitation answer (active thread; returns Accept only when every field is answered).
-    pub(crate) fn submit_elicitation(&mut self, cx: &mut Context<Self>) {
-        self.submit_elicitation_at(self.active, cx);
-    }
-
-    /// Submit the answer to the question at `thread_index`. If any question is unanswered, do nothing and return false.
-    pub(crate) fn submit_elicitation_at(
-        &mut self,
-        thread_index: usize,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        let Some(thread) = self.threads.get_mut(thread_index) else {
-            return false;
-        };
-        let Some(answers) = thread
-            .pending_elicitation
-            .as_ref()
-            .and_then(PendingElicitation::answers)
-        else {
-            return false; // an unanswered question remains, so do not submit yet
-        };
-        if let Some(pending) = thread.pending_elicitation.take() {
-            pending.respond.unbounded_send(Some(answers)).ok();
-        }
-        self.sync_running_registry(cx);
-        cx.notify();
-        true
-    }
-
-    /// Free-text input changed (O17). Update the copy and redraw (the enabled state of "Answer" may change).
-    pub(crate) fn note_custom_answer(
-        &mut self,
-        thread_id: &str,
-        field_name: &str,
-        text: String,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(pending) = self
-            .thread_index_by_id(thread_id)
-            .and_then(|index| self.threads[index].pending_elicitation.as_mut())
-        else {
-            return;
-        };
-        if pending.custom_texts.get(field_name) != Some(&text) {
-            pending.custom_texts.insert(field_name.to_string(), text);
-            cx.notify();
-        }
-    }
-
-    /// Enter in a free-text field (O17): confirm that question. Once confirmed, the input disappears with the card, so
-    /// return focus to the composer (otherwise keys go nowhere).
-    pub(crate) fn submit_elicitation_from_input(
-        &mut self,
-        thread_id: &str,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(index) = self.thread_index_by_id(thread_id) else {
-            return;
-        };
-        if !self.submit_elicitation_at(index, cx) {
-            return;
-        }
-        let composer = self.composer.read(cx).focus_handle(cx);
-        if let Some(window) = cx.active_window() {
-            // Err = the window closed; there is nowhere to return focus.
-            window
-                .update(cx, |_, window, cx| window.focus(&composer, cx))
-                .ok();
-        }
-    }
-
-    /// Whether a free-text field on the active thread's question card has focus.
-    pub(crate) fn elicitation_input_focused(&self, window: &Window, cx: &App) -> bool {
-        self.threads
-            .get(self.active)
-            .and_then(|thread| thread.pending_elicitation.as_ref())
-            .is_some_and(|pending| {
-                pending
-                    .custom_inputs
-                    .values()
-                    .any(|input| input.read(cx).focus_handle(cx).contains_focused(window, cx))
-            })
-    }
-
-    /// When a card click resolves a question, return focus from its free-text field to the composer.
-    pub(crate) fn refocus_after_elicitation(
-        &self,
-        input_had_focus: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let resolved = self
-            .threads
-            .get(self.active)
-            .is_none_or(|thread| thread.pending_elicitation.is_none());
-        if input_had_focus && resolved {
-            self.focus_composer(window, cx);
-        }
-    }
-
-    /// Decline to answer an Elicitation. Collapse the card and return "no answer" to the agent.
-    pub(crate) fn decline_elicitation(&mut self, cx: &mut Context<Self>) {
-        if let Some(thread) = self.threads.get_mut(self.active) {
-            if let Some(pending) = thread.pending_elicitation.take() {
-                pending.respond.unbounded_send(None).ok();
-            }
-        }
-        self.sync_running_registry(cx);
-        cx.notify();
-    }
 }
 
 impl AgentPanel {
@@ -664,196 +409,6 @@ impl AgentPanel {
 }
 
 impl AgentPanel {
-    /// Card for a pending permission request (just above the composer): tool name, edit diff, allow/deny buttons.
-    /// It blocks the turn, so keep it always visible even while the transcript scrolls.
-    /// Show an Elicitation (question with choices) as a card above the composer: question text + each field's
-    /// choice buttons + free-text field (only for questions with Other, O17) + footer ("Answer", always "Don't answer").
-    /// A question with exactly one single-select field submits on selection, so no "Answer" button is shown
-    /// (it appears only when free text was typed; the typed text is sent along with the chosen option).
-    /// Questions with multi-select (toggle) always show the confirm button because we cannot tell when selection is finished.
-    /// Returns None if empty.
-    pub(crate) fn render_elicitation_card(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::AnyElement> {
-        let thread = self.threads.get(self.active)?;
-        let pending = thread.pending_elicitation.as_ref()?;
-        let theme = self.theme.clone();
-        let color = thread.color;
-        let message = pending.message.clone();
-        let fields = pending.fields.clone();
-        let selections = pending.selections.clone();
-        // Labels are needed when there are multiple fields or a field uses toggles.
-        let labelled = fields.len() > 1 || fields.iter().any(|field| field.multi);
-        // The confirm button also appears when free text was typed (an answer written without selecting is sent by pressing it, O17).
-        let wrote_custom = fields
-            .iter()
-            .any(|field| !pending.custom_text(&field.name).is_empty());
-        let needs_submit = labelled || wrote_custom;
-        let all_selected = pending.answers().is_some();
-
-        let mut card = div()
-            .id("elicitation-card")
-            .mx(px(12.))
-            .mb(px(8.))
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .rounded(px(9.))
-            .overflow_hidden()
-            .bg(theme.bg2)
-            .border_1()
-            .border_color(color.alpha(0.6))
-            .px(px(11.))
-            .py(px(9.))
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .text_color(theme.fg0)
-                    .child(message),
-            );
-
-        let mut option_id = 0usize;
-        for field in &fields {
-            let mut group = div().flex().flex_col().gap(px(4.));
-            if labelled {
-                group = group.child(
-                    div()
-                        .text_size(px(10.5))
-                        .text_color(theme.fg2)
-                        .child(SharedString::from(field.label.clone())),
-                );
-            }
-            let mut options_row = div().flex().flex_wrap().gap(px(6.));
-            for option in &field.options {
-                let selected = selections
-                    .get(&field.name)
-                    .is_some_and(|values| values.contains(&option.value));
-                let field_name = field.name.clone();
-                let value = option.value.clone();
-                option_id += 1;
-                options_row = options_row.child(
-                    div()
-                        .id(("elicit-option", option_id))
-                        .px(px(9.))
-                        .py(px(4.))
-                        .rounded(px(6.))
-                        .border_1()
-                        .border_color(if selected { color } else { theme.border })
-                        .bg(if selected { theme.bg3 } else { theme.bg1 })
-                        .text_size(px(11.5))
-                        .text_color(if selected { theme.fg0 } else { theme.fg1 })
-                        .cursor_pointer()
-                        .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-                        .child(SharedString::from(option.title.clone()))
-                        .on_mouse_down(
-                            gpui::MouseButton::Left,
-                            cx.listener(move |panel, _, window, cx| {
-                                cx.stop_propagation();
-                                let input_had_focus = panel.elicitation_input_focused(window, cx);
-                                panel.choose_elicitation_option(
-                                    field_name.clone(),
-                                    value.clone(),
-                                    cx,
-                                );
-                                panel.refocus_after_elicitation(input_had_focus, window, cx);
-                            }),
-                        ),
-                );
-            }
-            group = group.child(options_row);
-            // Free-text field (O17): write instead of selecting, or add to a selected option (append for multi-select).
-            if let Some(input) = pending.custom_inputs.get(&field.name) {
-                let blank = pending
-                    .custom_texts
-                    .get(&field.name)
-                    .is_none_or(|text| text.is_empty());
-                let written = !pending.custom_text(&field.name).is_empty();
-                let placeholder = if field.multi {
-                    i18n::t!("agent.elicitation_custom_multi")
-                } else {
-                    i18n::t!("agent.elicitation_custom_single")
-                };
-                group = group.child(
-                    div()
-                        .px(px(8.))
-                        .py(px(4.))
-                        .rounded(px(6.))
-                        .border_1()
-                        .border_color(if written { color } else { theme.border })
-                        .bg(theme.bg1)
-                        .text_size(px(11.5))
-                        .child(
-                            div()
-                                .relative()
-                                // Without an explicit height it collapses to one line and the text is invisible (same as the search field).
-                                .h(px(18.))
-                                .child(input.clone())
-                                .when(blank, |slot| {
-                                    slot.child(
-                                        div()
-                                            .absolute()
-                                            .top(px(0.))
-                                            .left(px(1.))
-                                            .text_color(theme.fg2)
-                                            .child(SharedString::from(placeholder)),
-                                    )
-                                }),
-                        ),
-                );
-            }
-            card = card.child(group);
-        }
-
-        let mut footer = div().flex().items_center().gap(px(8.));
-        if needs_submit {
-            footer = footer.child(
-                div()
-                    .id("elicitation-submit")
-                    .px(px(9.))
-                    .py(px(3.))
-                    .rounded(px(5.))
-                    .border_1()
-                    .border_color(if all_selected { color } else { theme.border })
-                    .text_size(px(11.))
-                    .text_color(if all_selected { theme.fg0 } else { theme.fg2 })
-                    .when(all_selected, |element| {
-                        element.cursor_pointer().hover(|style| style.bg(theme.bg3))
-                    })
-                    .child(SharedString::from(i18n::t!("agent.elicitation_submit")))
-                    .on_mouse_down(
-                        gpui::MouseButton::Left,
-                        cx.listener(|panel, _, window, cx| {
-                            cx.stop_propagation();
-                            let input_had_focus = panel.elicitation_input_focused(window, cx);
-                            panel.submit_elicitation(cx);
-                            panel.refocus_after_elicitation(input_had_focus, window, cx);
-                        }),
-                    ),
-            );
-        }
-        footer = footer.child(
-            div()
-                .id("elicitation-decline")
-                .text_size(px(11.))
-                .text_color(theme.fg2)
-                .cursor_pointer()
-                .hover(|style| style.text_color(theme.fg0))
-                .child(SharedString::from(i18n::t!("agent.elicitation_decline")))
-                .on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(|panel, _, window, cx| {
-                        cx.stop_propagation();
-                        let input_had_focus = panel.elicitation_input_focused(window, cx);
-                        panel.decline_elicitation(cx);
-                        panel.refocus_after_elicitation(input_had_focus, window, cx);
-                    }),
-                ),
-        );
-        card = card.child(footer);
-        Some(card.into_any_element())
-    }
-
     /// Session-disconnected mark (just above the composer): one sentence about what happened plus a "Resume" chip. Styled like a queued-prompt
     /// chip (text chip, 1px border, 10.5px). A one-line note during/just after resume (continued or not)
     /// is also shown faintly in the same place and cleared on the next turn start (2026-09-08).
@@ -872,6 +427,7 @@ impl AgentPanel {
                     .id("session-lost")
                     .mx(px(12.))
                     .mb(px(8.))
+                    .flex_none()
                     .flex()
                     .items_center()
                     .gap(px(6.))
@@ -968,6 +524,7 @@ impl AgentPanel {
                 .id("exit-card")
                 .mx(px(12.))
                 .mb(px(8.))
+                .flex_none()
                 .flex()
                 .flex_col()
                 .gap(px(6.))
@@ -1139,6 +696,7 @@ impl AgentPanel {
             .id("auth-card")
             .mx(px(12.))
             .mb(px(8.))
+            .flex_none()
             .flex()
             .flex_col()
             .gap(px(8.))
@@ -1252,6 +810,8 @@ impl AgentPanel {
         Some(card.into_any_element())
     }
 
+    /// Card for a pending permission request (just above the composer): tool name, edit diff, allow/deny buttons.
+    /// It blocks the turn, so keep it always visible even while the transcript scrolls.
     pub(crate) fn render_permission_card(
         &mut self,
         window: &mut Window,
@@ -1294,6 +854,9 @@ impl AgentPanel {
             .on_key_down(cx.listener(Self::on_permission_card_key_down))
             .mx(px(12.))
             .mb(px(8.))
+            // Never shrink: an overflow_hidden card shrank to a few lines in short Fleet panes and
+            // silently clipped its buttons (questions used to become unanswerable that way).
+            .flex_none()
             .flex()
             .flex_col()
             .gap(px(8.))
@@ -1368,7 +931,7 @@ impl AgentPanel {
 
         // Show the edit diff (if any) as a diff review.
         for diff in &pending.diffs {
-            card = card.child(render_diff(diff, &theme, ui::code_font(cx)));
+            card = card.child(render_diff(diff, &theme, ui::code_font(cx), true));
         }
 
         // Allow/Deny button row (choices advertised by ACP; respond by index). Only rendered options count.

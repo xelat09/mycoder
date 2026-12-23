@@ -3,7 +3,7 @@ use super::*;
 impl EditorView {
     /// Replace theme (live preview/switch in theme selector). The next drawing will use the new color scheme.
     pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
-        self.theme = theme.clone();
+        self.theme = theme;
         cx.notify();
     }
 
@@ -168,7 +168,7 @@ impl EditorView {
         let host = self.buffer.host().clone();
         cx.spawn(async move |editor, cx| {
             cx.background_executor()
-                .timer(std::time::Duration::from_millis(250))
+                .timer(Duration::from_millis(250))
                 .await;
             // Is it still the latest edit (if a subsequent edit has arrived, discard it = debounce).
             let latest = editor

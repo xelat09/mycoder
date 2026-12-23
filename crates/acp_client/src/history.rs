@@ -18,8 +18,8 @@
 //!   consecutive blocks of the same utterance are joined as paragraphs.
 
 use crate::{
-    initialize_request, map_tool_kind, subagent_parent, tool_completed, tool_diffs, tool_locations,
-    tool_output, with_handshake_timeout, with_timeout, AgentCommand, ToolCallInfo,
+    initialize_request, map_tool_kind, subagent_parent, tool_call_info, tool_completed, tool_diffs,
+    tool_locations, tool_output, with_handshake_timeout, with_timeout, AgentCommand, ToolCallInfo,
 };
 use acp::v1::schema as v1;
 use agent_client_protocol as acp;
@@ -295,16 +295,7 @@ impl ReplayLog {
             v1::SessionUpdate::ToolCall(tool_call) => {
                 // Keep subagent tools too (with the parent correlation id; the UI folds them under the parent, as in live use).
                 self.open_text = None;
-                self.push_item(ReplayItem::Tool(ToolCallInfo {
-                    id: tool_call.tool_call_id.0.to_string(),
-                    title: Some(tool_call.title),
-                    kind: Some(map_tool_kind(tool_call.kind)),
-                    locations: tool_locations(&tool_call.locations),
-                    diffs: tool_diffs(&tool_call.content),
-                    output: tool_output(&tool_call.content),
-                    completed: tool_completed(tool_call.status),
-                    parent: subagent_parent(tool_call.meta.as_ref()),
-                }));
+                self.push_item(ReplayItem::Tool(tool_call_info(tool_call)));
             }
             v1::SessionUpdate::ToolCallUpdate(update) => {
                 let id = update.tool_call_id.0.to_string();

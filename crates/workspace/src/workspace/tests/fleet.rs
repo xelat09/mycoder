@@ -265,3 +265,41 @@ fn fleet_panes_keep_their_threads(cx: &mut gpui::TestAppContext) {
     });
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// An answer entry point ("Answer" on a Task header / "Open to answer" on an Attention card) gives
+/// the pane maximum room: the stage drops to one column and the bottom dock collapses, so a
+/// waiting question fits instead of needing a scroll. Both restore with one click.
+#[gpui::test]
+fn answering_a_question_gives_the_pane_room(cx: &mut gpui::TestAppContext) {
+    let root = std::env::temp_dir().join(format!(
+        "mycoder_answer_room_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&root).unwrap();
+    let settings_path = root.join("settings.json");
+    std::fs::write(&settings_path, r#"{"agent_prewarm":false}"#).unwrap();
+    cx.update(|cx| settings::init(Some(settings_path), None, cx));
+    let (workspace, cx) =
+        cx.add_window_view(|_, cx| Workspace::new(vec![root.clone()], Theme::dark(), None, cx));
+    workspace.update(cx, |workspace, cx| {
+        workspace.chrome.stage_columns = 3;
+        workspace.chrome.bottom_height = crate::workspace::BOTTOM_DOCK_HEIGHT;
+        workspace.give_answer_room(cx);
+        assert_eq!(
+            workspace.chrome.stage_columns, 1,
+            "one column while answering"
+        );
+        assert!(
+            workspace.chrome.bottom_height <= crate::workspace::BOTTOM_DOCK_MIN,
+            "the dock collapses while answering"
+        );
+        // Idempotent: pressing Answer again does not shuffle the layout further.
+        workspace.give_answer_room(cx);
+        assert_eq!(workspace.chrome.stage_columns, 1);
+    });
+    let _ = std::fs::remove_dir_all(root);
+}

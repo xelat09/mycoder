@@ -40,20 +40,20 @@ pub fn read(host: &dyn Host, dir: &Path) -> Result<WorkingSnapshot> {
     read_at(host, &root, Untracked::All)
 }
 
+fn status_args(untracked: Untracked) -> [&'static str; 6] {
+    [
+        "--no-optional-locks",
+        "status",
+        "--porcelain=v2",
+        "--branch",
+        untracked.flag(),
+        "-z",
+    ]
+}
+
 /// Read the snapshot inside an already-resolved repository root.
 pub fn read_at(host: &dyn Host, root: &Path, untracked: Untracked) -> Result<WorkingSnapshot> {
-    let output = run(
-        host,
-        root,
-        &[
-            "--no-optional-locks",
-            "status",
-            "--porcelain=v2",
-            "--branch",
-            untracked.flag(),
-            "-z",
-        ],
-    )?;
+    let output = run(host, root, &status_args(untracked))?;
     command::ensure_success(&output, "git status failed")?;
     Ok(parse(&output.stdout, root))
 }
@@ -65,20 +65,7 @@ pub fn read_at_cancellable(
     untracked: Untracked,
     cancel: &AtomicBool,
 ) -> Result<Option<WorkingSnapshot>> {
-    let Some(output) = run_cancellable(
-        host,
-        root,
-        &[
-            "--no-optional-locks",
-            "status",
-            "--porcelain=v2",
-            "--branch",
-            untracked.flag(),
-            "-z",
-        ],
-        cancel,
-    )?
-    else {
+    let Some(output) = run_cancellable(host, root, &status_args(untracked), cancel)? else {
         return Ok(None);
     };
     command::ensure_success(&output, "git status failed")?;
@@ -91,7 +78,8 @@ pub fn repository_root(host: &dyn Host, dir: &Path) -> Option<PathBuf> {
     if !output.success() {
         return None;
     }
-    let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let path = command::stdout_text(&output);
+    let path = path.trim();
     (!path.is_empty()).then(|| PathBuf::from(path))
 }
 
@@ -249,6 +237,7 @@ fn path_from_bytes(bytes: &[u8]) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::git_ok;
 
     fn parse_str(text: &str) -> WorkingSnapshot {
         parse(text.as_bytes(), Path::new("/repo"))
@@ -334,28 +323,12 @@ mod tests {
     fn reads_a_real_repository() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let git = |args: &[&str]| {
-            std::process::Command::new("git")
-                .current_dir(root)
-                .args(args)
-                .env("GIT_AUTHOR_NAME", "t")
-                .env("GIT_AUTHOR_EMAIL", "t@example.com")
-                .env("GIT_COMMITTER_NAME", "t")
-                .env("GIT_COMMITTER_EMAIL", "t@example.com")
-                .output()
-        };
-        if !git(&["init", "-q"])
-            .map(|out| out.status.success())
-            .unwrap_or(false)
-        {
+        if !git_ok(root, &["init", "-q"]) {
             return; // no git in this environment
         }
         std::fs::write(root.join("a.txt"), "one\n").unwrap();
-        assert!(git(&["add", "-A"]).unwrap().status.success());
-        assert!(git(&["commit", "-q", "-m", "init"])
-            .unwrap()
-            .status
-            .success());
+        assert!(git_ok(root, &["add", "-A"]));
+        assert!(git_ok(root, &["commit", "-q", "-m", "init"]));
         std::fs::write(root.join("a.txt"), "two\n").unwrap();
         std::fs::write(root.join("new.txt"), "new\n").unwrap();
 

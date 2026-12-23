@@ -14,9 +14,22 @@ pub fn git_status(dir: &Path) -> Vec<(PathBuf, StatusKind)> {
 }
 
 pub fn git_status_on(host: &dyn Host, dir: &Path) -> Vec<(PathBuf, StatusKind)> {
-    let Some(repo) = git_repo_root_on(host, dir) else {
+    let Some((repo, stdout)) = status_output_on(host, dir) else {
         return Vec::new();
     };
+    stdout
+        .split('\0')
+        .filter_map(|entry| {
+            let (index, worktree, path) = status_entry(entry)?;
+            Some((repo.join(path), classify_status(index, worktree)))
+        })
+        .collect()
+}
+
+/// Repo root and raw `git status --porcelain=v1 -z` output for `dir`. `None` outside a repo or when
+/// git fails (callers show no colors = the safe side).
+fn status_output_on(host: &dyn Host, dir: &Path) -> Option<(PathBuf, String)> {
+    let repo = git_repo_root_on(host, dir)?;
     let output = run_git(
         host,
         &repo,
@@ -28,28 +41,26 @@ pub fn git_status_on(host: &dyn Host, dir: &Path) -> Vec<(PathBuf, StatusKind)> 
             "--no-renames",
             "-z",
         ],
-    );
-    let Ok(output) = output else {
-        return Vec::new();
-    };
-    if !output.success() {
-        return Vec::new();
+    )
+    .ok()?;
+    output
+        .success()
+        .then(|| (repo, String::from_utf8_lossy(&output.stdout).into_owned()))
+}
+
+/// Index / worktree letters and path of one `--porcelain=v1 -z` entry. `None` for a malformed entry
+/// or an untracked directory (its files are listed individually).
+fn status_entry(entry: &str) -> Option<(u8, u8, &str)> {
+    // Layout: XY + ' ' + path (`-z` doesn't quote paths).
+    let bytes = entry.as_bytes();
+    if bytes.len() < 4 || bytes[2] != b' ' {
+        return None;
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut entries = Vec::new();
-    for entry in stdout.split('\0') {
-        // Layout: XY + ' ' + path (`-z` doesn't quote paths).
-        if entry.len() < 4 || &entry[2..3] != " " {
-            continue;
-        }
-        let path = &entry[3..];
-        if path.ends_with('/') {
-            continue; // untracked directory (its files are picked up individually)
-        }
-        let bytes = entry.as_bytes();
-        entries.push((repo.join(path), classify_status(bytes[0], bytes[1])));
+    let path = &entry[3..];
+    if path.ends_with('/') {
+        return None;
     }
-    entries
+    Some((bytes[0], bytes[1], path))
 }
 
 /// Fold porcelain XY (X=index, Y=worktree) into five categories. Order matters:
@@ -198,50 +209,25 @@ pub(crate) fn parse_name_status(text: &str) -> Vec<(StatusKind, String)> {
 }
 
 pub fn git_changes_on(host: &dyn Host, dir: &Path) -> Vec<WorkingChange> {
-    let Some(repo) = git_repo_root_on(host, dir) else {
+    let Some((repo, stdout)) = status_output_on(host, dir) else {
         return Vec::new();
     };
-    let output = run_git(
-        host,
-        &repo,
-        [
-            "--no-optional-locks",
-            "status",
-            "--porcelain=v1",
-            "--untracked-files=all",
-            "--no-renames",
-            "-z",
-        ],
-    );
-    let Ok(output) = output else {
-        return Vec::new();
-    };
-    if !output.success() {
-        return Vec::new();
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut changes = Vec::new();
-    for entry in stdout.split('\0') {
-        if entry.len() < 4 || &entry[2..3] != " " {
-            continue;
-        }
-        let path = &entry[3..];
-        if path.ends_with('/') {
-            continue; // untracked directory (its files are picked up individually)
-        }
-        let bytes = entry.as_bytes();
-        let staged = index_status(bytes[0]);
-        let unstaged = worktree_status(bytes[1]);
-        if staged.is_none() && unstaged.is_none() {
-            continue;
-        }
-        changes.push(WorkingChange {
-            path: repo.join(path),
-            staged,
-            unstaged,
-        });
-    }
-    changes
+    stdout
+        .split('\0')
+        .filter_map(|entry| {
+            let (index, worktree, path) = status_entry(entry)?;
+            let staged = index_status(index);
+            let unstaged = worktree_status(worktree);
+            if staged.is_none() && unstaged.is_none() {
+                return None;
+            }
+            Some(WorkingChange {
+                path: repo.join(path),
+                staged,
+                unstaged,
+            })
+        })
+        .collect()
 }
 
 /// Map one index-side character to `StatusKind` (' ' and '?' mean "no index change" → `None`).

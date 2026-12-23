@@ -83,10 +83,7 @@ pub fn open_pr_web(dir: &Path) -> Result<()> {
 
 pub fn open_pr_web_on(host: &dyn Host, dir: &Path) -> Result<()> {
     // First the current branch's PR; if none, the repo top page.
-    if run_gh(host, dir, ["pr", "view", "--web"])
-        .map(|output| output.success())
-        .unwrap_or(false)
-    {
+    if run_gh(host, dir, ["pr", "view", "--web"]).is_ok_and(|output| output.success()) {
         return Ok(());
     }
     let output = run_gh(host, dir, ["repo", "view", "--web"])

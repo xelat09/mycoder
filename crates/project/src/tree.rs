@@ -4,6 +4,8 @@ use anyhow::{Context as _, Result};
 use host::{Host, LocalHost};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use std::cell::RefCell;
+use std::cmp::Ordering;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -264,7 +266,7 @@ fn sort_entries(entries: &mut [Entry]) {
 /// Natural ordering of names (D16). Digit runs are compared numerically (`file2` < `file10`, `9` < `99` < `100`),
 /// letters are compared case-insensitively. Equal numbers are ordered by fewer leading zeros, with the original spelling as
 /// the final tie-break (a total order so the order doesn't shift on every reload).
-pub fn natural_name_cmp(left: &str, right: &str) -> std::cmp::Ordering {
+pub fn natural_name_cmp(left: &str, right: &str) -> Ordering {
     let (mut left_rest, mut right_rest) = (left, right);
     while let (Some(left_char), Some(right_char)) =
         (left_rest.chars().next(), right_rest.chars().next())
@@ -301,7 +303,7 @@ fn digit_run_end(text: &str) -> usize {
 }
 
 /// Compare two digit runs as numbers (no digit limit = works even beyond u64).
-fn compare_digit_runs(left: &str, right: &str) -> std::cmp::Ordering {
+fn compare_digit_runs(left: &str, right: &str) -> Ordering {
     let left_digits = left.trim_start_matches('0');
     let right_digits = right.trim_start_matches('0');
     left_digits
@@ -312,7 +314,7 @@ fn compare_digit_runs(left: &str, right: &str) -> std::cmp::Ordering {
 }
 
 /// Directory → list of immediate children. The cache shape the explorer renders from.
-pub type DirListings = std::collections::HashMap<PathBuf, Vec<Entry>>;
+pub type DirListings = HashMap<PathBuf, Vec<Entry>>;
 
 /// Enumerate multiple directories at once (for rebuilding the explorer tree; intended for background threads).
 ///
@@ -374,11 +376,11 @@ pub fn all_files_on(host: &dyn Host, root: &Path, limit: usize) -> Vec<(PathBuf,
 /// Don't follow `.git` or symlinks (avoid cycles). Local only.
 pub fn ignored_files_local(
     root: &Path,
-    listed: &std::collections::HashSet<PathBuf>,
+    listed: &HashSet<PathBuf>,
     limit: usize,
 ) -> Vec<(PathBuf, String)> {
     let mut found = Vec::new();
-    let mut queue = std::collections::VecDeque::from([root.to_path_buf()]);
+    let mut queue = VecDeque::from([root.to_path_buf()]);
     while let Some(directory) = queue.pop_front() {
         let Ok(entries) = std::fs::read_dir(&directory) else {
             continue; // skip unreadable folders (permissions, etc.)

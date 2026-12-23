@@ -24,20 +24,12 @@ fn write(path: &Path, contents: &str) {
 
 /// Runs a search to completion and returns the batches in arrival order plus the summary.
 fn collect(root: &Path, spec: ProjectSearchSpec) -> (Vec<super::FileMatch>, SearchSummary) {
-    collect_with_cancel(root, spec, Arc::new(AtomicBool::new(false)))
-}
-
-fn collect_with_cancel(
-    root: &Path,
-    spec: ProjectSearchSpec,
-    cancel: Arc<AtomicBool>,
-) -> (Vec<super::FileMatch>, SearchSummary) {
     let (tx, rx) = std::sync::mpsc::channel();
     search_project(
         LocalHost::shared(),
         root.to_path_buf(),
         spec,
-        cancel,
+        Arc::new(AtomicBool::new(false)),
         move |update| tx.send(update).is_ok(),
     )
     .expect("the search runs");

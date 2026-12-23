@@ -27,3 +27,29 @@ pub use types::{
     BlameLine, BranchEntry, BranchState, CommitDetail, CommitFile, GraphCommit, RebaseCommit,
     StashEntry, StatusKind, TagEntry, WorkingChange, WorkingSnapshot, WorktreeEntry,
 };
+
+/// Helpers shared by the unit tests of this crate.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::path::Path;
+    use std::process::Output;
+
+    /// Run `git` in `root` with a fixed identity so commits work on any machine.
+    /// `None` when git is not installed.
+    pub(crate) fn git(root: &Path, args: &[&str]) -> Option<Output> {
+        std::process::Command::new("git")
+            .current_dir(root)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
+            .output()
+            .ok()
+    }
+
+    /// True when git ran the command and it succeeded.
+    pub(crate) fn git_ok(root: &Path, args: &[&str]) -> bool {
+        git(root, args).is_some_and(|output| output.status.success())
+    }
+}

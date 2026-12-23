@@ -124,8 +124,8 @@ impl SettingsView {
 
     /// Enable / disable an agent (O16). Re-enabling also re-verifies its login (it wasn't checked
     /// while disabled). **Any or all agents can be disabled** — the default agent is re-chosen from
-    /// the enabled ones ([`resolve_default_agent`]), and a disabled Captain is dismissed.
-    /// （[`releases_captain`]）。
+    /// the enabled ones ([`resolve_default_agent`]), and a disabled Captain is dismissed
+    /// ([`releases_captain`]).
     pub(crate) fn toggle_agent_enabled(&mut self, agent_id: &str, cx: &mut Context<Self>) {
         let settings = get(cx);
         let next = toggled_enabled_agents(&settings.enabled_agents, agent_id);

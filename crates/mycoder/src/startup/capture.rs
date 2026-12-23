@@ -11,7 +11,8 @@ use workspace::Workspace;
 /// Used to capture material for GIFs of ACP streaming or mascot animation.
 #[cfg(feature = "screenshot")]
 pub(super) fn maybe_capture_screenshot(window: gpui::WindowHandle<Workspace>, cx: &mut App) {
-    use std::time::Duration;
+    use std::path::Path;
+    use std::time::{Duration, Instant};
     let Ok(screenshot_path) = std::env::var("MYCODER_SCREENSHOT") else {
         return;
     };
@@ -33,7 +34,7 @@ pub(super) fn maybe_capture_screenshot(window: gpui::WindowHandle<Workspace>, cx
         cx.background_executor()
             .timer(Duration::from_millis(delay_ms))
             .await;
-        let capture_started = std::time::Instant::now();
+        let capture_started = Instant::now();
         for frame in 0..frames {
             if frame > 0 {
                 cx.background_executor()
@@ -44,12 +45,12 @@ pub(super) fn maybe_capture_screenshot(window: gpui::WindowHandle<Workspace>, cx
             let frame_path = if frames == 1 {
                 screenshot_path.clone()
             } else {
-                let path = std::path::Path::new(&screenshot_path);
+                let path = Path::new(&screenshot_path);
                 let stem = path
                     .file_stem()
                     .and_then(|stem| stem.to_str())
                     .unwrap_or("shot");
-                let parent = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+                let parent = path.parent().unwrap_or_else(|| Path::new("."));
                 parent
                     .join(format!("{stem}-{frame:03}.png"))
                     .to_string_lossy()

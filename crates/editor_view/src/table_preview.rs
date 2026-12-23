@@ -1,9 +1,11 @@
 //! View CSV/TSV as a table (O29) — ⌘⇧V toggles body ⇄ table (same as Markdown's formatted preview).
 //!
-//! How to read is RFC 4180 (separator/line break in the field enclosed by `"` \u{3067}\u{56f2}\u{3093}\u{3060}\u{6b04}\u{306e}\u{4e2d}\u{306e}\u{533a}\u{5207}\u{308a}\u{30fb}\u{6539}\u{884c}\u{30fb}`""` = one `"`). TSV is also read using the same rules.
-//! Just read the table (edit in the main text). Lines are drawn using a virtual list, so even large files are not condensed, but reading them is
-//! Up to the first [`MAX_ROWS`] lines (any more will print "Only the first N lines"). Column width is determined by the number of characters from the first row,
-//! Cut long columns. No color is used (heading rows are bold, bottom lines, and line numbers are fg2).
+//! Reading follows RFC 4180: a separator, line break or `""` inside a `"`-quoted field belongs to
+//! the field (`""` = one `"`). TSV uses the same rules.
+//! The table is read-only (edit in the main text). Rows are drawn with a virtual list so large
+//! files stay cheap, but at most the first [`MAX_ROWS`] rows are read (the rest is announced as
+//! "Only the first N lines"). Column width comes from the first rows and is capped for long
+//! columns. No color is used: the header row is bold, borders and line numbers are fg2.
 
 use gpui::{
     div, prelude::*, px, uniform_list, AnyElement, FontWeight, SharedString,
@@ -73,7 +75,8 @@ pub(crate) fn parse_delimited(text: &str, delimiter: char, max_rows: usize) -> P
     let mut row: Vec<String> = Vec::new();
     let mut field = String::new();
     let mut in_quotes = false;
-    // The current column started with `"` \u{3067}\u{59cb}\u{307e}\u{3063}\u{305f}\u{ff08}\u{9589}\u{3058}\u{305f}\u{5f8c}\u{306e} `"` after closing for a new box; don't leave a column containing only `""` blank).
+    // The current column started with `"`: the closing `"` does not open a new field, and a
+    // column containing only `""` still counts as quoted rather than blank.
     let mut quoted = false;
     let mut chars = text.chars().peekable();
     while let Some(character) = chars.next() {

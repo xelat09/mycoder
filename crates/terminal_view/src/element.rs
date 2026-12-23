@@ -19,7 +19,7 @@ use gpui::{
     LayoutId, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, SharedString,
     StrikethroughStyle, Style, TextRun, UnderlineStyle, Window,
 };
-use theme_core::Theme;
+use theme_core::{editor_selection, Theme};
 
 use crate::{
     ansi_to_hsla, background_hsla, is_default_background, term_probe, GridFrame, RenderCell,
@@ -330,10 +330,12 @@ impl Element for TerminalElement {
 
         // (1) Rectangles for cells with non-default backgrounds.
         for cell in &prepaint.cells {
-            let (mut foreground, mut background) = (cell.fg, cell.bg);
-            if cell.flags.contains(Flags::INVERSE) {
-                std::mem::swap(&mut foreground, &mut background);
-            }
+            // Inverse (`\e[7m`) paints the foreground color as the background.
+            let background = if cell.flags.contains(Flags::INVERSE) {
+                cell.fg
+            } else {
+                cell.bg
+            };
             if !is_default_background(background) {
                 window.paint_quad(fill(
                     Bounds::new(cell_origin(cell.point), size(cell_width, line_height)),
@@ -377,7 +379,7 @@ impl Element for TerminalElement {
             paint_match(found, theme.warn.alpha(0.16), window);
         }
         if let Some(found) = &prepaint.current_match {
-            paint_match(found, theme_core::editor_selection(), window);
+            paint_match(found, editor_selection(), window);
         }
 
         // (3) Selection (same color as the editor's selection). Painted after backgrounds so it is visible over colored ones.
@@ -386,7 +388,7 @@ impl Element for TerminalElement {
                 if range.contains(cell.point) {
                     window.paint_quad(fill(
                         Bounds::new(cell_origin(cell.point), size(cell_width, line_height)),
-                        theme_core::editor_selection(),
+                        editor_selection(),
                     ));
                 }
             }

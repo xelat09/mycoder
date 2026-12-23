@@ -428,6 +428,7 @@ impl Workspace {
                         let Some(record) = by_id.get(&event.task_id) else {
                             continue;
                         };
+                        // A malformed payload still yields a news row: digest and phase fall back.
                         let payload: serde_json::Value =
                             serde_json::from_str(&event.payload).unwrap_or_default();
                         let digest = payload
@@ -626,7 +627,7 @@ impl Workspace {
             let (host, root, restored) = source.into_parts_with_trust();
             // Restoration is a "reunion", so do not re-verify identity.
             let opened_source = if restored {
-                Ok(Worktree::trusted(host, root.clone()))
+                Ok(Worktree::trusted(host, root))
             } else {
                 Worktree::with_host(host, &root)
             };

@@ -1127,9 +1127,22 @@ fn transcript_hit_test_skips_unpainted_regions(cx: &mut gpui::TestAppContext) {
             "top and bottom were rounded into the same region: {points:?}"
         );
         // Copy also joins in screen order (top → bottom); registration order would join backwards.
+        // The span is defined by the **registered** regions: how far back the measure pass of the
+        // last frame reached is a list detail, so the ends are read from the registry, not assumed
+        // to be entry 0.
         let regions = panel.transcript_regions.borrow();
         let first = regions.iter().map(|region| region.id).min().unwrap();
         let last = regions.iter().map(|region| region.id).max().unwrap();
+        let first_text = regions
+            .iter()
+            .find(|region| region.id == first)
+            .map(|region| region.text.to_string())
+            .unwrap();
+        let last_text = regions
+            .iter()
+            .find(|region| region.id == last)
+            .map(|region| region.text.to_string())
+            .unwrap();
         let last_len = regions
             .iter()
             .find(|region| region.id == last)
@@ -1150,8 +1163,12 @@ fn transcript_hit_test_skips_unpainted_regions(cx: &mut gpui::TestAppContext) {
         let copied = panel
             .transcript_selected_text()
             .expect("copy of full selection");
-        let zero = copied.find("body line 0").expect("first entry is included");
-        let one = copied.find("body line 1").expect("next entry is included");
+        let zero = copied
+            .find(first_text.trim())
+            .expect("first region is included");
+        let one = copied
+            .find(last_text.trim())
+            .expect("last region is included");
         assert!(zero < one, "not joined in screen order:\n{copied}");
     });
     let _ = std::fs::remove_file(settings_path);
@@ -2303,373 +2320,6 @@ fn switching_to_bypass_flushes_pending_permission(cx: &mut gpui::TestAppContext)
         respond_rx.try_recv().ok(),
         Some(1),
         "respond with the Allow index"
-    );
-    let _ = std::fs::remove_file(settings_path);
-}
-
-fn elicitation_choice(value: &str) -> acp_client::ElicitationChoice {
-    acp_client::ElicitationChoice {
-        value: value.to_string(),
-        title: value.to_string(),
-        description: None,
-    }
-}
-
-/// One single-select question (`custom` = name of the Other field).
-fn single_question(name: &str, options: &[&str], custom: Option<&str>) -> ElicitationField {
-    ElicitationField {
-        name: name.to_string(),
-        label: name.to_string(),
-        options: options
-            .iter()
-            .map(|option| elicitation_choice(option))
-            .collect(),
-        multi: false,
-        custom_answer: custom.map(str::to_string),
-    }
-}
-
-/// A question as delivered to the thread at `index` (built like the real thing, with free-text subscriptions).
-fn test_question(
-    panel: &AgentPanel,
-    index: usize,
-    message: &str,
-    fields: Vec<ElicitationField>,
-    respond: mpsc::UnboundedSender<Option<Vec<(String, Vec<String>)>>>,
-    cx: &mut Context<AgentPanel>,
-) -> PendingElicitation {
-    let thread = &panel.threads[index];
-    PendingElicitation::new(
-        &thread.id,
-        message.to_string(),
-        fields,
-        respond,
-        &panel.theme,
-        thread.color,
-        cx,
-    )
-}
-
-/// Subagent steps (O17): collapse under the parent Task. Steps without a parent stay as normal steps;
-/// steps whose parent becomes known on an update also move under it. ⌘F matching a collapsed step opens the parent and moves to its row.
-#[gpui::test]
-fn subagent_steps_fold_under_their_parent(cx: &mut gpui::TestAppContext) {
-    let settings_path = init_test_settings(cx, "subagent_steps");
-    let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new(Theme::dark(), cx));
-    let tool = |id: &str, title: &str, parent: Option<&str>| ToolCallInfo {
-        id: id.to_string(),
-        title: (!title.is_empty()).then(|| title.to_string()),
-        kind: None,
-        locations: Vec::new(),
-        diffs: Vec::new(),
-        output: None,
-        completed: None,
-        parent: parent.map(str::to_string),
-    };
-    let base = panel.update(cx, |panel, cx| {
-        let active = panel.active;
-        let base = panel.threads[active].entries.len();
-        for event in [
-            AgentEvent::ToolStarted(tool("task", "Task investigate", None)),
-            AgentEvent::ToolStarted(tool("read", "Read src/lib.rs", Some("task"))),
-            AgentEvent::ToolStarted(tool("main", "Edit main.rs", None)),
-            AgentEvent::ToolStarted(tool("grep", "Grep needle", Some("task"))),
-            AgentEvent::ToolStarted(tool("orphan", "Read orphan.rs", Some("gone"))),
-            AgentEvent::ToolStarted(tool("late", "Bash ls", None)),
-            AgentEvent::ToolUpdated(tool("late", "", Some("task"))),
-        ] {
-            panel.on_event(active, event, cx);
-        }
-        let entries = &panel.threads[active].entries;
-        let parents: Vec<Option<&str>> = entries[base..]
-            .iter()
-            .map(|entry| match entry {
-                Entry::Step { parent, .. } => parent.as_deref(),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            parents,
-            [None, Some("task"), None, Some("task"), None, Some("task")],
-            "a step with no parent (gone) stays normal; a parent learned on update is attached"
-        );
-        assert_eq!(
-            subagent_step_indices(entries, base, "task"),
-            vec![base + 1, base + 3, base + 5]
-        );
-        let color = panel.active_color();
-        assert!(panel
-            .render_subagent_steps(base, &"task".into(), color, cx)
-            .is_some());
-        assert!(
-            panel
-                .render_subagent_steps(base + 2, &"main".into(), color, cx)
-                .is_none(),
-            "do not show for a step with no children"
-        );
-        assert!(!panel.is_subagent_expanded(base), "collapsed by default");
-        base
-    });
-    panel.update_in(cx, |panel, window, cx| {
-        panel.debug_find_in_transcript("needle", window, cx);
-        panel.step_transcript_match(1, cx);
-        assert!(
-            panel.is_subagent_expanded(base),
-            "matching a collapsed step opens the parent"
-        );
-        assert_eq!(
-            panel.reveal_subagent_step(base + 3),
-            base,
-            "the drawn row is the parent"
-        );
-        assert_eq!(panel.reveal_subagent_step(base + 2), base + 2);
-    });
-    let _ = std::fs::remove_file(settings_path);
-}
-
-/// New thread with a chosen agent (B28): the new tab opens with that agent (if it is the default,
-/// do not swap it). Disable prewarm so a real agent is not launched.
-#[gpui::test]
-fn a_new_thread_can_start_on_a_chosen_agent(cx: &mut gpui::TestAppContext) {
-    let path = std::env::temp_dir().join(format!(
-        "mycoder_agent_thread_with_{}_{}.json",
-        std::process::id(),
-        now_unix_ms()
-    ));
-    std::fs::write(&path, r#"{"agent_prewarm":false}"#).unwrap();
-    cx.update(|cx| settings::init(Some(path.clone()), None, cx));
-    let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new(Theme::dark(), cx));
-    panel.update(cx, |panel, cx| {
-        let before = panel.threads.len();
-        panel.new_thread_with_agent("Codex", cx);
-        assert_eq!(panel.threads.len(), before + 1, "new tab");
-        assert_eq!(panel.threads[panel.active].agent.as_ref(), "Codex");
-        let default_agent = panel.threads[panel.active].agent.clone();
-        panel.new_thread_with_agent(default_agent.as_ref(), cx);
-        assert_eq!(panel.threads.len(), before + 2);
-        assert_eq!(panel.threads[panel.active].agent, default_agent);
-    });
-    let _ = std::fs::remove_file(path);
-}
-
-/// Free text on a question card (O17): typed text is returned under the Other field's name, along with the selection if both exist.
-/// An answer written without selecting is confirmed with Enter and focus returns to the composer (the input disappears with the card).
-/// Whitespace-only input does not count as written.
-#[gpui::test]
-fn question_cards_take_a_written_answer(cx: &mut gpui::TestAppContext) {
-    let settings_path = init_test_settings(cx, "elicit_custom");
-    let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new(Theme::dark(), cx));
-    cx.update(|window, _cx| window.activate_window());
-    let (respond, mut answers) = mpsc::unbounded::<Option<Vec<(String, Vec<String>)>>>();
-    let ask = |fields: Vec<ElicitationField>,
-               respond: mpsc::UnboundedSender<Option<Vec<(String, Vec<String>)>>>,
-               cx: &mut gpui::VisualTestContext| {
-        panel.update(cx, |panel, cx| {
-            let index = panel.active;
-            let pending = test_question(panel, index, "What should we do?", fields, respond, cx);
-            panel.threads[index].pending_elicitation = Some(pending);
-        });
-    };
-    let input = |field: &str, cx: &mut gpui::VisualTestContext| {
-        panel.read_with(cx, |panel, _| {
-            panel.threads[panel.active]
-                .pending_elicitation
-                .as_ref()
-                .and_then(|pending| pending.custom_inputs.get(field).cloned())
-                .expect("a question with an Other field has an input")
-        })
-    };
-    let write = |field: &str, text: &str, cx: &mut gpui::VisualTestContext| {
-        let editor = input(field, cx);
-        editor.update(cx, |editor, cx| editor.set_plain_text(text, cx));
-        cx.run_until_parked();
-    };
-
-    // ① Write without selecting, then Enter = the typed text is the answer.
-    ask(
-        vec![single_question(
-            "question_0",
-            &["A", "B"],
-            Some("question_0_custom"),
-        )],
-        respond.clone(),
-        cx,
-    );
-    let editor = input("question_0", cx);
-    cx.update(|window, cx| {
-        let handle = editor.read(cx).focus_handle(cx);
-        window.focus(&handle, cx);
-    });
-    write("question_0", "   ", cx);
-    panel.update(cx, |panel, cx| {
-        assert!(
-            !panel.submit_elicitation_at(panel.active, cx),
-            "whitespace alone does not count as an answer"
-        );
-    });
-    write("question_0", "  Go with C ", cx);
-    editor.update(cx, |_, cx| cx.emit(ComposerEvent::Submit));
-    cx.run_until_parked();
-    assert_eq!(
-        answers.try_recv().ok().flatten(),
-        Some(vec![(
-            "question_0_custom".to_string(),
-            vec!["Go with C".to_string()]
-        )])
-    );
-    panel.update_in(cx, |panel, window, cx| {
-        assert!(panel.threads[panel.active].pending_elicitation.is_none());
-        assert!(
-            panel.composer.read(cx).focus_handle(cx).is_focused(window),
-            "return to composer on confirm"
-        );
-    });
-
-    // ② Type then press an option = the option is the answer and the typed text is appended (confirmation on press as before).
-    ask(
-        vec![single_question(
-            "question_0",
-            &["A", "B"],
-            Some("question_0_custom"),
-        )],
-        respond.clone(),
-        cx,
-    );
-    write("question_0", "urgently", cx);
-    panel.update(cx, |panel, cx| {
-        panel.choose_elicitation_option("question_0".into(), "B".into(), cx);
-    });
-    assert_eq!(
-        answers.try_recv().ok().flatten(),
-        Some(vec![
-            ("question_0".to_string(), vec!["B".to_string()]),
-            (
-                "question_0_custom".to_string(),
-                vec!["urgently".to_string()]
-            ),
-        ])
-    );
-
-    // ③ Two questions: selecting one and writing the other still completes the answers.
-    ask(
-        vec![
-            single_question("question_0", &["A", "B"], Some("question_0_custom")),
-            single_question("question_1", &["X", "Y"], Some("question_1_custom")),
-        ],
-        respond,
-        cx,
-    );
-    panel.update(cx, |panel, cx| {
-        panel.choose_elicitation_option("question_0".into(), "A".into(), cx);
-        assert!(
-            !panel.submit_elicitation_at(panel.active, cx),
-            "the second is not answered yet"
-        );
-    });
-    write("question_1", "I want Z", cx);
-    panel.update(cx, |panel, cx| {
-        assert!(panel.submit_elicitation_at(panel.active, cx));
-    });
-    assert_eq!(
-        answers.try_recv().ok().flatten(),
-        Some(vec![
-            ("question_0".to_string(), vec!["A".to_string()]),
-            (
-                "question_1_custom".to_string(),
-                vec!["I want Z".to_string()]
-            ),
-        ])
-    );
-    let _ = std::fs::remove_file(settings_path);
-}
-
-/// A multi-select question **toggles on each press**, and submission happens only via "Answer".
-/// Using the single-select "send on press" behavior would finalize the answer on the first selection.
-#[gpui::test]
-fn multi_select_question_toggles_and_waits_for_submit(cx: &mut gpui::TestAppContext) {
-    let settings_path = init_test_settings(cx, "elicit_multi");
-    let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new(Theme::dark(), cx));
-    let (respond, mut answers) = mpsc::unbounded::<Option<Vec<(String, Vec<String>)>>>();
-    panel.update(cx, |panel, cx| {
-        let index = panel.active;
-        let pending = test_question(
-            panel,
-            index,
-            "Which features should we include?",
-            vec![ElicitationField {
-                name: "question_0".into(),
-                label: "Features".into(),
-                options: vec![
-                    elicitation_choice("Search"),
-                    elicitation_choice("Git"),
-                    elicitation_choice("LSP"),
-                ],
-                multi: true,
-                custom_answer: None,
-            }],
-            respond,
-            cx,
-        );
-        panel.threads[index].pending_elicitation = Some(pending);
-        assert!(
-            panel.render_elicitation_card(cx).is_some(),
-            "multi-select questions also show a card (previously acp_client rejected them)"
-        );
-
-        panel.choose_elicitation_option("question_0".into(), "Search".into(), cx);
-        assert!(
-            panel.threads[index].pending_elicitation.is_some(),
-            "one press does not submit"
-        );
-        panel.choose_elicitation_option("question_0".into(), "LSP".into(), cx);
-        panel.choose_elicitation_option("question_0".into(), "Search".into(), cx); // pressing again = deselect
-        assert_eq!(
-            panel.threads[index]
-                .pending_elicitation
-                .as_ref()
-                .and_then(|pending| pending.selections.get("question_0")),
-            Some(&vec!["LSP".to_string()]),
-            "pressing again deselects, leaving only the remaining choice"
-        );
-
-        panel.submit_elicitation(cx);
-        assert!(
-            panel.threads[index].pending_elicitation.is_none(),
-            "\"Answer\" collapses the card"
-        );
-    });
-    assert_eq!(
-        answers.try_recv().ok().flatten(),
-        Some(vec![("question_0".to_string(), vec!["LSP".to_string()])]),
-        "selected values are passed through in order"
-    );
-    let _ = std::fs::remove_file(settings_path);
-}
-
-/// A question with exactly one single-select field (four choices) still submits on press (regression guard).
-#[gpui::test]
-fn single_select_question_still_submits_on_click(cx: &mut gpui::TestAppContext) {
-    let settings_path = init_test_settings(cx, "elicit_single");
-    let (panel, cx) = cx.add_window_view(|_window, cx| AgentPanel::new(Theme::dark(), cx));
-    let (respond, mut answers) = mpsc::unbounded::<Option<Vec<(String, Vec<String>)>>>();
-    panel.update(cx, |panel, cx| {
-        let index = panel.active;
-        let pending = test_question(
-            panel,
-            index,
-            "Which one?",
-            vec![single_question("question_0", &["A", "B"], None)],
-            respond,
-            cx,
-        );
-        panel.threads[index].pending_elicitation = Some(pending);
-        panel.choose_elicitation_option("question_0".into(), "B".into(), cx);
-        assert!(panel.threads[index].pending_elicitation.is_none());
-    });
-    assert_eq!(
-        answers.try_recv().ok().flatten(),
-        Some(vec![("question_0".to_string(), vec!["B".to_string()])]),
-        "single-select is returned as a one-element array"
     );
     let _ = std::fs::remove_file(settings_path);
 }

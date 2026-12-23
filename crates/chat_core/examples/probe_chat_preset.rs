@@ -29,6 +29,9 @@ use std::time::{Duration, Instant};
 
 const TURN_TIMEOUT: Duration = Duration::from_secs(240);
 
+/// Time for the previous agent process to exit before the next session starts.
+const RESTART_DELAY: Duration = Duration::from_secs(2);
+
 struct Probe {
     chat_dir: PathBuf,
     attachments: Vec<PathBuf>,
@@ -417,7 +420,7 @@ fn main() {
         );
         let session = probe.session_id.clone().expect("session");
         drop(probe);
-        std::thread::sleep(Duration::from_secs(2));
+        std::thread::sleep(RESTART_DELAY);
         let mut probe = Probe::start(&chat_dir, Vec::new(), Some(session));
         probe.turn(
             "Append <!-- resumed-4721 --> to the end of the timer you just made. Use apply_patch.",
@@ -471,7 +474,7 @@ fn main() {
         );
         let session = probe.session_id.clone().expect("session");
         drop(probe);
-        std::thread::sleep(Duration::from_secs(2));
+        std::thread::sleep(RESTART_DELAY);
         let mut probe = Probe::start(&chat_dir, Vec::new(), Some(session));
         probe.turn("Append <!-- resumed-4721 --> to the end of the timer you just made.");
         report.check(
@@ -500,7 +503,7 @@ fn main() {
                 probe.tokens_used
             );
             drop(probe);
-            std::thread::sleep(Duration::from_secs(2));
+            std::thread::sleep(RESTART_DELAY);
         }
         return;
     }
@@ -584,7 +587,7 @@ fn main() {
         format!("files={:?}", artifact_names(&recolored)),
     );
 
-    let turn = probe.turn("Can you make it a bit more readable?");
+    probe.turn("Can you make it a bit more readable?");
     let after_ambiguous = snapshot(&chat_dir);
     report.check(
         "does not add files for a vague request",
@@ -595,7 +598,6 @@ fn main() {
             after_ambiguous != recolored
         ),
     );
-    let _ = turn;
 
     let turn = probe.turn(
         "List all the names of the tools you can currently use, comma-separated. No explanations.",
@@ -623,7 +625,7 @@ fn main() {
     drop(probe); // closing the send channel ends the agent process
 
     // ---- restart the process and resume with session/load (passing a PDF) ----
-    std::thread::sleep(Duration::from_secs(2));
+    std::thread::sleep(RESTART_DELAY);
     let before_resume = snapshot(&chat_dir);
     let mut probe = Probe::start(&chat_dir, vec![pdf.clone()], Some(session_id));
 

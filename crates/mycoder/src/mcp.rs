@@ -318,15 +318,15 @@ fn handle_tool_call(id: Option<Value>, request: &Value, root: &Path, profile: Pr
         .and_then(|params| params.get("name"))
         .and_then(Value::as_str)
         .unwrap_or("");
+    let empty = json!({});
     let arguments = params
         .and_then(|params| params.get("arguments"))
-        .cloned()
-        .unwrap_or(json!({}));
+        .unwrap_or(&empty);
     // Tools not in the list cannot be called even if their names are known (Captain seat gate, FLEET §5.8).
     let outcome = if !profile.offers(name) {
         Err(profile.refusal(name))
     } else {
-        call_tool(name, &arguments, root)
+        call_tool(name, arguments, root)
     };
     match outcome {
         Ok(text) => json!({ "jsonrpc": "2.0", "id": id, "result": {
@@ -339,26 +339,25 @@ fn handle_tool_call(id: Option<Value>, request: &Value, root: &Path, profile: Pr
 }
 
 fn call_tool(name: &str, arguments: &Value, root: &Path) -> Result<String, String> {
-    let arguments = arguments.clone();
     match name {
-        "list_files" => tool_list_files(&arguments, root),
-        "read_file" => tool_read_file(&arguments, root),
-        "write_file" => tool_write_file(&arguments, root),
-        "search" => tool_search(&arguments, root),
+        "list_files" => tool_list_files(arguments, root),
+        "read_file" => tool_read_file(arguments, root),
+        "write_file" => tool_write_file(arguments, root),
+        "search" => tool_search(arguments, root),
         "git_status" => tool_git_status(root),
-        "fleet_create_task" => tool_fleet_create(&arguments, root),
+        "fleet_create_task" => tool_fleet_create(arguments, root),
         "fleet_list_tasks" => tool_fleet_list(root),
-        "fleet_update_task" => tool_fleet_update(&arguments),
-        "fleet_wait_task" => tool_fleet_wait(&arguments),
-        "fleet_review_task" => tool_fleet_review(&arguments, root),
-        "fleet_integrate_task" => tool_fleet_integrate(&arguments, root),
-        "fleet_spawn_agent" => tool_fleet_spawn(&arguments),
-        "fleet_send" => tool_fleet_send(&arguments),
-        "fleet_digest" => tool_fleet_digest(&arguments),
-        "fleet_set_depends" => tool_fleet_set_depends(&arguments),
-        "fleet_events" => tool_fleet_events(&arguments),
-        "fleet_propose_tasks" => tool_fleet_propose(&arguments, root),
-        "fleet_recommend" => tool_fleet_recommend(&arguments),
+        "fleet_update_task" => tool_fleet_update(arguments),
+        "fleet_wait_task" => tool_fleet_wait(arguments),
+        "fleet_review_task" => tool_fleet_review(arguments, root),
+        "fleet_integrate_task" => tool_fleet_integrate(arguments, root),
+        "fleet_spawn_agent" => tool_fleet_spawn(arguments),
+        "fleet_send" => tool_fleet_send(arguments),
+        "fleet_digest" => tool_fleet_digest(arguments),
+        "fleet_set_depends" => tool_fleet_set_depends(arguments),
+        "fleet_events" => tool_fleet_events(arguments),
+        "fleet_propose_tasks" => tool_fleet_propose(arguments, root),
+        "fleet_recommend" => tool_fleet_recommend(arguments),
         other => Err(format!("unknown tool: {other}")),
     }
 }
@@ -373,6 +372,14 @@ fn resolve_path(root: &Path, raw: &str) -> PathBuf {
     } else {
         root.join(path)
     }
+}
+
+/// A required string argument (`<key> is required` when it is missing or not a string).
+fn required<'a>(arguments: &'a Value, key: &str) -> Result<&'a str, String> {
+    arguments
+        .get(key)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("{key} is required"))
 }
 
 fn tool_list_files(arguments: &Value, root: &Path) -> Result<String, String> {
@@ -390,24 +397,15 @@ fn tool_list_files(arguments: &Value, root: &Path) -> Result<String, String> {
 }
 
 fn tool_read_file(arguments: &Value, root: &Path) -> Result<String, String> {
-    let path = arguments
-        .get("path")
-        .and_then(Value::as_str)
-        .ok_or("path is required")?;
+    let path = required(arguments, "path")?;
     let full = resolve_path(root, path);
     std::fs::read_to_string(&full)
         .map_err(|error| format!("cannot read ({}): {error}", full.display()))
 }
 
 fn tool_write_file(arguments: &Value, root: &Path) -> Result<String, String> {
-    let path = arguments
-        .get("path")
-        .and_then(Value::as_str)
-        .ok_or("path is required")?;
-    let content = arguments
-        .get("content")
-        .and_then(Value::as_str)
-        .ok_or("content is required")?;
+    let path = required(arguments, "path")?;
+    let content = required(arguments, "content")?;
     let full = resolve_path(root, path);
     if let Some(parent) = full.parent() {
         std::fs::create_dir_all(parent)
@@ -423,10 +421,7 @@ fn tool_write_file(arguments: &Value, root: &Path) -> Result<String, String> {
 }
 
 fn tool_search(arguments: &Value, root: &Path) -> Result<String, String> {
-    let query = arguments
-        .get("query")
-        .and_then(Value::as_str)
-        .ok_or("query is required")?;
+    let query = required(arguments, "query")?;
     let is_regex = arguments
         .get("regex")
         .and_then(Value::as_bool)
@@ -507,10 +502,7 @@ fn task_json(task: &storage::TaskSpaceRecord) -> String {
 }
 
 fn tool_fleet_create(arguments: &Value, root: &Path) -> Result<String, String> {
-    let title = arguments
-        .get("title")
-        .and_then(Value::as_str)
-        .ok_or("title is required")?;
+    let title = required(arguments, "title")?;
     let prompt = arguments.get("prompt").and_then(Value::as_str);
     super::fleet::create_task(root, title, prompt)
         .map(|task| task_json(&task))
@@ -538,14 +530,8 @@ fn tool_fleet_list(root: &Path) -> Result<String, String> {
 }
 
 fn tool_fleet_update(arguments: &Value) -> Result<String, String> {
-    let task_id = arguments
-        .get("task_id")
-        .and_then(Value::as_str)
-        .ok_or("task_id is required")?;
-    let phase = arguments
-        .get("phase")
-        .and_then(Value::as_str)
-        .ok_or("phase is required")?;
+    let task_id = required(arguments, "task_id")?;
+    let phase = required(arguments, "phase")?;
     let phase = super::fleet::parse_phase(phase).map_err(|error| format!("{error:#}"))?;
     let summary = arguments.get("summary").and_then(Value::as_str);
     super::fleet::update_task(task_id, phase, summary)
@@ -554,14 +540,8 @@ fn tool_fleet_update(arguments: &Value) -> Result<String, String> {
 }
 
 fn tool_fleet_wait(arguments: &Value) -> Result<String, String> {
-    let task_id = arguments
-        .get("task_id")
-        .and_then(Value::as_str)
-        .ok_or("task_id is required")?;
-    let phase = arguments
-        .get("phase")
-        .and_then(Value::as_str)
-        .ok_or("phase is required")?;
+    let task_id = required(arguments, "task_id")?;
+    let phase = required(arguments, "phase")?;
     let phase = super::fleet::parse_phase(phase).map_err(|error| format!("{error:#}"))?;
     let seconds = arguments
         .get("timeout_seconds")
@@ -574,30 +554,21 @@ fn tool_fleet_wait(arguments: &Value) -> Result<String, String> {
 }
 
 fn tool_fleet_review(arguments: &Value, root: &Path) -> Result<String, String> {
-    let task_id = arguments
-        .get("task_id")
-        .and_then(Value::as_str)
-        .ok_or("task_id is required")?;
+    let task_id = required(arguments, "task_id")?;
     super::fleet::review_task(task_id, root)
         .map(|task| task_json(&task))
         .map_err(|error| format!("{error:#}"))
 }
 
 fn tool_fleet_integrate(arguments: &Value, root: &Path) -> Result<String, String> {
-    let task_id = arguments
-        .get("task_id")
-        .and_then(Value::as_str)
-        .ok_or("task_id is required")?;
+    let task_id = required(arguments, "task_id")?;
     super::fleet::integrate_task(task_id, root)
         .map(|task| task_json(&task))
         .map_err(|error| format!("{error:#}"))
 }
 
 fn tool_fleet_spawn(arguments: &Value) -> Result<String, String> {
-    let task_id = arguments
-        .get("task_id")
-        .and_then(Value::as_str)
-        .ok_or("task_id is required")?;
+    let task_id = required(arguments, "task_id")?;
     super::fleet::gui_request(
         "spawn_agent",
         json!({
@@ -611,34 +582,22 @@ fn tool_fleet_spawn(arguments: &Value) -> Result<String, String> {
 }
 
 fn tool_fleet_send(arguments: &Value) -> Result<String, String> {
-    let task_id = arguments
-        .get("task_id")
-        .and_then(Value::as_str)
-        .ok_or("task_id is required")?;
-    let message = arguments
-        .get("message")
-        .and_then(Value::as_str)
-        .ok_or("message is required")?;
+    let task_id = required(arguments, "task_id")?;
+    let message = required(arguments, "message")?;
     super::fleet::gui_request("send", json!({ "task_id": task_id, "message": message }))
         .map(|result| result.to_string())
         .map_err(|error| format!("{error:#}"))
 }
 
 fn tool_fleet_digest(arguments: &Value) -> Result<String, String> {
-    let task_id = arguments
-        .get("task_id")
-        .and_then(Value::as_str)
-        .ok_or("task_id is required")?;
+    let task_id = required(arguments, "task_id")?;
     super::fleet::digest(task_id)
         .map(|result| result.to_string())
         .map_err(|error| format!("{error:#}"))
 }
 
 fn tool_fleet_set_depends(arguments: &Value) -> Result<String, String> {
-    let task_id = arguments
-        .get("task_id")
-        .and_then(Value::as_str)
-        .ok_or("task_id is required")?;
+    let task_id = required(arguments, "task_id")?;
     let depends_on: Vec<String> = arguments
         .get("depends_on")
         .and_then(Value::as_array)

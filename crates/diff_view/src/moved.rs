@@ -6,6 +6,7 @@
 //! detected (that needs similarity heuristics).
 
 use crate::model::{DiffDocument, LineKind};
+use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
@@ -46,10 +47,6 @@ struct Run {
     end: usize,
 }
 
-fn line_count(document: &DiffDocument, run: &Run) -> usize {
-    document.files[run.file].hunks[run.hunk].lines.len()
-}
-
 fn line<'a>(document: &'a DiffDocument, run: &Run, index: usize) -> &'a str {
     &document.files[run.file].hunks[run.hunk].lines[index].text
 }
@@ -85,7 +82,7 @@ fn runs(document: &DiffDocument, kind: LineKind) -> Vec<Run> {
 }
 
 fn window_hash(texts: &[&str]) -> u64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let mut hasher = DefaultHasher::new();
     for text in texts {
         normalized(text).hash(&mut hasher);
     }
@@ -220,8 +217,6 @@ pub fn moved_blocks(document: &DiffDocument) -> Vec<MovedBlock> {
         }
     }
 
-    // Keep the unused helper referenced for future similarity work.
-    let _ = line_count;
     blocks
 }
 

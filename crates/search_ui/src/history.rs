@@ -7,6 +7,9 @@
 
 use crate::SearchPanel;
 use gpui::{div, prelude::*, px, svg, Context, IntoElement, MouseButton, Role};
+use std::cmp::Reverse;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 use storage::{SearchHistoryEntry, SEARCH_HISTORY_LIMIT};
 use ui::Tooltip;
 
@@ -75,6 +78,22 @@ impl SearchPanel {
         self.root.to_string_lossy().to_string()
     }
 
+    /// Run one history write against the DB in the background. The in-memory list already
+    /// changed, so a failure is reported rather than retried.
+    fn spawn_history_write(
+        &self,
+        cx: &mut Context<Self>,
+        write: impl FnOnce(storage::Storage, String) + Send + 'static,
+    ) {
+        let Some(storage) = self.storage.clone() else {
+            return;
+        };
+        let root = self.storage_root();
+        cx.background_executor()
+            .spawn(async move { write(storage, root) })
+            .detach();
+    }
+
     fn load_history(&mut self, cx: &mut Context<Self>) {
         if self.history.loaded {
             return;
@@ -100,7 +119,7 @@ impl SearchPanel {
                         merged.push(current);
                     }
                 }
-                merged.sort_by_key(|entry| std::cmp::Reverse(entry.last_used));
+                merged.sort_by_key(|entry| Reverse(entry.last_used));
                 merged.truncate(SEARCH_HISTORY_LIMIT);
                 panel.history.entries = merged;
                 panel.history.loaded = true;
@@ -144,7 +163,7 @@ impl SearchPanel {
 
     /// Absolute scope path from a stored root-relative one, kept only when it is really
     /// inside the project (a moved or deleted folder restores as no scope).
-    fn scope_path(&self, scope: &str) -> Option<std::path::PathBuf> {
+    fn scope_path(&self, scope: &str) -> Option<PathBuf> {
         let folder = self.root.join(scope);
         (folder != self.root && folder.starts_with(&self.root)).then_some(folder)
     }
@@ -173,16 +192,11 @@ impl SearchPanel {
             last_used: now_ms(),
         };
         self.history.record(entry.clone());
-        if let Some(storage) = self.storage.clone() {
-            let root = self.storage_root();
-            cx.background_executor()
-                .spawn(async move {
-                    if let Err(error) = storage.record_search(&root, entry) {
-                        eprintln!("could not record the search: {error:#}");
-                    }
-                })
-                .detach();
-        }
+        self.spawn_history_write(cx, move |storage, root| {
+            if let Err(error) = storage.record_search(&root, entry) {
+                eprintln!("could not record the search: {error:#}");
+            }
+        });
         cx.notify();
     }
 
@@ -207,32 +221,22 @@ impl SearchPanel {
         let Some(entry) = self.history.remove(index) else {
             return;
         };
-        if let Some(storage) = self.storage.clone() {
-            let root = self.storage_root();
-            cx.background_executor()
-                .spawn(async move {
-                    if let Err(error) = storage.forget_search(&root, &entry) {
-                        eprintln!("could not forget the search: {error:#}");
-                    }
-                })
-                .detach();
-        }
+        self.spawn_history_write(cx, move |storage, root| {
+            if let Err(error) = storage.forget_search(&root, &entry) {
+                eprintln!("could not forget the search: {error:#}");
+            }
+        });
         cx.notify();
     }
 
     /// Drop the whole list (the header's Clear) from the panel and the DB.
     pub(crate) fn clear_history(&mut self, cx: &mut Context<Self>) {
         self.history.clear();
-        if let Some(storage) = self.storage.clone() {
-            let root = self.storage_root();
-            cx.background_executor()
-                .spawn(async move {
-                    if let Err(error) = storage.clear_search_history(&root) {
-                        eprintln!("could not clear the search history: {error:#}");
-                    }
-                })
-                .detach();
-        }
+        self.spawn_history_write(cx, move |storage, root| {
+            if let Err(error) = storage.clear_search_history(&root) {
+                eprintln!("could not clear the search history: {error:#}");
+            }
+        });
         cx.notify();
     }
 
@@ -402,8 +406,8 @@ impl SearchPanel {
 /// Wall-clock time in unix milliseconds, stamped on recorded entries (the storage API
 /// keeps the list ordered by it).
 fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as i64)
         .unwrap_or(0)
 }

@@ -2,6 +2,7 @@
 
 use anyhow::{Context as _, Result};
 use redb::{ReadableDatabase as _, ReadableTable as _};
+use std::collections::BTreeMap;
 
 use crate::schema::{DailyUsage, TurnTokenCounts, TurnUsageRecord, UsageRow, META, TURN_USAGE};
 use crate::util::{de, json, next_id};
@@ -78,8 +79,7 @@ impl Storage {
                 cost_usd: Option<f64>,
                 cost_turns: i64,
             }
-            let mut buckets: std::collections::BTreeMap<(i64, String), Bucket> =
-                std::collections::BTreeMap::new();
+            let mut buckets: BTreeMap<(i64, String), Bucket> = BTreeMap::new();
             for row in table.iter().context("failed to read daily usage")? {
                 let (_, value) = row.context("failed to get daily usage row")?;
                 let usage: UsageRow = de(value.value())?;

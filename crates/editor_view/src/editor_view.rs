@@ -17,6 +17,7 @@ use gpui::{
 };
 use std::ops::Range;
 use std::rc::Rc;
+use std::time::Duration;
 use theme_core::{SyntaxColors, Theme};
 
 /// Formatted preview of .md (Block → GPUI drawing on rendered side). source ⇄ rendered is ⌘⇧V.
@@ -59,7 +60,7 @@ const FOLD_MARKER_WIDTH: f32 = 14.0;
 const H_SCROLL_SLACK: f32 = 16.0;
 /// Margin (px) to leave on both ends of horizontal caret visualization.
 const CARET_REVEAL_MARGIN: f32 = 32.0;
-/// Default tab width (space equivalent). Temporary values ​​up to `tab_size` wiring (M10-13) in settings.
+/// Default tab width (space equivalent) until settings `tab_size` is wired (M10-13).
 const DEFAULT_TAB_SIZE: usize = 4;
 /// Drag selection granularity from the click point (single = character / double = word / triple or more = line. macOS convention).
 /// Determined by mouse down, and expand mouse move with the same granularity (be sure to include the starting word/line).
@@ -411,7 +412,7 @@ impl EditorView {
         self.blink_visible = true;
         self._blink_task = Some(cx.spawn(async move |editor, cx| loop {
             cx.background_executor()
-                .timer(std::time::Duration::from_millis(530))
+                .timer(Duration::from_millis(530))
                 .await;
             let alive = editor
                 .update(cx, |editor, cx| {

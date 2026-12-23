@@ -183,7 +183,7 @@ pub fn connector_disallowed_tools(connectors: &BTreeMap<String, ConnectorSetting
 
 /// Codex app settings. Keys are `codex_app:<app id>` and tool names are Codex app tool names.
 /// Do not mix them with Claude service names; map OFF and Block to hidden-from-model settings.
-pub fn codex_chat_apps(connectors: &BTreeMap<String, ConnectorSetting>) -> serde_json::Value {
+pub fn codex_chat_apps(connectors: &BTreeMap<String, ConnectorSetting>) -> Value {
     let mut apps = serde_json::Map::new();
     apps.insert(
         "_default".into(),
@@ -211,9 +211,16 @@ pub fn codex_chat_apps(connectors: &BTreeMap<String, ConnectorSetting>) -> serde
                 )
             })
             .collect();
-        apps.insert(id.into(), serde_json::json!({"enabled": setting.enabled, "default_tools_approval_mode": "prompt", "tools": tools}));
+        apps.insert(
+            id.into(),
+            serde_json::json!({
+                "enabled": setting.enabled,
+                "default_tools_approval_mode": "prompt",
+                "tools": tools,
+            }),
+        );
     }
-    serde_json::Value::Object(apps)
+    Value::Object(apps)
 }
 
 impl Default for ChatSettings {
@@ -811,7 +818,8 @@ impl Settings {
         )
     }
 
-    /// (`theme_overrides.<theme_name>`: (token key, color)). Non-string values are skipped.
+    /// Color overrides for one theme (`theme_overrides.<theme_name>` as (token key, color) pairs).
+    /// Non-string values are skipped.
     pub fn theme_override_pairs(&self, theme_name: &str) -> Vec<(String, String)> {
         self.theme_overrides
             .get(theme_name)
@@ -841,7 +849,7 @@ impl Settings {
             .map(|(id, connection)| (id.as_str(), connection))
     }
 
-    /// Value of `auto_save`. **Unknown values fall back to not saving** (do not start writing to disk from a typo).
+    /// Value of `auto_save`. **Unknown values fall back to not saving** (do not start writing to disk from a typo
     /// the user did not ask for).
     pub fn auto_save_mode(&self) -> AutoSave {
         match self.auto_save.as_str() {
@@ -977,7 +985,7 @@ pub struct SettingsStore {
 
 impl Default for SettingsStore {
     fn default() -> Self {
-        Self::from_json_layers(&[DEFAULT_SETTINGS_JSON]).unwrap_or(SettingsStore {
+        Self::from_json_layers(&[DEFAULT_SETTINGS_JSON]).unwrap_or_else(|_| SettingsStore {
             merged: Value::Null,
             settings: Settings::default(),
             ignored_project_keys: Vec::new(),
@@ -1174,6 +1182,21 @@ fn object_entry<'a>(
     entry.as_object_mut().expect("object guaranteed just above")
 }
 
+/// Remove `key` from the object at `map[parent]`, and remove `parent` itself when it becomes empty
+/// (do not leave `{}` behind).
+fn remove_nested_entry(map: &mut serde_json::Map<String, Value>, parent: &str, key: &str) {
+    let now_empty = match map.get_mut(parent).and_then(Value::as_object_mut) {
+        Some(entries) => {
+            entries.remove(key);
+            entries.is_empty()
+        }
+        None => false,
+    };
+    if now_empty {
+        map.remove(parent);
+    }
+}
+
 /// Rewrite and save a single top-level key of the user settings file (for persisting in-app toggles).
 /// Read existing JSON (or an empty object), set `key` to `value` and write back as pretty JSON.
 /// Other keys and user values are kept. Create the parent directory if absent.
@@ -1269,16 +1292,7 @@ pub fn persist_connector_tools(
 pub fn forget_agent_config_default(path: &Path, agent_id: &str, config_id: &str) -> Result<()> {
     let mut root = read_settings_object(path)?;
     let defaults = object_entry(&mut root, "agent_config_defaults");
-    let now_empty = match defaults.get_mut(agent_id).and_then(Value::as_object_mut) {
-        Some(agent) => {
-            agent.remove(config_id);
-            agent.is_empty()
-        }
-        None => false,
-    };
-    if now_empty {
-        defaults.remove(agent_id);
-    }
+    remove_nested_entry(defaults, agent_id, config_id);
     write_settings_object(path, root)
 }
 
@@ -1299,16 +1313,7 @@ pub fn persist_theme_override(
                 .insert(key.to_string(), Value::String(color.to_string()));
         }
         None => {
-            let theme_empty = match overrides.get_mut(theme).and_then(Value::as_object_mut) {
-                Some(entries) => {
-                    entries.remove(key);
-                    entries.is_empty()
-                }
-                None => false,
-            };
-            if theme_empty {
-                overrides.remove(theme);
-            }
+            remove_nested_entry(overrides, theme, key);
         }
     }
     drop_empty_theme_overrides(&mut root);
@@ -1570,6 +1575,28 @@ fn merge_value(base: &mut Value, overlay: &Value) {
 mod tests {
     use super::*;
 
+    /// A fresh, empty directory for one test (unique per tag, removed first).
+    fn scratch(tag: &str) -> PathBuf {
+        let directory = std::env::temp_dir().join(format!("mycoder_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("mkdir");
+        directory
+    }
+
+    /// The settings file a test just wrote, parsed back as JSON.
+    fn read_json(path: &Path) -> Value {
+        serde_json::from_str(&std::fs::read_to_string(path).expect("reads")).expect("JSON")
+    }
+
+    /// Load the default layer plus the file just written as the user layer.
+    fn load_with(path: &Path) -> SettingsStore {
+        SettingsStore::from_json_layers(&[
+            DEFAULT_SETTINGS_JSON,
+            &std::fs::read_to_string(path).expect("reads"),
+        ])
+        .expect("merges")
+    }
+
     /// The `locale` key retired on 2026-11-26 (former display language). Skipped as an unknown key,
     /// but kept in the merged value for writing (so writing back an unrelated key does not break it).
     #[test]
@@ -1645,9 +1672,8 @@ mod tests {
 
     #[test]
     fn connector_permissions_round_trip_and_ask_is_not_written() {
-        let path =
-            std::env::temp_dir().join(format!("mycoder_connectors_{}.json", std::process::id()));
-        std::fs::remove_file(&path).ok();
+        let dir = scratch("connectors");
+        let path = dir.join("settings.json");
         let tools = ["reply".to_string(), "forward".to_string()];
         persist_connector_tools(&path, "claude_ai_Gmail", &tools, ConnectorToolLevel::Block)
             .unwrap();
@@ -1659,13 +1685,13 @@ mod tests {
         )
         .unwrap();
         persist_connector_enabled(&path, "claude_ai_Figma", false).unwrap();
-        let root: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let root = read_json(&path);
         assert_eq!(
             root["connectors"]["claude_ai_Gmail"]["tools"],
             serde_json::json!({ "reply": "block" })
         );
         assert_eq!(root["connectors"]["claude_ai_Figma"]["enabled"], false);
-        std::fs::remove_file(&path).ok();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1675,14 +1701,8 @@ mod tests {
 
     #[test]
     fn a_nested_value_is_written_without_disturbing_its_neighbours() {
-        let path = std::env::temp_dir().join(format!(
-            "mycoder_settings_nested_{}_{}.json",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_nanos())
-                .unwrap_or(0)
-        ));
+        let dir = scratch("settings_nested");
+        let path = dir.join("settings.json");
         std::fs::write(
             &path,
             r#"{"font_size": 15, "chat": {"instructions": "Do not use honorifics"}}"#,
@@ -1700,7 +1720,7 @@ mod tests {
             "other values in the same section are kept"
         );
         assert_eq!(settings.font_size, 15.0, "other keys are kept as well");
-        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1741,14 +1761,7 @@ mod tests {
     /// Appearance settings (`theme`) still let the project layer win, as before.
     #[test]
     fn the_project_layer_cannot_decide_user_only_keys() {
-        let dir = std::env::temp_dir().join(format!(
-            "mycoder_settings_user_only_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|elapsed| elapsed.as_nanos())
-                .unwrap_or(0)
-        ));
+        let dir = scratch("settings_user_only");
         let project = dir.join("repo");
         std::fs::create_dir_all(project.join(".mycoder")).expect("mkdir");
         let user = dir.join("settings.json");
@@ -1826,9 +1839,7 @@ mod tests {
     /// A connection writes only a destination (no key field). Removing it also removes `agent_connections` rows pointing at it.
     #[test]
     fn connections_are_written_without_any_key() {
-        let dir = std::env::temp_dir().join(format!("mycoder_connections_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("mkdir");
+        let dir = scratch("connections");
         let path = dir.join("settings.json");
         std::fs::write(&path, r#"{ "theme": "mycoder-light" }"#).expect("seed");
         let glm = ConnectionSetting {
@@ -1841,8 +1852,7 @@ mod tests {
         persist_agent_connection(&path, "claude", Some("glm")).expect("writes");
         persist_agent_connection(&path, "opencode", Some("other")).expect("writes");
 
-        let written: Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("JSON");
+        let written = read_json(&path);
         assert_eq!(
             written["connections"]["glm"],
             serde_json::json!({ "name": "GLM Coding Plan", "preset": "zai-coding-plan",
@@ -1860,8 +1870,7 @@ mod tests {
         );
 
         persist_connection(&path, "glm", None).expect("removes");
-        let written: Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("JSON");
+        let written = read_json(&path);
         assert!(written["connections"].get("glm").is_none());
         assert!(
             written["agent_connections"].get("claude").is_none(),
@@ -1869,8 +1878,7 @@ mod tests {
         );
         assert_eq!(written["agent_connections"]["opencode"], "other");
         persist_agent_connection(&path, "opencode", None).expect("removes");
-        let written: Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("JSON");
+        let written = read_json(&path);
         assert!(written["agent_connections"].get("opencode").is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1918,10 +1926,8 @@ mod tests {
 
     #[test]
     fn persists_only_the_enabled_flag_of_one_mcp_server() {
-        let dir = std::env::temp_dir().join(format!("mycoder_mcp_persist_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = scratch("mcp_persist");
         let path = dir.join("settings.json");
-        std::fs::create_dir_all(&dir).expect("creates");
         std::fs::write(
             &path,
             r#"{ "theme": "mycoder-light",
@@ -1931,8 +1937,7 @@ mod tests {
 
         persist_mcp_enabled(&path, "tools", false).expect("saves");
         persist_mcp_enabled(&path, "higgsfield", true).expect("saves");
-        let written: Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).expect("reads")).expect("JSON");
+        let written = read_json(&path);
         // Neither other keys nor other fields of a self-defined entry are touched.
         assert_eq!(written["theme"], "mycoder-light");
         assert_eq!(written["mcp_servers"]["tools"]["command"], "npx");
@@ -1945,21 +1950,15 @@ mod tests {
 
     #[test]
     fn persists_and_forgets_theme_overrides_per_theme() {
-        let dir =
-            std::env::temp_dir().join(format!("mycoder_theme_overrides_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let dir = scratch("theme_overrides");
         let path = dir.join("settings.json");
-        std::fs::create_dir_all(&dir).expect("creates");
         std::fs::write(&path, r#"{ "theme": "High Contrast Dark" }"#).expect("writes");
-        let read = |path: &Path| -> Value {
-            serde_json::from_str(&std::fs::read_to_string(path).expect("reads")).expect("JSON")
-        };
 
         persist_theme_override(&path, "High Contrast Dark", "bg1", Some("#101010")).expect("save");
         persist_theme_override(&path, "High Contrast Dark", "chat_step_bg", Some("#0f1a24"))
             .expect("save");
         persist_theme_override(&path, "mycoder-dark", "fg0", Some("#ffffff")).expect("save");
-        let written = read(&path);
+        let written = read_json(&path);
         assert_eq!(written["theme"], "High Contrast Dark");
         assert_eq!(
             written["theme_overrides"]["High Contrast Dark"]["bg1"],
@@ -1969,7 +1968,7 @@ mod tests {
 
         // Removing one entry leaves other overrides in the same theme.
         persist_theme_override(&path, "High Contrast Dark", "bg1", None).expect("removes");
-        let written = read(&path);
+        let written = read_json(&path);
         assert!(written["theme_overrides"]["High Contrast Dark"]["bg1"].is_null());
         assert_eq!(
             written["theme_overrides"]["High Contrast Dark"]["chat_step_bg"],
@@ -1978,11 +1977,11 @@ mod tests {
 
         // Removing a whole theme removes only that theme's overrides. If none remain, theme_overrides is removed too.
         forget_theme_overrides(&path, "High Contrast Dark").expect("resets");
-        let written = read(&path);
+        let written = read_json(&path);
         assert!(written["theme_overrides"]["High Contrast Dark"].is_null());
         assert_eq!(written["theme_overrides"]["mycoder-dark"]["fg0"], "#ffffff");
         persist_theme_override(&path, "mycoder-dark", "fg0", None).expect("removes");
-        assert!(read(&path).get("theme_overrides").is_none());
+        assert!(read_json(&path).get("theme_overrides").is_none());
 
         // The reader picks up only strings (so a manual mistake does not break all settings).
         let settings: Settings = serde_json::from_value(serde_json::json!({
@@ -2048,8 +2047,8 @@ mod tests {
 
     #[test]
     fn account_env_is_written_without_touching_the_rest() {
-        let path =
-            std::env::temp_dir().join(format!("mycoder_agent_env_{}.json", std::process::id()));
+        let dir = scratch("agent_env");
+        let path = dir.join("settings.json");
         std::fs::write(
             &path,
             r#"{"theme":"x","agent_servers":{"codex":{"type":"custom","command":"codex-acp","env":{"KEEP":"1"}}}}"#,
@@ -2092,7 +2091,7 @@ mod tests {
         assert!(value["agent_servers"].get("claude").is_none(), "{text}");
         assert_eq!(value["agent_servers"]["codex"]["command"], "codex-acp");
         assert_eq!(value["theme"], "x");
-        std::fs::remove_file(&path).ok();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// H1: an agent with a new id can be written with just `name` and a launch command (`type` can be omitted). `name` survives
@@ -2253,19 +2252,15 @@ mod tests {
 
     #[test]
     fn persist_user_value_with_null_removes_the_key() {
-        let dir =
-            std::env::temp_dir().join(format!("mycoder-settings-null-test-{}", std::process::id()));
+        let dir = scratch("settings_null");
         let path = dir.join("settings.json");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("mkdir");
         std::fs::write(
             &path,
             r#"{ "theme": "mycoder-light", "captain_agent": "Codex" }"#,
         )
         .expect("seed");
         persist_user_value(&path, "captain_agent", Value::Null).expect("writes");
-        let written: Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("json");
+        let written = read_json(&path);
         assert!(
             written.get("captain_agent").is_none(),
             "dismissal removes the whole key"
@@ -2276,20 +2271,13 @@ mod tests {
 
     #[test]
     fn persist_user_value_sets_one_key_and_keeps_others() {
-        let dir =
-            std::env::temp_dir().join(format!("mycoder-settings-test-{}", std::process::id()));
+        let dir = scratch("settings_one_key");
         let path = dir.join("settings.json");
-        let _ = std::fs::remove_dir_all(&dir);
         // Set up an existing user value first.
-        std::fs::create_dir_all(&dir).expect("mkdir");
         std::fs::write(&path, r#"{ "theme": "mycoder-light" }"#).expect("seed");
 
         persist_user_value(&path, "submit_on_enter", Value::Bool(true)).expect("writes");
-        let store = SettingsStore::from_json_layers(&[
-            DEFAULT_SETTINGS_JSON,
-            &std::fs::read_to_string(&path).expect("read"),
-        ])
-        .expect("merges");
+        let store = load_with(&path);
         assert!(store.settings().submit_on_enter); // the key we wrote
         assert_eq!(store.settings().theme, "mycoder-light"); // existing key kept
         let _ = std::fs::remove_dir_all(&dir);
@@ -2297,13 +2285,8 @@ mod tests {
 
     #[test]
     fn persist_agent_config_default_is_nested_and_isolated() {
-        let dir = std::env::temp_dir().join(format!(
-            "mycoder-agent-defaults-test-{}",
-            std::process::id()
-        ));
+        let dir = scratch("agent_defaults");
         let path = dir.join("settings.json");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("mkdir");
         std::fs::write(&path, r#"{ "theme": "mycoder-light" }"#).expect("seed");
 
         // Writing different agents / config_ids in turn merges nested without overwriting each other.
@@ -2314,11 +2297,7 @@ mod tests {
         // config_ids for which mycoder has no UI can also be saved unchanged (Zed-style generic map).
         persist_agent_config_default(&path, "claude", "fast", "on").expect("writes");
 
-        let store = SettingsStore::from_json_layers(&[
-            DEFAULT_SETTINGS_JSON,
-            &std::fs::read_to_string(&path).expect("read"),
-        ])
-        .expect("merges");
+        let store = load_with(&path);
         let defaults = &store.settings().agent_config_defaults;
         assert_eq!(defaults["claude"]["model"], "opus[1m]");
         assert_eq!(defaults["claude"]["effort"], "xhigh");
@@ -2342,13 +2321,8 @@ mod tests {
             "multi-line templates are unsafe for sh -c"
         );
 
-        let dir = std::env::temp_dir().join(format!(
-            "mycoder-oneshot-templates-test-{}",
-            std::process::id()
-        ));
+        let dir = scratch("oneshot_templates");
         let path = dir.join("settings.json");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("mkdir");
         std::fs::write(&path, r#"{ "theme": "mycoder-light" }"#).expect("seed");
 
         persist_oneshot_template(
@@ -2363,22 +2337,14 @@ mod tests {
             Some(r#"codex exec "{prompt}" < {excerpt} > {out} && cat {out}"#),
         )
         .expect("save");
-        let store = SettingsStore::from_json_layers(&[
-            DEFAULT_SETTINGS_JSON,
-            &std::fs::read_to_string(&path).expect("read"),
-        ])
-        .expect("merge");
+        let store = load_with(&path);
         let templates = &store.settings().oneshot_templates;
         assert!(templates["opencode"].contains("--model fast"));
         assert_eq!(templates["codex"].matches("{out}").count(), 2);
         assert_eq!(store.settings().theme, "mycoder-light");
 
         persist_oneshot_template(&path, "opencode", None).expect("reset");
-        let store = SettingsStore::from_json_layers(&[
-            DEFAULT_SETTINGS_JSON,
-            &std::fs::read_to_string(&path).expect("read"),
-        ])
-        .expect("merge");
+        let store = load_with(&path);
         assert!(!store.settings().oneshot_templates.contains_key("opencode"));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2447,9 +2413,6 @@ mod tests {
         assert!(!store.settings().oneshot_templates.contains_key("opencode"));
     }
 
-    /// When a writer touches a settings.json broken by a manual edit (trailing comma, comment, array),
-    /// it used to rebuild from an empty object and overwrite everything but one key (erasing the user's settings).
-    /// Now **every writer returns `UnreadableSettings` without writing**, and the file does not change by a single byte.    ///
     /// O16: the launch-override field is one entry per line. Errors are rejected with line numbers, and writing produces a readable form.
     #[test]
     fn launch_override_fields_round_trip() {
@@ -2469,9 +2432,7 @@ mod tests {
             vec!["--acp".to_string(), "--model gpt 5".to_string()]
         );
 
-        let dir = std::env::temp_dir().join(format!("mycoder-agent-server-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("mkdir");
+        let dir = scratch("agent_server");
         let path = dir.join("settings.json");
         std::fs::write(&path, r#"{ "theme": "mycoder-light" }"#).expect("seed");
         let custom = AgentServerSetting::Custom {
@@ -2481,15 +2442,10 @@ mod tests {
             env,
         };
         persist_agent_server(&path, "codex", Some(&custom)).expect("writes");
-        let store = SettingsStore::from_json_layers(&[
-            DEFAULT_SETTINGS_JSON,
-            &std::fs::read_to_string(&path).expect("read"),
-        ])
-        .expect("merges");
+        let store = load_with(&path);
         assert_eq!(store.settings().agent_servers.get("codex"), Some(&custom));
         persist_agent_server(&path, "codex", None).expect("removes");
-        let written: Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("JSON");
+        let written = read_json(&path);
         assert!(written["agent_servers"].get("codex").is_none());
         assert_eq!(written["theme"], "mycoder-light");
         let _ = std::fs::remove_dir_all(&dir);
@@ -2498,13 +2454,8 @@ mod tests {
     /// O16: choosing a permission default clears only pill memories (`mode`) for all agents. A single one can also be forgotten.
     #[test]
     fn permission_default_clears_remembered_modes_only() {
-        let dir = std::env::temp_dir().join(format!(
-            "mycoder-permission-default-test-{}",
-            std::process::id()
-        ));
+        let dir = scratch("permission_default");
         let path = dir.join("settings.json");
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("mkdir");
         std::fs::write(
             &path,
             r#"{ "agent_config_defaults": {
@@ -2514,11 +2465,7 @@ mod tests {
         .expect("seed");
 
         persist_permission_default(&path, "bypass").expect("writes");
-        let store = SettingsStore::from_json_layers(&[
-            DEFAULT_SETTINGS_JSON,
-            &std::fs::read_to_string(&path).expect("read"),
-        ])
-        .expect("merges");
+        let store = load_with(&path);
         let settings = store.settings();
         assert_eq!(settings.agent_permission_default, "bypass");
         let defaults = &settings.agent_config_defaults;
@@ -2536,22 +2483,20 @@ mod tests {
         persist_agent_config_default(&path, "claude", "mode", "plan").expect("writes");
         forget_agent_config_default(&path, "claude", "model").expect("writes");
         forget_agent_config_default(&path, "claude", "mode").expect("writes");
-        let written: Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("JSON");
+        let written = read_json(&path);
         assert!(
             written["agent_config_defaults"].get("claude").is_none(),
             "{written}"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// When a writer touches a settings.json broken by a manual edit (trailing comma, comment, array),
+    /// it used to rebuild from an empty object and overwrite everything but one key (erasing the user's settings).
+    /// Now **every writer returns `UnreadableSettings` without writing**, and the file does not change by a single byte.
     #[test]
     fn writers_refuse_to_overwrite_an_unreadable_settings_file() {
-        let dir = std::env::temp_dir().join(format!(
-            "mycoder-settings-unreadable-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("mkdir");
+        let dir = scratch("settings_unreadable");
         let path = dir.join("settings.json");
         let broken = [
             "{\n  \"theme\": \"mycoder-light\",\n  \"font_size\": 15,\n}\n",
@@ -2609,8 +2554,7 @@ mod tests {
         persist_user_value(&path, "theme", Value::String("mycoder-light".into())).expect("new");
         std::fs::write(&path, "  \n").expect("seed");
         persist_user_value(&path, "tab_size", serde_json::json!(2)).expect("whitespace only");
-        let written: Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("JSON");
+        let written = read_json(&path);
         assert_eq!(written["tab_size"], 2);
         let _ = std::fs::remove_dir_all(&dir);
     }

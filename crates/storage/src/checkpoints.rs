@@ -1,8 +1,10 @@
 //! Checkpoints: metadata rows plus content-addressed bodies in the blob directory (SHA-256).
 
 use anyhow::{Context as _, Result};
-use redb::{ReadableDatabase as _, ReadableTable as _};
+use redb::{ReadableDatabase as _, ReadableTable};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
+use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::schema::{
@@ -18,26 +20,60 @@ fn write_blob(blobs_dir: &Path, content: &str) -> Result<String> {
     let dir = blobs_dir.join(&hash[..2]);
     let path = dir.join(&hash);
     if !path.exists() {
-        std::fs::create_dir_all(&dir)
+        fs::create_dir_all(&dir)
             .with_context(|| format!("could not create blob directory: {}", dir.display()))?;
         // Temporary file → rename (never leave a partially written blob).
         let temp = dir.join(format!("{hash}.tmp"));
-        std::fs::write(&temp, content).with_context(|| format!("failed to write blob: {hash}"))?;
-        std::fs::rename(&temp, &path)
-            .with_context(|| format!("failed to finalize blob: {hash}"))?;
+        fs::write(&temp, content).with_context(|| format!("failed to write blob: {hash}"))?;
+        fs::rename(&temp, &path).with_context(|| format!("failed to finalize blob: {hash}"))?;
     }
     Ok(hash)
 }
 
 fn read_blob(blobs_dir: &Path, hash: &str) -> Result<String> {
     let path = blobs_dir.join(&hash[..2]).join(hash);
-    std::fs::read_to_string(&path).with_context(|| format!("could not read blob: {hash}"))
+    fs::read_to_string(&path).with_context(|| format!("could not read blob: {hash}"))
 }
 /// SHA-256 of the bytes as lowercase hex (checkpoint content addressing).
 /// Public so the agent panel can compare a file's current content with a stamped post-turn hash.
 pub fn sha256_hex(bytes: &[u8]) -> String {
     let digest = Sha256::digest(bytes);
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The stored row of a checkpoint, or an error when it does not exist.
+fn read_checkpoint_row(
+    table: &impl ReadableTable<u64, &'static str>,
+    checkpoint_id: u64,
+) -> Result<CheckpointRow> {
+    let row = table
+        .get(checkpoint_id)
+        .context("checkpoints read")?
+        .map(|row| row.value().to_string());
+    let Some(row) = row else {
+        anyhow::bail!("checkpoint not found: {checkpoint_id}");
+    };
+    de(&row)
+}
+
+/// Every file row of a checkpoint: path and the content just before the turn (`None` = absent).
+fn read_checkpoint_files(
+    table: &impl ReadableTable<&'static [u8], &'static str>,
+    blobs_dir: &Path,
+    checkpoint_id: u64,
+) -> Result<Vec<(String, Option<String>)>> {
+    let mut result = Vec::new();
+    for (key, hash) in scan_prefix(table, &checkpoint_id.to_be_bytes())? {
+        // Key shape: `u64be(id) \0 path` — the path follows the 9-byte prefix.
+        let path = String::from_utf8(key[9..].to_vec()).context("checkpoint path")?;
+        let content = if hash.is_empty() {
+            None
+        } else {
+            Some(read_blob(blobs_dir, &hash)?)
+        };
+        result.push((path, content));
+    }
+    Ok(result)
 }
 
 impl Storage {
@@ -108,18 +144,10 @@ impl Storage {
             let files = txn
                 .open_table(CHECKPOINT_FILES)
                 .context("checkpoint_files table")?;
-            let mut result = Vec::new();
-            for (key, hash) in scan_prefix(&files, &checkpoint_id.to_be_bytes())? {
-                // Key shape: `u64be(id) \0 path` — the path follows the 9-byte prefix.
-                let path = String::from_utf8(key[9..].to_vec()).context("checkpoint path")?;
-                let content = if hash.is_empty() {
-                    None
-                } else {
-                    Some(read_blob(&blobs_dir, &hash)?)
-                };
-                result.push((PathBuf::from(path), content));
-            }
-            Ok(result)
+            Ok(read_checkpoint_files(&files, &blobs_dir, checkpoint_id)?
+                .into_iter()
+                .map(|(path, content)| (PathBuf::from(path), content))
+                .collect())
         })
     }
 
@@ -162,14 +190,7 @@ impl Storage {
             let txn = db.begin_write().context("checkpoints write")?;
             {
                 let mut table = txn.open_table(CHECKPOINTS).context("checkpoints table")?;
-                let row = table
-                    .get(checkpoint_id)
-                    .context("checkpoints read")?
-                    .map(|row| row.value().to_string());
-                let Some(row) = row else {
-                    anyhow::bail!("checkpoint not found: {checkpoint_id}");
-                };
-                let mut checkpoint: CheckpointRow = de(&row)?;
+                let mut checkpoint = read_checkpoint_row(&table, checkpoint_id)?;
                 checkpoint.post_turn = Some(post);
                 table
                     .insert(checkpoint_id, json(&checkpoint).as_str())
@@ -191,20 +212,12 @@ impl Storage {
         let checkpoint_id = checkpoint_id.max(0) as u64;
         self.run(move |db| {
             let txn = db.begin_read().context("checkpoints read")?;
-            let row = {
+            let checkpoint = {
                 let table = txn.open_table(CHECKPOINTS).context("checkpoints table")?;
-                let row = table
-                    .get(checkpoint_id)
-                    .context("checkpoints read")?
-                    .map(|row| row.value().to_string());
-                row
+                read_checkpoint_row(&table, checkpoint_id)?
             };
-            let Some(row) = row else {
-                anyhow::bail!("checkpoint not found: {checkpoint_id}");
-            };
-            let checkpoint: CheckpointRow = de(&row)?;
             let stamped = checkpoint.post_turn.is_some();
-            let mut post: std::collections::HashMap<String, Option<String>> = checkpoint
+            let mut post: HashMap<String, Option<String>> = checkpoint
                 .post_turn
                 .unwrap_or_default()
                 .into_iter()
@@ -214,14 +227,7 @@ impl Storage {
                 .open_table(CHECKPOINT_FILES)
                 .context("checkpoint_files table")?;
             let mut files = Vec::new();
-            for (key, hash) in scan_prefix(&files_table, &checkpoint_id.to_be_bytes())? {
-                // Key shape: `u64be(id) \0 path` — the path follows the 9-byte prefix.
-                let path = String::from_utf8(key[9..].to_vec()).context("checkpoint path")?;
-                let before = if hash.is_empty() {
-                    None
-                } else {
-                    Some(read_blob(&blobs_dir, &hash)?)
-                };
+            for (path, before) in read_checkpoint_files(&files_table, &blobs_dir, checkpoint_id)? {
                 let after = post.remove(&path).flatten();
                 files.push(CheckpointFileRecord {
                     path: PathBuf::from(path),

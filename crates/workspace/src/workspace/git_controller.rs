@@ -1,4 +1,5 @@
 use crate::workspace::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// An intent from the Git workspace that needs a `Window` (or a full workspace
 /// context) to run. Panel events are window-less, so they are queued here and
@@ -994,9 +995,7 @@ impl Workspace {
         headline: String,
         label: &'static str,
         reload: bool,
-        operation: impl FnOnce(std::sync::Arc<dyn host::Host>, PathBuf) -> anyhow::Result<()>
-            + Send
-            + 'static,
+        operation: impl FnOnce(Arc<dyn host::Host>, PathBuf) -> anyhow::Result<()> + Send + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1583,15 +1582,8 @@ impl Workspace {
                     ),
                 }
                 workspace.refresh_git_status(cx);
-                git_panel.update(cx, |panel, cx| {
-                    panel.worktree_sync_target = None;
-                    if let (Some(host), Some(root)) = (panel.host.clone(), panel.root.clone()) {
-                        panel.service.update(cx, |service, cx| {
-                            service.reload_metadata(host, root, cx);
-                        });
-                    }
-                    cx.notify();
-                });
+                git_panel.update(cx, |panel, _cx| panel.worktree_sync_target = None);
+                reload_git_metadata(&git_panel, cx);
                 cx.notify();
             });
         })
@@ -1607,9 +1599,9 @@ impl Workspace {
         label: &'static str,
         reload: bool,
         operation: impl FnOnce(
-                std::sync::Arc<dyn host::Host>,
+                Arc<dyn host::Host>,
                 PathBuf,
-                std::sync::Arc<std::sync::atomic::AtomicBool>,
+                Arc<AtomicBool>,
                 host::LiveOutput,
             ) -> anyhow::Result<()>
             + Send
@@ -1617,7 +1609,6 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use std::sync::atomic::{AtomicBool, Ordering};
         if self.git_is_busy(cx) {
             return;
         }
@@ -1636,9 +1627,9 @@ impl Workspace {
             cx.notify();
         });
 
-        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let cancel = Arc::new(AtomicBool::new(false));
         let live = host::LiveOutput::default();
-        let finished = std::sync::Arc::new(AtomicBool::new(false));
+        let finished = Arc::new(AtomicBool::new(false));
 
         // Git writes progress from its pipe threads; read the shared tail here.
         let poll_live = live.clone();
@@ -1704,7 +1695,24 @@ impl Workspace {
     fn run_ref_operation(
         &mut self,
         label: &'static str,
-        operation: impl FnOnce(&dyn host::Host, &std::path::Path) -> anyhow::Result<()> + Send + 'static,
+        operation: impl FnOnce(&dyn host::Host, &Path) -> anyhow::Result<()> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_metadata_reloading_op(
+            i18n::t!("git.commit_failed"),
+            label,
+            move |host, root| operation(host.as_ref(), &root),
+            cx,
+        );
+    }
+
+    /// Background Git write that also force-reloads the panel metadata afterwards
+    /// (ref-changing operations: tags, remotes, shelves).
+    fn run_metadata_reloading_op(
+        &mut self,
+        failure: String,
+        label: &'static str,
+        operation: impl FnOnce(Arc<dyn host::Host>, PathBuf) -> anyhow::Result<()> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
         if self.git_is_busy(cx) {
@@ -1720,22 +1728,15 @@ impl Workspace {
         cx.spawn(async move |workspace, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { operation(host.as_ref(), &root) })
+                .spawn(async move { operation(host, root) })
                 .await;
             let _ = workspace.update(cx, |workspace, cx| {
                 git_panel.update(cx, |panel, cx| panel.set_busy(false, cx));
                 if let Err(error) = result {
-                    workspace.toast_git_failure(i18n::t!("git.commit_failed"), label, &error, cx);
+                    workspace.toast_git_failure(failure, label, &error, cx);
                 }
                 workspace.refresh_git_status(cx);
-                git_panel.update(cx, |panel, cx| {
-                    if let (Some(host), Some(root)) = (panel.host.clone(), panel.root.clone()) {
-                        panel.service.update(cx, |service, cx| {
-                            service.reload_metadata(host, root, cx);
-                        });
-                    }
-                    cx.notify();
-                });
+                reload_git_metadata(&git_panel, cx);
                 cx.notify();
             });
         })
@@ -1746,60 +1747,24 @@ impl Workspace {
     /// the entry) or delete. The shelf lives under the git dir, so the metadata
     /// cache is force-reloaded afterwards.
     fn run_shelf_op(&mut self, op: ShelfOp, cx: &mut Context<Self>) {
-        if self.git_is_busy(cx) {
-            return;
-        }
-        let Some(worktree) = self.active_worktree() else {
-            return;
-        };
-        let host = worktree.host().clone();
-        let root = worktree.root().to_path_buf();
-        let git_panel = self.active_session_mut().git_panel.clone();
-        git_panel.update(cx, |panel, cx| panel.set_busy(true, cx));
-        cx.spawn(async move |workspace, cx| {
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    match op {
-                        ShelfOp::Save(name) => {
-                            let patch = git_core::diff::working_patch(host.as_ref(), &root)?;
-                            anyhow::ensure!(!patch.trim().is_empty(), "there is nothing to shelve");
-                            let name = name.unwrap_or_else(|| "shelf".to_string());
-                            git_core::shelf::save(host.as_ref(), &root, &name, &patch)?;
-                            Ok(())
-                        }
-                        ShelfOp::Apply { name, keep } => {
-                            git_core::shelf::apply(host.as_ref(), &root, &name, keep)
-                        }
-                        ShelfOp::Delete(name) => {
-                            git_core::shelf::delete(host.as_ref(), &root, &name)
-                        }
-                    }
-                })
-                .await;
-            let _ = workspace.update(cx, |workspace, cx| {
-                git_panel.update(cx, |panel, cx| panel.set_busy(false, cx));
-                if let Err(error) = result {
-                    workspace.toast_git_failure(
-                        i18n::t!("git.commit_failed"),
-                        "git shelf",
-                        &error,
-                        cx,
-                    );
+        self.run_metadata_reloading_op(
+            i18n::t!("git.commit_failed"),
+            "git shelf",
+            move |host, root| match op {
+                ShelfOp::Save(name) => {
+                    let patch = git_core::diff::working_patch(host.as_ref(), &root)?;
+                    anyhow::ensure!(!patch.trim().is_empty(), "there is nothing to shelve");
+                    let name = name.unwrap_or_else(|| "shelf".to_string());
+                    git_core::shelf::save(host.as_ref(), &root, &name, &patch)?;
+                    Ok(())
                 }
-                workspace.refresh_git_status(cx);
-                git_panel.update(cx, |panel, cx| {
-                    if let (Some(host), Some(root)) = (panel.host.clone(), panel.root.clone()) {
-                        panel.service.update(cx, |service, cx| {
-                            service.reload_metadata(host, root, cx);
-                        });
-                    }
-                    cx.notify();
-                });
-                cx.notify();
-            });
-        })
-        .detach();
+                ShelfOp::Apply { name, keep } => {
+                    git_core::shelf::apply(host.as_ref(), &root, &name, keep)
+                }
+                ShelfOp::Delete(name) => git_core::shelf::delete(host.as_ref(), &root, &name),
+            },
+            cx,
+        );
     }
 
     /// Interactive rebase: run the generated todo, then reload the project
@@ -1855,7 +1820,7 @@ impl Workspace {
         &mut self,
         failure: String,
         label: &'static str,
-        operation: impl FnOnce(&dyn host::Host, &std::path::Path) -> anyhow::Result<()> + Send + 'static,
+        operation: impl FnOnce(&dyn host::Host, &Path) -> anyhow::Result<()> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
         if self.git_is_busy(cx) {
@@ -1888,6 +1853,19 @@ impl Workspace {
     // Starts a language server matching the active file's language (if needed).
     // Rebinds when moving to another project or language. Does nothing for extensions with no registered server
     // (existing connections are preserved = diagnostics remain when you return to the other tab).
+}
+
+/// Force-reload the Git panel's metadata (branch, status, ...) after an operation that changed
+/// refs or the git directory, then repaint the panel.
+fn reload_git_metadata(git_panel: &Entity<GitPanel>, cx: &mut Context<Workspace>) {
+    git_panel.update(cx, |panel, cx| {
+        if let (Some(host), Some(root)) = (panel.host.clone(), panel.root.clone()) {
+            panel.service.update(cx, |service, cx| {
+                service.reload_metadata(host, root, cx);
+            });
+        }
+        cx.notify();
+    });
 }
 
 /// Flattens an error chain into one short line for the inline ✨ error under the input

@@ -1,6 +1,37 @@
 //! Starting an agent process: initialize, probes, one-shot prompts, and provider routing.
 
 use super::*;
+use std::process::{Child, ChildStdin, ChildStdout};
+
+/// The agent's stdio wrapped as an ACP transport (blocking pipes driven by `blocking::Unblock`).
+type AgentTransport =
+    acp::ByteStreams<blocking::Unblock<ChildStdin>, blocking::Unblock<ChildStdout>>;
+
+/// Spawn the agent with piped stdio and wrap it into [`AgentTransport`]. The caller keeps the child:
+/// dropping it (or the transport) closes the pipes, and the agent exits on EOF.
+fn start_agent(command: &AgentCommand) -> Result<(Child, AgentTransport)> {
+    let mut child = child_process::command(&command.path)
+        .args(&command.args)
+        .current_dir(&command.cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit()) // Agent logs to our stderr (easier to verify)
+        .spawn()
+        .with_context(|| {
+            format!(
+                "Unable to start claude-agent-acp: {}",
+                command.path.display()
+            )
+        })?;
+    let stdin = child.stdin.take().context("child process has no stdin")?;
+    let stdout = child.stdout.take().context("child process has no stdout")?;
+    // Synchronous pipe to futures' AsyncWrite / AsyncRead (same blocking::Unblock method as ACP crate's own stdio)
+    let transport = acp::ByteStreams::new(
+        blocking::Unblock::new(stdin),
+        blocking::Unblock::new(stdout),
+    );
+    Ok((child, transport))
+}
 
 /// An initialize request advertising our (client's) capabilities.
 /// To receive **configuration options (model/thinking level)** you need to advertise the config_options ability.
@@ -140,27 +171,7 @@ pub async fn probe_providers(
 /// Start the agent and perform the ACP initialize handshake.
 /// The return value is an initialization response (protocol version/agent ability). session/prompt will be loaded onto this connection (M4 continues).
 pub async fn connect_and_initialize(command: &AgentCommand) -> Result<v1::InitializeResponse> {
-    let mut child = child_process::command(&command.path)
-        .args(&command.args)
-        .current_dir(&command.cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit()) // Agent logs to our stderr (easier to verify)
-        .spawn()
-        .with_context(|| {
-            format!(
-                "Unable to start claude-agent-acp: {}",
-                command.path.display()
-            )
-        })?;
-
-    let stdin = child.stdin.take().context("child process has no stdin")?;
-    let stdout = child.stdout.take().context("child process has no stdout")?;
-    // Synchronous pipe to futures' AsyncWrite / AsyncRead (same blocking::Unblock method as ACP crate's own stdio)
-    let transport = acp::ByteStreams::new(
-        blocking::Unblock::new(stdin),
-        blocking::Unblock::new(stdout),
-    );
+    let (_child, transport) = start_agent(command)?;
 
     let response = acp::Client
         .v1()
@@ -181,26 +192,7 @@ pub async fn connect_and_initialize(command: &AgentCommand) -> Result<v1::Initia
 /// Non-streaming version that can be completed in one go (simple implementation that starts a process every time). The panel GPUI's
 /// Call it in a background task and stream the result to transcript. Streaming (sequential reflection of `read_update`) continues.
 pub async fn prompt_once(command: &AgentCommand, prompt: &str) -> Result<String> {
-    let mut child = child_process::command(&command.path)
-        .args(&command.args)
-        .current_dir(&command.cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .spawn()
-        .with_context(|| {
-            format!(
-                "Unable to start claude-agent-acp: {}",
-                command.path.display()
-            )
-        })?;
-
-    let stdin = child.stdin.take().context("child process has no stdin")?;
-    let stdout = child.stdout.take().context("child process has no stdout")?;
-    let transport = acp::ByteStreams::new(
-        blocking::Unblock::new(stdin),
-        blocking::Unblock::new(stdout),
-    );
+    let (mut child, transport) = start_agent(command)?;
 
     // Closure 'moves owned data so it can be static (does not introduce borrowing).
     let prompt = prompt.to_string();

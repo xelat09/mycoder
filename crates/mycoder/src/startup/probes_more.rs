@@ -12,7 +12,6 @@ pub(super) fn second_half(
 ) {
     // Development: MYCODER_EXPLORER_PROBE="expand:src;menu:src/a.rs" drives the Explorer and the search palette
     // (commands separated by `;` run in order; `wait:<ms>` waits in place).
-    #[cfg(debug_assertions)]
     if let Ok(script) = std::env::var("MYCODER_EXPLORER_PROBE") {
         if let Some(handle) = window.window_handle().downcast::<Workspace>() {
             cx.spawn(async move |_workspace, cx| {
@@ -58,7 +57,6 @@ pub(super) fn second_half(
     }
     // Development: MYCODER_HISTORY_PROBE="seed;open;query:rope" drives thread history (⌘⇧H, O15)
     // (after 2s; commands separated by `;` run in order; `wait:<ms>` waits in place). `1` = just open.
-    #[cfg(debug_assertions)]
     if let Ok(script) = std::env::var("MYCODER_HISTORY_PROBE") {
         if let Some(handle) = window.window_handle().downcast::<Workspace>() {
             cx.spawn(async move |_workspace, cx| {
@@ -126,7 +124,6 @@ pub(super) fn second_half(
         }
     }
     // Development: MYCODER_CONTEXT_PICKER=1 opens the Agents + context picker (render verification).
-    #[cfg(debug_assertions)]
     if std::env::var("MYCODER_CONTEXT_PICKER").is_ok_and(|v| v == "1") {
         if let Some(handle) = window.window_handle().downcast::<Workspace>() {
             cx.spawn(async move |_workspace, cx| {
@@ -143,7 +140,6 @@ pub(super) fn second_half(
     // Development: MYCODER_SLASH_PROBE="/co" types into the Agent panel's composer to open `/` completion
     // (after 2s, O2 render verification). MYCODER_SLASH_PROBE_FAKE=1 uses a fake command list
     // (otherwise the real list comes from a pre-attached session; nothing is sent).
-    #[cfg(debug_assertions)]
     if let Ok(text) = std::env::var("MYCODER_SLASH_PROBE") {
         let fake = std::env::var("MYCODER_SLASH_PROBE_FAKE").is_ok_and(|v| v == "1");
         let delay_ms = std::env::var("MYCODER_SLASH_PROBE_DELAY_MS")
@@ -166,7 +162,6 @@ pub(super) fn second_half(
     }
     // Development: MYCODER_SHELL_PROBE=1|expanded runs the composer's `!` (shell mode, #37)
     // through the real path and captures the `!` line, hints, and intended chip (after 2s).
-    #[cfg(debug_assertions)]
     if let Ok(mode) = std::env::var("MYCODER_SHELL_PROBE") {
         if let Some(handle) = window.window_handle().downcast::<Workspace>() {
             cx.spawn(async move |_workspace, cx| {
@@ -185,7 +180,6 @@ pub(super) fn second_half(
     // Development: MYCODER_USAGE_PROBE="limits;codex;seed;popover" assembles the usage display (O11)
     // (after 2s). Rate limits go through the thread's on_event; Codex values are set without starting app-server.
     // `seed` writes to the DB only when isolated via MYCODER_HOME.
-    #[cfg(debug_assertions)]
     if let Ok(commands) = std::env::var("MYCODER_USAGE_PROBE") {
         if let Some(handle) = window.window_handle().downcast::<Workspace>() {
             cx.spawn(async move |_workspace, cx| {

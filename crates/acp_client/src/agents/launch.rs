@@ -25,6 +25,17 @@ pub fn sweep_stale_adapters() {
 }
 
 impl AgentKind {
+    /// Set the distribution's env on a resolved command, then overlay the settings' env (settings win).
+    fn with_env(
+        mut command: AgentCommand,
+        base_env: &BTreeMap<String, String>,
+        settings_env: BTreeMap<String, String>,
+    ) -> AgentCommand {
+        command.env = base_env.clone();
+        command.env.extend(settings_env);
+        command
+    }
+
     /// Decide the startup command in the order of **Settings → Registry → Built-in Catalog** (favorite entrance).
     ///
     /// - `settings`: `agent_servers.<id>` of `settings.json`. If there is `command` **confirm there**
@@ -66,15 +77,13 @@ impl AgentKind {
         {
             if let Some(npx) = entry.npm() {
                 if npx.args.is_empty() {
-                    if let Some(mut resolved) = install::cached_command(
+                    if let Some(resolved) = install::cached_command(
                         &npx.package,
                         self.bin,
                         self.extra_args.iter().map(|arg| arg.to_string()).collect(),
                         cwd.clone(),
                     ) {
-                        resolved.env = npx.env.clone();
-                        resolved.env.extend(settings_env);
-                        return Some(resolved);
+                        return Some(Self::with_env(resolved, &npx.env, settings_env));
                     }
                 }
                 // If the same version is in the npx cache, wake it directly (`npm exec` does not have a parent process).
@@ -88,10 +97,11 @@ impl AgentKind {
                         .iter()
                         .map(|arg| (*arg).to_string())
                         .collect();
-                    let mut resolved = AgentCommand::new(bin, args, cwd);
-                    resolved.env = npx.env.clone();
-                    resolved.env.extend(settings_env);
-                    return Some(resolved);
+                    return Some(Self::with_env(
+                        AgentCommand::new(bin, args, cwd),
+                        &npx.env,
+                        settings_env,
+                    ));
                 }
                 if let Some(npx_path) = find_in_path("npx") {
                     let mut args = vec!["-y".to_string(), bounded_npm_spec(&npx.package)];

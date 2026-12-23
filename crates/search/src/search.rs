@@ -26,7 +26,7 @@ pub const PREVIEW_BYTES: usize = 1024;
 pub struct Match {
     /// Zero-based line number.
     pub line: usize,
-    /// Byte range within [`Self::line_text`].
+    /// Byte offset of the match within [`Self::line_text`].
     pub column: usize,
     /// Byte range within the whole text. For [`Self::search_text`] that is the buffer; for
     /// project search it is the searched (decoded) file text.

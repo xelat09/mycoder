@@ -1,8 +1,11 @@
-//! Small shared helpers: composite keys, JSON row encoding, prefix scans, and autoincrement ids.
+//! Small shared helpers: composite keys, JSON row encoding, prefix scans, autoincrement ids,
+//! and map bookkeeping.
 
 use anyhow::{Context as _, Result};
 use redb::ReadableTable;
 use serde::Serialize;
+use std::collections::{BTreeSet, HashMap};
+use std::hash::Hash;
 use std::ops::Bound;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -95,9 +98,17 @@ pub(crate) fn next_id(meta: &mut redb::Table<'_, &'static str, u64>, name: &str)
     meta.insert(name, next)?;
     Ok(next)
 }
+
+/// Record `value` under `key`, keeping the larger of the two (a running maximum per key).
+pub(crate) fn keep_max<K: Eq + Hash, V: Ord + Copy>(map: &mut HashMap<K, V>, key: K, value: V) {
+    map.entry(key)
+        .and_modify(|latest| *latest = (*latest).max(value))
+        .or_insert(value);
+}
+
 /// `INSERT OR IGNORE` equivalent for path lists: dedupe while keeping the given order.
 pub(crate) fn dedupe_preserving_order(paths: &[String]) -> Vec<String> {
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = BTreeSet::new();
     paths
         .iter()
         .filter(|path| seen.insert((*path).clone()))

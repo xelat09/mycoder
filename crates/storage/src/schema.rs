@@ -4,6 +4,7 @@
 use anyhow::{Context as _, Result};
 use redb::TableDefinition;
 use serde::{Deserialize, Serialize};
+use std::fmt;
 use std::path::PathBuf;
 
 /// Single definition of the Task lifecycle (FLEET-CONTROL-PLAN P0). GUI, CLI, and MCP share this enum;
@@ -239,7 +240,7 @@ pub struct TurnSearchHit {
     pub archived: bool,
     /// Row id of the matching turn (used as a marker for how far to load when opening).
     pub turn_id: i64,
-    /// `user` / `agent`。
+    /// `user` / `agent`.
     pub role: String,
     /// Excerpt around the match (from [`SEARCH_EXCERPT_BEFORE`] characters before the first match, up to
     /// [`SEARCH_EXCERPT_CHARS`] characters). The full text is not returned (so long utterances do not bloat results).
@@ -292,17 +293,17 @@ pub enum ProposalStatus {
 impl ProposalStatus {
     pub fn as_str(self) -> &'static str {
         match self {
-            ProposalStatus::Pending => "pending",
-            ProposalStatus::Approved => "approved",
-            ProposalStatus::Rejected => "rejected",
+            Self::Pending => "pending",
+            Self::Approved => "approved",
+            Self::Rejected => "rejected",
         }
     }
 
     pub fn from_str(value: &str) -> Option<Self> {
         match value {
-            "pending" => Some(ProposalStatus::Pending),
-            "approved" => Some(ProposalStatus::Approved),
-            "rejected" => Some(ProposalStatus::Rejected),
+            "pending" => Some(Self::Pending),
+            "approved" => Some(Self::Approved),
+            "rejected" => Some(Self::Rejected),
             _ => None,
         }
     }
@@ -317,8 +318,8 @@ pub struct ProposalNotPending {
     pub missing: bool,
 }
 
-impl std::fmt::Display for ProposalNotPending {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for ProposalNotPending {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.missing {
             write!(formatter, "proposal not found: {}", self.id)
         } else {
@@ -475,6 +476,7 @@ pub struct OpenProposalRow {
     /// Current phase of the task registered by the row (`None` if unregistered or absent from the ledger).
     pub task_phase: Option<TaskPhase>,
 }
+
 /// One file of a checkpoint card ([`Storage::load_checkpoint_card`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckpointFileRecord {

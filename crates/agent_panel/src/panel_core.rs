@@ -608,16 +608,7 @@ PYEOF"#;
         };
         let mut queued = Vec::new();
         for index in thread.persisted_entries..thread.entries.len() {
-            let (role, content) = match &thread.entries[index] {
-                Entry::User(text) => ("user", text.to_string()),
-                Entry::AutoPrompt(auto) => (auto_prompt::AUTO_PROMPT_ROLE, auto.wire()),
-                Entry::Thinking(text) => ("thinking", text.to_string()),
-                Entry::Step { tool, .. } => ("step", tool.to_string()),
-                Entry::Agent(text) => ("agent", text.to_string()),
-                Entry::Checkpoint { id, label } => ("checkpoint", format!("{id}\t{label}")),
-                Entry::Notice(text) => ("notice", text.to_string()),
-                Entry::Shell(run) => ("shell", run.stored_content()),
-            };
+            let (role, content) = thread.entries[index].stored_turn();
             if queue.is_some() {
                 let shell_run_id = match &thread.entries[index] {
                     Entry::Shell(run) => Some(run.id),
@@ -1226,12 +1217,14 @@ impl AgentPanel {
         counts
     }
 
-    /// Activate a specific thread from a herd row / ⌘O (entry point for M14 focus-follows). `index` matches
-    /// the order of `statuses()`/`beacons()` (i.e. tab order). Out of range or already active is a no-op.
+    /// Activate a specific thread from a herd row / ⌘O / Fleet's Answer (entry point for M14 focus-follows).
+    /// `index` matches the order of `statuses()`/`beacons()` (i.e. tab order). Out of range or already active is
+    /// a no-op. A waiting question retakes the keyboard once it is on screen (its row is scrolled into view).
     pub fn focus_thread(&mut self, index: usize, cx: &mut Context<Self>) {
         self.switch_thread(index, cx);
         // Deliberately opened = seen (unlike a ⌃Tab pass-through, no dwell wait).
         self.mark_thread_viewed(index, cx);
+        self.retake_question_focus(index);
     }
 
     /// Change the displayed thread. Unlike `focus_thread`, does not mark "seen" (no unread clearing on pass-through).

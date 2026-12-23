@@ -2514,7 +2514,7 @@ mod tests {
             ProposalRowStatus::Succeeded,
             "{checkpoint:?}: {done:?}"
         );
-        let task_id = done.task_id.clone().expect("Task id remains");
+        let task_id = done.task_id.expect("Task id remains");
         assert_eq!(
             task_branches(&scratch.repo),
             vec!["task/fix-the-parser".to_string()],
@@ -3044,7 +3044,7 @@ mod tests {
             .load_proposal_row(&proposal_id, 0)
             .expect("Can read")
             .expect("there is a line");
-        let target = crashed.target.clone().expect("location is recorded");
+        let target = crashed.target.expect("location is recorded");
         let host = host::LocalHost::shared();
         let other_id = project::stable_worktree_id_on(
             host.as_ref(),
@@ -3060,7 +3060,7 @@ mod tests {
             .upsert_task_space(&storage::TaskSpaceRecord {
                 id: other_id.clone(),
                 repository_id: repository,
-                root: target.clone(),
+                root: target,
                 branch: Some("task/fix-the-parser".into()),
                 title: "Manually adopted Task".into(),
                 kind: SpaceKind::Task,

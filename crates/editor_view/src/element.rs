@@ -22,6 +22,28 @@ pub(crate) struct PositionedLine {
     origin: Point<Pixels>,
 }
 
+/// Paint every shaped line, reporting a failed paint with `what`.
+fn paint_lines(
+    lines: &mut Vec<PositionedLine>,
+    what: &str,
+    line_height: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    for positioned in lines.drain(..) {
+        if let Err(error) = positioned.line.paint(
+            positioned.origin,
+            line_height,
+            TextAlign::Left,
+            None,
+            window,
+            cx,
+        ) {
+            eprintln!("{what} paint failed: {error}");
+        }
+    }
+}
+
 pub(crate) struct EditorPrepaint {
     line_numbers: Vec<PositionedLine>,
     text_lines: Vec<PositionedLine>,
@@ -247,11 +269,7 @@ impl Element for EditorElement {
                     .end;
             start_byte..end_byte.max(start_byte)
         };
-        let highlights: Vec<lang::HighlightSpan> = view
-            .highlighter
-            .as_ref()
-            .map(|highlighter| highlighter.spans(&snapshot.text(), highlight_range.clone()))
-            .unwrap_or_default();
+        let highlights = view.highlight_spans(&snapshot, highlight_range.clone());
 
         // Gutter width: Measure the maximum row number with shape (flat mode has no gutter).
         let gutter_width = if plain {
@@ -352,7 +370,7 @@ impl Element for EditorElement {
                                 color,
                             ));
                         }
-                        // Deletes a small err marker on the top border of row row.
+                        // Deleted lines: a small err marker on the top border of the row.
                         project::HunkKind::Removed if hunk.new_range.start == row32 => {
                             diff_marks.push(fill(
                                 Bounds::new(
@@ -631,18 +649,13 @@ impl Element for EditorElement {
             window.paint_quad(mark);
         }
         let line_height = px(self.editor.read(cx).line_height_value());
-        for positioned in prepaint.line_numbers.drain(..) {
-            if let Err(error) = positioned.line.paint(
-                positioned.origin,
-                line_height,
-                TextAlign::Left,
-                None,
-                window,
-                cx,
-            ) {
-                eprintln!("gutter paint failed: {error}");
-            }
-        }
+        paint_lines(
+            &mut prepaint.line_numbers,
+            "gutter",
+            line_height,
+            window,
+            cx,
+        );
         // Clip the text side (things that move to the left when horizontally scrolling) using content bounds: text
         // Selection/caret/search highlight doesn't extend below the gutter or out of the right edge.
         // The diagnostic underline is a line decoration (fixed position), but in order to maintain the z-order (above the text), it is in the same line.
@@ -659,18 +672,7 @@ impl Element for EditorElement {
                 for quad in prepaint.selections.drain(..) {
                     window.paint_quad(quad);
                 }
-                for positioned in prepaint.text_lines.drain(..) {
-                    if let Err(error) = positioned.line.paint(
-                        positioned.origin,
-                        line_height,
-                        TextAlign::Left,
-                        None,
-                        window,
-                        cx,
-                    ) {
-                        eprintln!("text paint failed: {error}");
-                    }
-                }
+                paint_lines(&mut prepaint.text_lines, "text", line_height, window, cx);
                 // Diagnostic underlining overlays the text (error=red, etc.).
                 for mark in prepaint.diagnostic_marks.drain(..) {
                     window.paint_quad(mark);

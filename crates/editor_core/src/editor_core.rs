@@ -13,9 +13,10 @@ pub mod fold;
 pub mod snippet;
 
 use anyhow::{Context as _, Result};
-use host::{FileRevision, Host, LocalHost, WriteCondition};
+use host::{FileContent, FileRevision, Host, HostMetadata, LocalHost, WriteCondition};
 use ropey::{LineType, Rope};
 use std::io;
+use std::iter::Peekable;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -181,7 +182,7 @@ impl Buffer {
     pub fn from_content(
         host: Arc<dyn Host>,
         path: impl AsRef<Path>,
-        content: host::FileContent,
+        content: FileContent,
     ) -> Result<Buffer> {
         let path = path.as_ref();
         let rope = Rope::from_reader(io::Cursor::new(&content.bytes))
@@ -254,14 +255,9 @@ impl Buffer {
             return self.history.allocate_id();
         }
         // Normalize: clip → ascending start → overlaps keep the first.
-        let len = self.rope.len();
         let mut normalized: Vec<(Range<usize>, &str)> = edits
             .iter()
-            .map(|(range, text)| {
-                let start = self.rope.floor_char_boundary(range.start.min(len));
-                let end = self.rope.ceil_char_boundary(range.end.min(len));
-                (start.min(end)..start.max(end), text.as_str())
-            })
+            .map(|(range, text)| (clip_range(&self.rope, range.clone()), text.as_str()))
             .collect();
         normalized.sort_by_key(|(range, _)| range.start);
         let mut applied: Vec<Edit> = Vec::with_capacity(normalized.len());
@@ -290,17 +286,11 @@ impl Buffer {
             return false;
         }
         // Same normalization as `edit_batch`: clip → ascending → overlaps keep the first.
-        let len = self.rope.len();
         let mut ranges: Vec<Range<usize>> = self
             .selections
             .iter()
             .filter(|selection| !selection.is_empty())
-            .map(|selection| selection.range())
-            .map(|range| {
-                let start = self.rope.floor_char_boundary(range.start.min(len));
-                let end = self.rope.ceil_char_boundary(range.end.min(len));
-                start.min(end)..start.max(end)
-            })
+            .map(|selection| clip_range(&self.rope, selection.range()))
             .collect();
         ranges.sort_by_key(|range| range.start);
         let mut applied: Vec<Edit> = Vec::with_capacity(ranges.len());
@@ -363,15 +353,12 @@ impl Buffer {
         if self.read_only {
             return false;
         }
-        let len = self.rope.len();
-        let start = self.rope.floor_char_boundary(range.start.min(len));
-        let end = self.rope.ceil_char_boundary(range.end.min(len));
-        let (start, end) = (start.min(end), start.max(end));
+        let range = clip_range(&self.rope, range);
         // Expand to whole lines: a partial first/last line is edited as a whole (trimming a
         // caret line's trailing whitespace or numbering a half-selected line is expected).
         let snapshot = self.snapshot();
-        let first_row = snapshot.byte_to_point(start).row;
-        let last_row = snapshot.byte_to_point(end).row;
+        let first_row = snapshot.byte_to_point(range.start).row;
+        let last_row = snapshot.byte_to_point(range.end).row;
         let start = snapshot.point_to_byte(Point::new(first_row, 0));
         let end = snapshot.point_to_byte(Point::new(last_row, usize::MAX));
         let old = self.rope.slice(start..end).to_string();
@@ -598,12 +585,7 @@ impl Buffer {
             let id = self.edit(&[span.start..next.end], &format!("{next_text}{span_text}"));
             // Via set_selections = clamp to length and char boundaries (cursors outside the moved
             // rows follow approximately).
-            self.set_selections(
-                selections
-                    .into_iter()
-                    .map(|s| Selection::new(s.anchor + delta, s.head + delta))
-                    .collect(),
-            );
+            self.shift_selections(selections, delta as isize);
             Some(id)
         } else {
             if first == 0 {
@@ -623,17 +605,7 @@ impl Buffer {
                 &[previous.start..span.end],
                 &format!("{span_text}{previous_text}"),
             );
-            self.set_selections(
-                selections
-                    .into_iter()
-                    .map(|s| {
-                        Selection::new(
-                            (s.anchor as isize - delta).max(0) as usize,
-                            (s.head as isize - delta).max(0) as usize,
-                        )
-                    })
-                    .collect(),
-            );
+            self.shift_selections(selections, -delta);
             Some(id)
         }
     }
@@ -658,12 +630,7 @@ impl Buffer {
             // approximate (only clamping is guaranteed).
             self.set_selections(selections);
         } else {
-            self.set_selections(
-                selections
-                    .into_iter()
-                    .map(|s| Selection::new(s.anchor + text.len(), s.head + text.len()))
-                    .collect(),
-            );
+            self.shift_selections(selections, text.len() as isize);
         }
         id
     }
@@ -774,13 +741,7 @@ impl Buffer {
         // Instead of moving each caret by rows × tab_size, simply shift every selection right.
         // Via set_selections = clamp to length and char boundaries (cursors outside the affected
         // rows follow approximately).
-        let shift = tab_size;
-        self.set_selections(
-            selections
-                .into_iter()
-                .map(|s| Selection::new(s.anchor + shift, s.head + shift))
-                .collect(),
-        );
+        self.shift_selections(selections, tab_size as isize);
         id
     }
 
@@ -862,9 +823,10 @@ impl Buffer {
             };
             let range = found..found + needle.len();
             if already.contains(&range) {
-                // Already selected → continue past it (if all are selected, one full loop ends it).
+                // Already selected → continue past it. Wrapping past the start means every match
+                // was already selected, so one full loop ends the search.
                 cursor = range.end;
-                if already.len() >= self.selections.len() && found < search_from {
+                if found < search_from {
                     return false;
                 }
                 if cursor >= text.len() {
@@ -968,10 +930,7 @@ impl Buffer {
             host: self.host.clone(),
             path,
             text: self.rope.to_string(),
-            condition: self
-                .file_revision
-                .map(WriteCondition::Matches)
-                .unwrap_or(WriteCondition::Any),
+            condition: self.write_condition(),
             version: self.version,
         })
     }
@@ -999,11 +958,15 @@ impl Buffer {
         Ok(())
     }
 
-    fn save_to(&mut self, path: &Path) -> Result<()> {
-        let condition = self
-            .file_revision
+    /// Reject the write when the file changed on disk since the last load/save.
+    fn write_condition(&self) -> WriteCondition {
+        self.file_revision
             .map(WriteCondition::Matches)
-            .unwrap_or(WriteCondition::Any);
+            .unwrap_or(WriteCondition::Any)
+    }
+
+    fn save_to(&mut self, path: &Path) -> Result<()> {
+        let condition = self.write_condition();
         let text = self.rope.to_string();
         let revision = self
             .host
@@ -1035,7 +998,7 @@ impl Buffer {
     /// Whether disk metadata matches the load-time revision (the decision part of
     /// [`Self::disk_probably_unchanged`]). Does no I/O, so metadata read in the background for a
     /// remote host can be passed in here.
-    pub fn matches_revision(&self, metadata: &host::HostMetadata) -> bool {
+    pub fn matches_revision(&self, metadata: &HostMetadata) -> bool {
         self.file_revision.as_ref().is_some_and(|revision| {
             metadata.len == revision.len && metadata.modified_ns == revision.modified_ns
         })
@@ -1057,7 +1020,7 @@ impl Buffer {
     }
 
     /// Replace contents with already-read data (the apply part of [`Self::reload`]; no I/O).
-    pub fn apply_reloaded(&mut self, content: host::FileContent) -> Result<()> {
+    pub fn apply_reloaded(&mut self, content: FileContent) -> Result<()> {
         let path = self
             .file
             .clone()
@@ -1152,11 +1115,7 @@ impl Buffer {
     /// Text for a byte range (clipped to char boundaries and buffer length). Used by input handlers
     /// to fetch a range.
     pub fn text_range(&self, range: Range<usize>) -> String {
-        let start = self
-            .rope
-            .floor_char_boundary(range.start.min(self.rope.len()));
-        let end = self.rope.ceil_char_boundary(range.end.min(self.rope.len()));
-        self.rope.slice(start.min(end)..start.max(end)).to_string()
+        self.rope.slice(clip_range(&self.rope, range)).to_string()
     }
 
     /// Immutable snapshot for the rendering side (cloning a rope is cheap via structural sharing).
@@ -1173,14 +1132,9 @@ impl Buffer {
     /// Clip a set of ranges to char boundaries and the buffer length, then sort ascending and
     /// remove overlaps.
     fn normalize_ranges(&self, ranges: &[Range<usize>]) -> Vec<Range<usize>> {
-        let len = self.rope.len();
         let mut normalized: Vec<Range<usize>> = ranges
             .iter()
-            .map(|range| {
-                let start = self.rope.floor_char_boundary(range.start.min(len));
-                let end = self.rope.ceil_char_boundary(range.end.min(len));
-                start.min(end)..start.max(end)
-            })
+            .map(|range| clip_range(&self.rope, range.clone()))
             .collect();
         normalized.sort_by_key(|range| range.start);
 
@@ -1192,6 +1146,21 @@ impl Buffer {
             }
         }
         result
+    }
+
+    /// Move every selection by `delta` bytes (clamped at 0), then clamp to the buffer. Used by the
+    /// line gestures, where the exact row-based position is not worth recomputing.
+    fn shift_selections(&mut self, selections: Vec<Selection>, delta: isize) {
+        let shifted = selections
+            .into_iter()
+            .map(|selection| {
+                Selection::new(
+                    (selection.anchor as isize + delta).max(0) as usize,
+                    (selection.head as isize + delta).max(0) as usize,
+                )
+            })
+            .collect();
+        self.set_selections(shifted);
     }
 
     /// Apply forward. `edits` are ascending and non-overlapping (pre-change coordinates). Returns
@@ -1226,6 +1195,14 @@ impl Buffer {
     }
 }
 
+/// Clip `range` to char boundaries and the rope's length, keeping `start <= end`.
+fn clip_range(rope: &Rope, range: Range<usize>) -> Range<usize> {
+    let len = rope.len();
+    let start = rope.floor_char_boundary(range.start.min(len));
+    let end = rope.ceil_char_boundary(range.end.min(len));
+    start.min(end)..start.max(end)
+}
+
 /// One async save operation (captured by [`Buffer::prepare_save`]). Call `write` on a background
 /// thread.
 pub struct PendingSave {
@@ -1255,6 +1232,35 @@ fn char_class(c: char) -> u8 {
     } else {
         2
     }
+}
+
+/// Bytes consumed by skipping whitespace and then one run of the same non-whitespace class. The
+/// shared step of [`BufferSnapshot::prev_word_boundary`] and [`BufferSnapshot::next_word_boundary`];
+/// `chars` may run in either direction.
+fn scan_word<I: Iterator<Item = char>>(chars: &mut Peekable<I>) -> usize {
+    let mut consumed = 0usize;
+    // 1) skip whitespace
+    while let Some(&c) = chars.peek() {
+        if c.is_whitespace() {
+            consumed += c.len_utf8();
+            chars.next();
+        } else {
+            break;
+        }
+    }
+    // 2) skip the first run of the same non-whitespace class
+    let class = chars.peek().map(|&c| char_class(c));
+    if let Some(class) = class {
+        while let Some(&c) = chars.peek() {
+            if !c.is_whitespace() && char_class(c) == class {
+                consumed += c.len_utf8();
+                chars.next();
+            } else {
+                break;
+            }
+        }
+    }
+    consumed
 }
 
 /// Sort all lines of `text` in strict byte order (the ⌘. "Sort Lines (Whole File)" tool).
@@ -1535,30 +1541,8 @@ impl BufferSnapshot {
         // A 256-byte lookback window is enough (ultra-long tokens are reached by pressing again).
         let window_start = self.clip_offset(offset.saturating_sub(256));
         let window = self.rope.slice(window_start..offset).to_string();
-        let mut boundary = window.len();
         let mut chars = window.chars().rev().peekable();
-        // 1) skip whitespace
-        while let Some(&c) = chars.peek() {
-            if c.is_whitespace() {
-                boundary -= c.len_utf8();
-                chars.next();
-            } else {
-                break;
-            }
-        }
-        // 2) skip the first run of the same non-whitespace class
-        let class = chars.peek().map(|&c| char_class(c));
-        if let Some(class) = class {
-            while let Some(&c) = chars.peek() {
-                if !c.is_whitespace() && char_class(c) == class {
-                    boundary -= c.len_utf8();
-                    chars.next();
-                } else {
-                    break;
-                }
-            }
-        }
-        window_start + boundary
+        window_start + window.len() - scan_word(&mut chars)
     }
 
     /// Next word boundary (⌥→). Skips whitespace and lands at the end of the next word (run of the
@@ -1567,28 +1551,8 @@ impl BufferSnapshot {
         let offset = self.clip_offset(offset);
         let window_end = self.clip_offset((offset + 256).min(self.rope.len()));
         let window = self.rope.slice(offset..window_end).to_string();
-        let mut boundary = 0usize;
         let mut chars = window.chars().peekable();
-        while let Some(&c) = chars.peek() {
-            if c.is_whitespace() {
-                boundary += c.len_utf8();
-                chars.next();
-            } else {
-                break;
-            }
-        }
-        let class = chars.peek().map(|&c| char_class(c));
-        if let Some(class) = class {
-            while let Some(&c) = chars.peek() {
-                if !c.is_whitespace() && char_class(c) == class {
-                    boundary += c.len_utf8();
-                    chars.next();
-                } else {
-                    break;
-                }
-            }
-        }
-        offset + boundary
+        offset + scan_word(&mut chars)
     }
 
     /// Range of the word under `offset` (a run of identifier-class characters). `None` if not on a

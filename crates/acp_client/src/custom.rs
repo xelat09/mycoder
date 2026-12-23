@@ -135,6 +135,20 @@ pub(crate) fn registry_launch<'a>(
     Ok((entry, launch))
 }
 
+/// The agent command with the distribution's env overlaid by the settings' env (settings win, as everywhere).
+fn launch_command(
+    path: PathBuf,
+    args: Vec<String>,
+    base_env: &BTreeMap<String, String>,
+    settings_env: &BTreeMap<String, String>,
+    cwd: PathBuf,
+) -> AgentCommand {
+    let mut command = AgentCommand::new(path, args, cwd);
+    command.env = base_env.clone();
+    command.env.extend(settings_env.clone());
+    command
+}
+
 /// Command to launch a deployed binary (registry args and env, with the settings' env appended last).
 fn binary_command(
     command: PathBuf,
@@ -142,10 +156,7 @@ fn binary_command(
     settings_env: &BTreeMap<String, String>,
     cwd: PathBuf,
 ) -> AgentCommand {
-    let mut resolved = AgentCommand::new(command, binary.args.clone(), cwd);
-    resolved.env = binary.env.clone();
-    resolved.env.extend(settings_env.clone());
-    resolved
+    launch_command(command, binary.args.clone(), &binary.env, settings_env, cwd)
 }
 
 /// Command to launch the registry version via npx (as with built-ins, a bounded version range; `-y` to fetch without prompting).
@@ -157,10 +168,7 @@ fn npx_command(
 ) -> AgentCommand {
     let mut args = vec!["-y".to_string(), bounded_npm_spec(&npx.package)];
     args.extend(npx.args.iter().cloned());
-    let mut resolved = AgentCommand::new(npx_path, args, cwd);
-    resolved.env = npx.env.clone();
-    resolved.env.extend(settings_env.clone());
-    resolved
+    launch_command(npx_path, args, &npx.env, settings_env, cwd)
 }
 
 /// Command to launch the registry version via uvx (`uvx <package> <args>`; uvx accepts both `pkg==1.2.3` and `pkg@1.2.3`).
@@ -173,10 +181,7 @@ fn uvx_command(
 ) -> AgentCommand {
     let mut args = vec![uvx.package.clone()];
     args.extend(uvx.args.iter().cloned());
-    let mut resolved = AgentCommand::new(uvx_path, args, cwd);
-    resolved.env = uvx.env.clone();
-    resolved.env.extend(settings_env.clone());
-    resolved
+    launch_command(uvx_path, args, &uvx.env, settings_env, cwd)
 }
 
 /// Reason when a tool (npx / uvx) is missing.
@@ -214,18 +219,9 @@ impl CustomAgent {
         &self,
         registry: Option<&Registry>,
     ) -> std::result::Result<LaunchPlan, LaunchError> {
-        self.plan_for(registry, crate::registry::platform_key())
-    }
-
-    /// Body of [`Self::plan`] (allows passing a platform).
-    fn plan_for(
-        &self,
-        registry: Option<&Registry>,
-        platform: Option<&str>,
-    ) -> std::result::Result<LaunchPlan, LaunchError> {
         self.plan_in(
             registry,
-            platform,
+            crate::registry::platform_key(),
             crate::deploy::binary_root().as_deref(),
             &find_in_path,
         )
@@ -892,7 +888,7 @@ mod tests {
             },
         };
         assert_eq!(
-            amp.plan_for(Some(&registry), Some("linux-x86_64")),
+            amp.plan_in(Some(&registry), Some("linux-x86_64"), None, &find_in_path),
             Err(LaunchError::NoDistribution {
                 platform: Some("linux-x86_64".to_string())
             })

@@ -316,11 +316,7 @@ mod tests {
 
         // After a restart (rebuild a different window), reordering and adding c leave a/b's
         // colors as before. c gets a free color that doesn't collide with a/b.
-        let second = colors_of(
-            vec![project_c.clone(), project_b.clone(), project_a.clone()],
-            &storage,
-            cx,
-        );
+        let second = colors_of(vec![project_c, project_b, project_a.clone()], &storage, cx);
         assert!(
             colors_close(second[2], first[0]),
             "a's color changed with the ordering"

@@ -53,7 +53,7 @@ impl Render for EditorView {
             });
             return div()
                 .key_context("Editor")
-                .track_focus(&self.focus_handle(cx))
+                .track_focus(&self.focus_handle)
                 .size_full()
                 .on_action(cx.listener(Self::toggle_rendered_markdown))
                 .child(table_preview::render_table(
@@ -72,7 +72,7 @@ impl Render for EditorView {
             let preview = self.markdown_preview_element(cx);
             return div()
                 .key_context("Editor")
-                .track_focus(&self.focus_handle(cx))
+                .track_focus(&self.focus_handle)
                 .size_full()
                 .bg(self.theme.bg1)
                 .text_color(self.theme.fg0)
@@ -87,7 +87,7 @@ impl Render for EditorView {
             (self.side_preview && self.is_markdown()).then(|| self.markdown_preview_element(cx));
         let source = div()
             .key_context("Editor")
-            .track_focus(&self.focus_handle(cx))
+            .track_focus(&self.focus_handle)
             .size_full()
             .when(!self.plain, |element| element.bg(self.theme.bg1))
             .text_color(self.theme.fg0)

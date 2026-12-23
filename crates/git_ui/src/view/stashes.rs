@@ -211,8 +211,8 @@ pub(super) fn stash_detail(
         };
         let patch_text = snapshot
             .shelf_patch
-            .as_ref()
-            .map(|patch| patch.to_string())
+            .as_deref()
+            .map(String::as_str)
             .unwrap_or_default();
         let apply = name.clone();
         let keep = name.clone();
@@ -277,13 +277,13 @@ pub(super) fn stash_detail(
                         cx,
                     )),
             )
-            .child(diff::patch_body(panel, &patch_text, None, cx))
+            .child(diff::patch_body(panel, patch_text, None, cx))
             .into_any_element();
     }
     let Some(selector) = panel.selected_stash.clone() else {
         return empty_detail(&theme, i18n::t!("git.select_stash"));
     };
-    let stash: Option<&StashEntry> = snapshot
+    let stash = snapshot
         .stashes
         .iter()
         .find(|stash| stash.selector == selector);
@@ -312,10 +312,22 @@ pub(super) fn stash_detail(
                 .child(SharedString::from(selector.clone())),
         );
     let mut row = div().flex().flex_wrap().gap(px(6.));
-    for (id, label, event) in [
-        ("git-stash-apply", i18n::t!("git.apply"), 0usize),
-        ("git-stash-pop", i18n::t!("git.pop"), 1),
-        ("git-stash-drop", i18n::t!("git.drop"), 2),
+    for (id, label, action) in [
+        (
+            "git-stash-apply",
+            i18n::t!("git.apply"),
+            GitPanelEvent::StashApply as fn(String) -> GitPanelEvent,
+        ),
+        (
+            "git-stash-pop",
+            i18n::t!("git.pop"),
+            GitPanelEvent::StashPop,
+        ),
+        (
+            "git-stash-drop",
+            i18n::t!("git.drop"),
+            GitPanelEvent::StashDrop,
+        ),
     ] {
         let selector = selector.clone();
         row = row.child(detail_button(
@@ -323,13 +335,7 @@ pub(super) fn stash_detail(
             label,
             &theme,
             panel.busy,
-            move |cx| {
-                cx.emit(match event {
-                    0 => GitPanelEvent::StashApply(selector.clone()),
-                    1 => GitPanelEvent::StashPop(selector.clone()),
-                    _ => GitPanelEvent::StashDrop(selector.clone()),
-                })
-            },
+            move |cx| cx.emit(action(selector.clone())),
             cx,
         ));
     }
@@ -337,10 +343,10 @@ pub(super) fn stash_detail(
         .stash_patch
         .as_ref()
         .filter(|patch| patch.selector == selector)
-        .map(|patch| patch.patch.clone())
+        .map(|patch| patch.patch.as_str())
         .unwrap_or_default();
     column
         .child(row)
-        .child(diff::patch_body(panel, &patch_text, None, cx))
+        .child(diff::patch_body(panel, patch_text, None, cx))
         .into_any_element()
 }

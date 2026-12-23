@@ -1,47 +1,46 @@
-//! paths — **Unique location** for configuration, data, and state files (WINDOWS-PORT.md §D1).
+//! The single place that decides where mycoder keeps files: config, data, state, cache,
+//! logs, sockets and the user's Documents folder.
 //!
-//! Zero dependencies. In the layer structure of ARCHITECTURE §1, place it on the same bottom layer as `i18n` / `theme_core`.
+//! Zero dependencies. In the layer structure of ARCHITECTURE §1 it sits on the bottom layer
+//! next to `i18n` / `theme_core`.
 //!
-//! ## Why do we need this crate?
+//! ## Why this crate exists
 //!
-//! Previously, `~/Library/Application Support/mycoder/...` was spread across 9 files, and direct reading of `HOME` was
-//! There were 19 locations. This is a **current bug in Linux** before it is an obstacle to Windows porting, and when booting under Linux
-//! Create a macOS directory name (`Library/Application Support`) on Linux.
+//! `~/Library/Application Support/mycoder/...` used to be assembled in nine files that read
+//! `HOME` directly, in nineteen places. On Linux that is a bug in itself: it creates a macOS
+//! directory name. Centralizing the decision here fixes Linux and is what makes a Windows
+//! port possible.
 //!
-//! ## Golden rule (WINDOWS-PORT.md §D8)
+//! ## Golden rule: the macOS return value must not change by a single character
 //!
-//! **The return value on macOS does not change a single character. ** It is an accident that existing users' settings, DB, and thread history are moved.
-//! Therefore, all paths of mac are fixed with unit test.
+//! Existing users' settings, DB and thread history live at those paths, so moving them would
+//! be an accident. Every macOS path is pinned by a unit test.
 //!
-//! ## Design for testability (important)
+//! ## Testability
 //!
-//! The core of the branch is the `*_on` internal function, which receives `Platform` and the environment variable acquisition function as arguments.
-//! = **You can also test macOS path generation on Windows and Linux. **
+//! The branch points are the `*_on` functions, which take `Platform` and an environment
+//! lookup so tests can generate macOS paths on Windows and Linux CI. A
+//! `#[cfg(target_os = "macos")]` test would verify nothing elsewhere, and a Windows-port
+//! change could silently break mac; shared code keeps that check mechanical.
 //!
-//! If you write the test with `#[cfg(target_os = "macos")]`, the expected value for mac will be
-//! Not verified, Windows/Linux CI cannot guarantee that "**mac is not broken**".
-//! Since changing the W phase enters the shared code, it should be able to be stopped mechanically.
+//! ## Replacement ports
 //!
-//! ## Replacement port
-//!
-//! If you put one `MYCODER_HOME`, all config/data/state/cache will be replaced from the root
-//! (because the test does not touch real user data). Individual compatibility variables
-//! (`MYCODER_LOG_DIR` / `MYCODER_CRASH_DIR` / `MYCODER_SHELL_PATH_CACHE` / `MYCODER_GUI_SOCK`)
-//! also works as before.
-//!
-//! **The document folder ([`documents_dir`]) is not involved in `MYCODER_HOME`. ** That's not the state of the app.
-//! Place `MYCODER_DOCUMENTS_DIR` separately for the tests you want to isolate in the user's artifact storage area.
+//! `MYCODER_HOME` replaces config/data/state/cache from the root, which is how tests and
+//! isolated runs avoid real user data; the compatibility variables (`MYCODER_LOG_DIR` /
+//! `MYCODER_CRASH_DIR` / `MYCODER_SHELL_PATH_CACHE` / `MYCODER_GUI_SOCK`) still work. The
+//! documents folder ([`documents_dir`]) is deliberately not covered by `MYCODER_HOME`: it is
+//! the user's storage, not app state; isolate it with `MYCODER_DOCUMENTS_DIR`.
 
 use std::ffi::OsString;
+use std::io;
 use std::path::{Path, PathBuf};
 
 /// The app directory name. This is also the end of `Library/Application Support/mycoder` on macOS.
 const APP: &str = "mycoder";
 
-/// Platform distinctions that change how paths are determined.
+/// Which OS's path conventions to follow.
 ///
-/// `target_os` Represents the "style of passing" rather than itself. Unix other than Linux (BSD, etc.)
-/// Posted in [`Platform::Linux`] as it follows XDG.
+/// This is not `target_os`: other Unixes (BSD) follow XDG and are treated as Linux.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Platform {
     MacOs,
@@ -52,52 +51,49 @@ pub enum Platform {
 impl Platform {
     /// The platform you are running on.
     pub fn current() -> Platform {
+        // Linux is the only platform mycoder ships; the other branches exist so the path
+        // rules can be tested here and so a Windows port has them ready.
         Platform::Linux
     }
 }
 
-/// Read the real environment variables. The test replaces a function with the same form as this.
+/// Read the real environment variables. Tests replace this with a lookup of their own.
 fn real_var(key: &str) -> Option<OsString> {
-    if let Some(value) = std::env::var_os(key) {
-        return Some(value);
-    }
-    // Backward compatibility: scripts written for the previous brand still set
-    // NECODER_* variables. The new name always wins when both are present.
-    if let Some(suffix) = key.strip_prefix("MYCODER_") {
-        return std::env::var_os(format!("NECODER_{suffix}"));
-    }
-    None
+    std::env::var_os(key).or_else(|| {
+        // Backward compatibility: scripts written for the previous brand still set
+        // NECODER_* variables. The new name always wins when both are present.
+        let suffix = key.strip_prefix("MYCODER_")?;
+        std::env::var_os(format!("NECODER_{suffix}"))
+    })
 }
 
-// ---------------------------------------------------------------------------
-// Public API (caller only uses this)
-// ---------------------------------------------------------------------------
+// Public API: the only functions the rest of the workspace calls.
 
 /// Home directory.
 ///
-/// `HOME` for macOS/Linux. Windows is `USERPROFILE` → (if not) `HOMEDRIVE`+`HOMEPATH` →
-/// Finally, look at `HOME` (set by Git Bash / MSYS).
+/// `HOME` on macOS/Linux. On Windows: `USERPROFILE`, then `HOMEDRIVE` + `HOMEPATH`, then
+/// `HOME` (set by Git Bash / MSYS).
 pub fn home_dir() -> Option<PathBuf> {
     home_on(Platform::current(), &real_var)
 }
 
-/// A place for things that people edit (settings.json / keymap.json / themes).
+/// Where people edit things (settings.json / keymap.json / themes).
 ///
-/// Reasons for using Roaming on Windows: It is synchronized to the server in a domain environment, and the settings are attached to other machines.
+/// Windows uses Roaming because a domain profile syncs it, so settings follow the user.
 pub fn config_dir() -> Option<PathBuf> {
     config_dir_on(Platform::current(), &real_var)
 }
 
-/// A place for things that the machine reads and writes (mycoder.db/blobs).
+/// Where the machine reads and writes (mycoder.db / blobs).
 ///
-/// Reasons to use Local on Windows: **Roaming DBs and blobs that can be several hundred MB kills logon**
-/// (Listed in profile synchronization in domain environment). “Settings edited by humans = Roaming / Settings written by machines = Local”
-/// is Windows etiquette.
+/// Windows uses Local because a Roaming DB and blobs of several hundred MB kill logon when
+/// the profile is synced. The Windows etiquette is: settings edited by humans go to
+/// Roaming, settings written by machines go to Local.
 pub fn data_dir() -> Option<PathBuf> {
     data_dir_on(Platform::current(), &real_var)
 }
 
-/// Place for status (logs/crashes). Local, same as data on Windows.
+/// Place for state (logs / crashes). Local on Windows, same as data.
 pub fn state_dir() -> Option<PathBuf> {
     state_dir_on(Platform::current(), &real_var)
 }
@@ -107,34 +103,39 @@ pub fn cache_dir() -> Option<PathBuf> {
     cache_dir_on(Platform::current(), &real_var)
 }
 
-/// Control IPC mouth.
+/// Control IPC endpoint.
 ///
-/// - macOS: `~/.mycoder/gui.sock` (short path that fits in `SUN_LEN` ~104B)
-/// - Linux: `$XDG_RUNTIME_DIR/mycoder/gui.sock` (same as mac if not `~/.mycoder/gui.sock`)
-/// - Windows: `\\.\pipe\mycoder-gui-<user>` (**named pipe**. TCP loopback is
-///   I won't take it because it will get hit and the "single path of operations that should be protected" will be broken., §D2)
+/// - macOS: `~/.mycoder/gui.sock` (short enough for `SUN_LEN`, about 104 bytes).
+/// - Linux: `$XDG_RUNTIME_DIR/mycoder/gui.sock`, or `~/.mycoder/gui.sock` without
+///   `XDG_RUNTIME_DIR`.
+/// - Windows: the named pipe `\\.\pipe\mycoder-gui-<user>`, not TCP loopback: a port can
+///   collide, which would break the one path that must be protected.
+///
+/// `MYCODER_GUI_SOCK` overrides every platform.
 pub fn runtime_socket() -> Option<PathBuf> {
     runtime_socket_on(Platform::current(), &real_var)
 }
 
-/// "mycoder Dev.app" for verification (LSEnvironment of `scripts/bundle-mac.sh release dev`, Info.plist is
-/// Is it running as `MYCODER_DEV_BUNDLE`)? The Dev version divides the status into `MYCODER_HOME` and the commonly used
-/// I'm running it side by side with mycoder, so I won't touch anything shared with regular users: my own updates (running
-/// If you replace .app with the release version, the entire LSEnvironment will disappear and common data will be shared from the next startup),
-/// Location for `mycodercli`'s shim (~/.local/bin)/agent skills.
+/// Whether this is the "mycoder Dev.app" verification bundle (`MYCODER_DEV_BUNDLE` in its
+/// LSEnvironment, set by `scripts/bundle-mac.sh release dev`).
+///
+/// It runs side by side with a regular install, dividing state via `MYCODER_HOME` so it
+/// touches nothing shared; a release .app drops that LSEnvironment and shares data again.
 pub fn is_dev_bundle() -> bool {
     real_var("MYCODER_DEV_BUNDLE").is_some()
 }
 
-/// User's **Documents folder** (parent of Chat mode artifacts `docs/CHAT.md` §2.2).
+/// The user's **Documents folder**, parent of Chat mode artifacts (`docs/CHAT.md` §2.2).
 ///
-/// - macOS: `~/Documents` (Display name in Finder is "Document". Actual path remains in English)
-/// - Linux: `XDG_DOCUMENTS_DIR` for `user-dirs.dirs` (`~/documents` in Japanese environments). If not, `~/Documents`
-/// - Windows: **The caller draws and passes Known Folder (`FOLDERID_Documents`)**. OneDrive backup
-///   If on, the entity is redirected to `OneDrive\Documents`, and `%USERPROFILE%\Documents`'s
-///   The decisive blow is off. This crate has zero dependencies, so it can't call Win32 — only kill it decisively if it's not passed.
+/// - macOS: `~/Documents` (Finder displays "Document", the path stays English).
+/// - Linux: `XDG_DOCUMENTS_DIR` from `user-dirs.dirs` (a Japanese desktop points it at
+///   `~/documents`), otherwise `~/Documents`.
+/// - Windows: the caller passes the Known Folder (`FOLDERID_Documents`), because OneDrive
+///   backup redirects it and `%USERPROFILE%\Documents` is only the fallback. This crate has
+///   zero dependencies and cannot call Win32 itself.
 ///
-/// Replaceable with `MYCODER_DOCUMENTS_DIR` (for testing and isolation runs). Don't get involved in `MYCODER_HOME`.
+/// `MYCODER_DOCUMENTS_DIR` replaces it (for tests and isolated runs); `MYCODER_HOME` does
+/// not apply.
 pub fn documents_dir(windows_known_folder: Option<PathBuf>) -> Option<PathBuf> {
     documents_dir_on(
         Platform::current(),
@@ -169,15 +170,15 @@ pub fn external_agents_dir() -> Option<PathBuf> {
     Some(data_dir()?.join("external_agents"))
 }
 
-/// A place for mycoder to put his own tools (Settings "Installation" / 2026-10-19).
-/// `node/` (as is from the official Node.js distribution) and `npm/` (mycoder put it in `npm install -g --prefix`)
-/// Agent CLI). Add to the end of PATH of mycoder at startup ([`host`]
-/// `append_toolchain_to_path`) = Items in the computer are used first.
+/// Where mycoder installs its own tools (Settings "Installation"): `node/` from the
+/// official Node.js distribution and `npm/` (agent CLIs installed with
+/// `npm install -g --prefix`). `host` appends it to PATH at startup, so tools already
+/// installed on the machine still win over the bundled ones.
 pub fn toolchain_dir() -> Option<PathBuf> {
     Some(data_dir()?.join("toolchain"))
 }
 
-/// ACP public registry cache file. Can be replaced with `MYCODER_ACP_REGISTRY_CACHE` (for testing).
+/// ACP public registry cache file. `MYCODER_ACP_REGISTRY_CACHE` replaces it (for tests).
 pub fn acp_registry_cache() -> Option<PathBuf> {
     if let Some(path) = real_var("MYCODER_ACP_REGISTRY_CACHE") {
         return Some(PathBuf::from(path));
@@ -189,7 +190,7 @@ pub fn acp_registry_cache() -> Option<PathBuf> {
     )
 }
 
-/// Log storage. Can be replaced with `MYCODER_LOG_DIR` (compatible).
+/// Log storage. `MYCODER_LOG_DIR` replaces it (compatible).
 pub fn logs_dir() -> Option<PathBuf> {
     if let Some(path) = real_var("MYCODER_LOG_DIR") {
         return Some(PathBuf::from(path));
@@ -197,7 +198,7 @@ pub fn logs_dir() -> Option<PathBuf> {
     Some(state_dir()?.join("logs"))
 }
 
-/// Location for crash logs. Can be replaced with `MYCODER_CRASH_DIR` (compatible).
+/// Location for crash logs. `MYCODER_CRASH_DIR` replaces it (compatible).
 pub fn crashes_dir() -> Option<PathBuf> {
     if let Some(path) = real_var("MYCODER_CRASH_DIR") {
         return Some(PathBuf::from(path));
@@ -205,10 +206,10 @@ pub fn crashes_dir() -> Option<PathBuf> {
     Some(state_dir()?.join("crashes"))
 }
 
-/// PATH cache for login shell. Can be replaced with `MYCODER_SHELL_PATH_CACHE` (compatible).
+/// Cache of the login-shell PATH. `MYCODER_SHELL_PATH_CACHE` replaces it (compatible).
 ///
-/// **`None`** on Windows. Windows does not have a concept of PATH for login shell, and the environment variable PATH is
-/// Since it is inherited as is to the child process, there is no object to cache (§D1).
+/// **`None` on Windows**: there is no login-shell PATH concept, the environment's PATH is
+/// inherited by child processes as-is, so there is nothing to cache.
 pub fn shell_path_cache() -> Option<PathBuf> {
     if let Some(path) = real_var("MYCODER_SHELL_PATH_CACHE") {
         return Some(PathBuf::from(path));
@@ -216,12 +217,12 @@ pub fn shell_path_cache() -> Option<PathBuf> {
     shell_path_cache_on(Platform::current(), &real_var)
 }
 
-/// Convert the existing path into "**canonical form that can be used for comparison**".
+/// The canonical form of an existing path, for comparisons.
 ///
-/// I used to normalize the Windows verbatim format (`\\?\C:\…`) (2026-08-22, git status
-/// Actual damage not colored). I returned to using `std::fs::canonicalize` as is by dedicating it to Linux.
-/// Always call through this function (future normalization insertion point).
-pub fn canonicalize(path: impl AsRef<Path>) -> std::io::Result<PathBuf> {
+/// This is `std::fs::canonicalize` on purpose: normalizing the Windows verbatim prefix
+/// (`\\?\C:\…`) here once caused real trouble in git status (2026-08-22), and mycoder is
+/// Linux-only now. Go through this function so future normalization has one insertion point.
+pub fn canonicalize(path: impl AsRef<Path>) -> io::Result<PathBuf> {
     std::fs::canonicalize(path)
 }
 
@@ -232,10 +233,11 @@ pub fn canonicalize_or_keep(path: impl AsRef<Path>) -> PathBuf {
 }
 
 // ---------------------------------------------------------------------------
-// Internal (inject and call Platform and environment variables from the test)
+// Internal: Platform and the environment lookup are arguments so tests can drive
+// every branch on every OS.
 // ---------------------------------------------------------------------------
 
-/// `MYCODER_HOME` (total replacement port). If set, all config/data/state/cache will be here.
+/// `MYCODER_HOME` (total replacement port). If set, all config/data/state/cache live here.
 fn mycoder_home_on(var: &impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     var("MYCODER_HOME").map(PathBuf::from)
 }
@@ -250,6 +252,8 @@ fn home_on(platform: Platform, var: &impl Fn(&str) -> Option<OsString>) -> Optio
                 let drive = var("HOMEDRIVE")?;
                 let path = var("HOMEPATH")?;
                 let mut joined = drive;
+                // push, not Path::join: HOMEPATH starts with `\`, and join follows the
+                // running OS, which would not be Windows when the tests run on Linux.
                 joined.push(path);
                 Some(PathBuf::from(joined))
             })
@@ -258,7 +262,8 @@ fn home_on(platform: Platform, var: &impl Fn(&str) -> Option<OsString>) -> Optio
     }
 }
 
-/// macOS app support directory. **Do not change this string** (§D8).
+/// macOS application-support directory. The string is part of the golden rule: do not
+/// change it.
 fn macos_support_dir(app: &str, var: &impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     Some(
         home_on(Platform::MacOs, var)?
@@ -267,27 +272,25 @@ fn macos_support_dir(app: &str, var: &impl Fn(&str) -> Option<OsString>) -> Opti
     )
 }
 
-/// Absolute path determination in the sense of POSIX (starting with `/`).
-///
-/// Do not use **`Path::is_absolute()`. ** That is determined by the "rules of the running OS", so
-/// When testing Linux behavior on Windows, `/custom/config` is considered a "relative path" and crashes
-/// (Actually stepped on 2026-08-22). This crate is ``in the style of the target Platform, not the running OS.''
-/// Because it is there to determine the path, the judgment side does not depend on the running OS.
-fn is_posix_absolute(value: &OsString) -> bool {
-    value.to_string_lossy().starts_with('/')
+/// The value of an XDG variable, or `None` when it is unset or relative (the XDG spec
+/// says a relative value counts as unset).
+fn xdg_path(variable: &str, var: &impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    // Do not use Path::is_absolute: it follows the running OS, so `/custom/config` would
+    // count as relative when the Linux branch is tested on Windows (hit on 2026-08-22).
+    // Paths here are always interpreted in the style of the target Platform.
+    var(variable)
+        .filter(|value| value.to_string_lossy().starts_with('/'))
+        .map(PathBuf::from)
 }
 
-/// XDG directory. If there is `$<variable>` then that, otherwise `~/<fallback>`.
+/// XDG directory: `$<variable>` when set and absolute, otherwise `~/<fallback>`.
 fn xdg_dir(
     variable: &str,
     fallback: &str,
     var: &impl Fn(&str) -> Option<OsString>,
 ) -> Option<PathBuf> {
-    let base = match var(variable) {
-        // XDG specification: If a relative path is included, treat it as "unset"
-        Some(value) if is_posix_absolute(&value) => PathBuf::from(value),
-        _ => home_on(Platform::Linux, var)?.join(fallback),
-    };
+    let base = xdg_path(variable, var)
+        .or_else(|| home_on(Platform::Linux, var).map(|home| home.join(fallback)))?;
     Some(base.join(APP))
 }
 
@@ -305,10 +308,7 @@ fn documents_dir_on(
         Platform::MacOs => Some(home.join("Documents")),
         Platform::Windows => Some(windows_known_folder.unwrap_or_else(|| home.join("Documents"))),
         Platform::Linux => {
-            let config = match var("XDG_CONFIG_HOME") {
-                Some(value) if is_posix_absolute(&value) => PathBuf::from(value),
-                _ => home.join(".config"),
-            };
+            let config = xdg_path("XDG_CONFIG_HOME", var).unwrap_or_else(|| home.join(".config"));
             let configured = read(&config.join("user-dirs.dirs"))
                 .and_then(|text| xdg_user_dir(&text, "XDG_DOCUMENTS_DIR", &home));
             Some(configured.unwrap_or_else(|| home.join("Documents")))
@@ -316,9 +316,12 @@ fn documents_dir_on(
     }
 }
 
-/// Subtract 1 item from `user-dirs.dirs`. The format is `XDG_DOCUMENTS_DIR="$HOME/\u{30c9}\u{30ad}\u{30e5}\u{30e1}\u{30f3}\u{30c8}"`
-/// (The value must be `$HOME/…` or an absolute path. Otherwise, it is invalid according to the xdg-user-dirs specification.)
-/// If there are multiple lines with the same key, the last line wins (same as when you source in the shell).
+/// Pick one entry out of `user-dirs.dirs`, whose lines look like
+/// `XDG_DOCUMENTS_DIR="$HOME/Documents"`.
+///
+/// The value must be `$HOME/…` or an absolute path; anything else is invalid per the
+/// xdg-user-dirs specification. For repeated keys the last line wins, as it would when a
+/// shell sources the file.
 fn xdg_user_dir(text: &str, key: &str, home: &Path) -> Option<PathBuf> {
     text.lines()
         .filter_map(|line| {
@@ -337,53 +340,64 @@ fn xdg_user_dir(text: &str, key: &str, home: &Path) -> Option<PathBuf> {
         .next_back()
 }
 
-fn config_dir_on(platform: Platform, var: &impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+/// Base directory for one kind of per-user file: `MYCODER_HOME` when set, otherwise the
+/// platform convention. `windows` and `xdg` are the (variable, fallback) pairs for each OS.
+fn base_dir_on(
+    platform: Platform,
+    var: &impl Fn(&str) -> Option<OsString>,
+    windows: (&str, &str),
+    xdg: (&str, &str),
+) -> Option<PathBuf> {
     if let Some(root) = mycoder_home_on(var) {
         return Some(root);
     }
     match platform {
         Platform::MacOs => macos_support_dir(APP, var),
-        // Roaming (settings should also come with other machines)
-        Platform::Windows => windows_base(var, "APPDATA", "AppData/Roaming"),
-        Platform::Linux => xdg_dir("XDG_CONFIG_HOME", ".config", var),
+        Platform::Windows => windows_base(var, windows.0, windows.1),
+        Platform::Linux => xdg_dir(xdg.0, xdg.1, var),
     }
+}
+
+fn config_dir_on(platform: Platform, var: &impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    // Roaming: settings should follow the user to other machines.
+    base_dir_on(
+        platform,
+        var,
+        ("APPDATA", "AppData/Roaming"),
+        ("XDG_CONFIG_HOME", ".config"),
+    )
 }
 
 fn data_dir_on(platform: Platform, var: &impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    if let Some(root) = mycoder_home_on(var) {
-        return Some(root);
-    }
-    match platform {
-        Platform::MacOs => macos_support_dir(APP, var),
-        // Local (DB and blob can be hundreds of MB; putting it in Roaming will kill logon)
-        Platform::Windows => windows_base(var, "LOCALAPPDATA", "AppData/Local"),
-        Platform::Linux => xdg_dir("XDG_DATA_HOME", ".local/share", var),
-    }
+    // Local: the DB and blobs can be hundreds of MB, and Roaming would kill logon.
+    base_dir_on(
+        platform,
+        var,
+        ("LOCALAPPDATA", "AppData/Local"),
+        ("XDG_DATA_HOME", ".local/share"),
+    )
 }
 
 fn state_dir_on(platform: Platform, var: &impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    if let Some(root) = mycoder_home_on(var) {
-        return Some(root);
-    }
-    match platform {
-        Platform::MacOs => macos_support_dir(APP, var),
-        Platform::Windows => windows_base(var, "LOCALAPPDATA", "AppData/Local"),
-        Platform::Linux => xdg_dir("XDG_STATE_HOME", ".local/state", var),
-    }
+    base_dir_on(
+        platform,
+        var,
+        ("LOCALAPPDATA", "AppData/Local"),
+        ("XDG_STATE_HOME", ".local/state"),
+    )
 }
 
 fn cache_dir_on(platform: Platform, var: &impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
-    if let Some(root) = mycoder_home_on(var) {
-        return Some(root);
-    }
-    match platform {
-        Platform::MacOs => macos_support_dir(APP, var),
-        Platform::Windows => windows_base(var, "LOCALAPPDATA", "AppData/Local"),
-        Platform::Linux => xdg_dir("XDG_CACHE_HOME", ".cache", var),
-    }
+    base_dir_on(
+        platform,
+        var,
+        ("LOCALAPPDATA", "AppData/Local"),
+        ("XDG_CACHE_HOME", ".cache"),
+    )
 }
 
-/// `%APPDATA%` / `%LOCALAPPDATA%` for Windows. If there is no environment variable, it will be set at the default location from home.
+/// `%APPDATA%` / `%LOCALAPPDATA%` on Windows, falling back to the default location under
+/// home when the variable is missing.
 fn windows_base(
     var: &impl Fn(&str) -> Option<OsString>,
     variable: &str,
@@ -416,17 +430,18 @@ fn runtime_socket_on(
         return Some(PathBuf::from(path));
     }
     match platform {
-        // Existing path on mac. Do not change (§D8)
+        // Existing path on mac. Do not change it.
         Platform::MacOs => Some(home_on(platform, var)?.join(".mycoder/gui.sock")),
         Platform::Linux => match var("XDG_RUNTIME_DIR") {
             Some(runtime) => Some(PathBuf::from(runtime).join(APP).join("gui.sock")),
             None => Some(home_on(platform, var)?.join(".mycoder/gui.sock")),
         },
         Platform::Windows => {
-            // Named pipe. Do not conflict with other users' names, including usernames.
+            // Named pipe, with the user in the name so two accounts never collide.
             let user = var("USERNAME")
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "default".to_string());
+            // A pipe name is one path component: `DOMAIN\user` would read as a hierarchy.
             let sanitized: String = user
                 .chars()
                 .map(|character| {
@@ -443,14 +458,14 @@ fn runtime_socket_on(
 }
 
 // ---------------------------------------------------------------------------
-// test
+// Tests
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// Pretending to be an environment variable. Subtract from `&[(key, value)]`.
+    /// An environment lookup over a fixed table of `(key, value)` pairs.
     fn env(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<OsString> {
         move |key: &str| {
             pairs
@@ -463,14 +478,13 @@ mod tests {
     const MAC: &[(&str, &str)] = &[("HOME", "/Users/test")];
 
     // -----------------------------------------------------------------------
-    // macOS — Fixing the current return value so that it does not change a single character (§D8)
+    // macOS: the current return values are pinned so they cannot change by a single
+    // character (the golden rule). These run on Windows/Linux CI too: a
+    // `#[cfg(target_os = "macos")]` test would verify the mac expectations nowhere else.
     //
-    // These also run on Windows/Linux CI**. `#[cfg(target_os = "macos")]`
-    // If you turn it off, other platforms can't guarantee that you haven't broken your Mac.
-    //
-    // Compare with `PathBuf` instead of string: `join` uses the delimiter of the running OS, so
-    // Mix like `/Users/test\Library/Application Support` on Windows. `Path`'s
-    // Comparison is done on a component-by-component basis, and Windows treats both `/` and `\` as delimiters, so they match.
+    // Compare PathBufs, not strings: `join` uses the running OS's delimiter, so on
+    // Windows this mixes `/Users/test\Library/...`. Comparison is component-wise, and
+    // Windows treats both `/` and `\` as separators, so both sides still match.
     // -----------------------------------------------------------------------
 
     #[test]
@@ -487,41 +501,34 @@ mod tests {
     fn macos_every_file_path_is_unchanged() {
         let var = env(MAC);
         let support = PathBuf::from("/Users/test/Library/Application Support/mycoder");
-        // One-to-one correspondence with the path created by the code before replacement
+        // One-to-one correspondence with the paths the code created before this crate.
         assert_eq!(
             config_dir_on(Platform::MacOs, &var).map(|dir| dir.join("settings.json")),
-            Some(support.join("settings.json")),
-            "settings_core.rs:261"
+            Some(support.join("settings.json"))
         );
         assert_eq!(
             config_dir_on(Platform::MacOs, &var).map(|dir| dir.join("keymap.json")),
-            Some(support.join("keymap.json")),
-            "main.rs \u{306e}\u{30e6}\u{30fc}\u{30b6}\u{30fc} keymap"
+            Some(support.join("keymap.json"))
         );
         assert_eq!(
             data_dir_on(Platform::MacOs, &var).map(|dir| dir.join("mycoder.db")),
-            Some(support.join("mycoder.db")),
-            "storage.rs:155"
+            Some(support.join("mycoder.db"))
         );
         assert_eq!(
             data_dir_on(Platform::MacOs, &var).map(|dir| dir.join("blobs")),
-            Some(support.join("blobs")),
-            "storage.rs:161"
+            Some(support.join("blobs"))
         );
         assert_eq!(
             state_dir_on(Platform::MacOs, &var).map(|dir| dir.join("logs")),
-            Some(support.join("logs")),
-            "logging.rs:27"
+            Some(support.join("logs"))
         );
         assert_eq!(
             state_dir_on(Platform::MacOs, &var).map(|dir| dir.join("crashes")),
-            Some(support.join("crashes")),
-            "crash.rs:29"
+            Some(support.join("crashes"))
         );
         assert_eq!(
             shell_path_cache_on(Platform::MacOs, &var),
-            Some(support.join("shell-path")),
-            "shell_env.rs:50"
+            Some(support.join("shell-path"))
         );
     }
 
@@ -530,8 +537,7 @@ mod tests {
         let var = env(MAC);
         assert_eq!(
             runtime_socket_on(Platform::MacOs, &var),
-            Some(PathBuf::from("/Users/test/.mycoder/gui.sock")),
-            "control_ipc.rs:31"
+            Some(PathBuf::from("/Users/test/.mycoder/gui.sock"))
         );
     }
 
@@ -553,16 +559,12 @@ mod tests {
         ("USERNAME", "test"),
     ];
 
-    /// **Windows paths are compared ignoring delimiters. **
+    /// Compare Windows paths while ignoring the delimiter.
     ///
-    /// Expected values for mac can be compared between `PathBuf` (Windows treats both `/` and `\` as delimiters, so
-    /// Match in component comparison). **But the reverse is not true** — mac/Linux uses `\`
-    /// Since it is treated as **just a character**, `PathBuf::from(r"C:\a\b")` becomes one component,
-    /// Does not match `C:\a\b/mycoder` assembled with `join`.
-    ///
-    /// Actually crashed on CI test-macos on 2026-08-24. ``Expected values for Mac can be verified on Windows.
-    /// Even though I had taken into account the following, the **reverse direction was missing**. This crate is trying to prevent
-    /// This is a mirror image of a bug (followed by the rules of the running OS), so I'll leave it here as a lesson learned.
+    /// mac expectations can be compared as `PathBuf` on any OS because Windows treats both
+    /// `/` and `\` as separators. The reverse is not true: mac/Linux treats `\` as an
+    /// ordinary character, so `PathBuf::from(r"C:\a\b")` is one component and never matches
+    /// `C:\a\b/mycoder` assembled with `join`. This broke test-macos on CI on 2026-08-24.
     fn assert_windows_path(actual: Option<PathBuf>, expected: &str, note: &str) {
         let actual = actual.expect(note);
         let normalize = |text: &str| text.replace('\\', "/");
@@ -579,18 +581,18 @@ mod tests {
         assert_windows_path(
             config_dir_on(Platform::Windows, &var),
             r"C:\Users\test\AppData\Roaming\mycoder",
-            "\u{4eba}\u{304c}\u{7de8}\u{96c6}\u{3059}\u{308b}\u{8a2d}\u{5b9a}\u{306f} Roaming",
+            "human-edited settings go to Roaming",
         );
         // DBs and blobs can be hundreds of MB. Logon dies when placed in Roaming
         assert_windows_path(
             data_dir_on(Platform::Windows, &var),
             r"C:\Users\test\AppData\Local\mycoder",
-            "DB \u{3068} blob \u{306f} Local",
+            "the DB and blobs go to Local",
         );
         assert_windows_path(
             state_dir_on(Platform::Windows, &var),
             r"C:\Users\test\AppData\Local\mycoder",
-            "state \u{3082} Local",
+            "state is Local too",
         );
     }
 
@@ -604,12 +606,12 @@ mod tests {
             cache_dir_on(Platform::Windows, &var),
         ] {
             let rendered = dir
-                .expect("Windows path cannot be determined")
+                .expect("a Windows path is always determined")
                 .to_string_lossy()
                 .into_owned();
             assert!(
                 !rendered.contains("Library"),
-                "macOS \u{306e}\u{30c7}\u{30a3}\u{30ec}\u{30af}\u{30c8}\u{30ea}\u{540d}\u{304c} Windows \u{306b}\u{6f0f}\u{308c}\u{3066}\u{3044}\u{308b}: {rendered}"
+                "a macOS directory name leaked into a Windows path: {rendered}"
             );
         }
     }
@@ -625,7 +627,7 @@ mod tests {
 
     #[test]
     fn windows_pipe_name_sanitizes_domain_user() {
-        // If `DOMAIN\user` in the domain environment is left as is, it will become a hierarchy of pipe names
+        // Left as-is, a domain `DOMAIN\user` would become a hierarchy of pipe names.
         let var = env(&[("USERPROFILE", r"C:\Users\test"), ("USERNAME", r"CORP\a b")]);
         assert_eq!(
             runtime_socket_on(Platform::Windows, &var),
@@ -639,7 +641,7 @@ mod tests {
         assert_eq!(
             shell_path_cache_on(Platform::Windows, &var),
             None,
-            "Windows \u{306b} login shell PATH \u{306e}\u{6982}\u{5ff5}\u{306f}\u{7121}\u{3044}"
+            "Windows has no login-shell PATH"
         );
     }
 
@@ -649,17 +651,16 @@ mod tests {
         assert_windows_path(
             home_on(Platform::Windows, &var),
             r"C:\Users\test",
-            "HOMEDRIVE + HOMEPATH \u{3067}\u{30db}\u{30fc}\u{30e0}\u{304c}\u{7d44}\u{3081}\u{308b}",
+            "HOMEDRIVE + HOMEPATH builds the home directory",
         );
-        // Can be assembled from home even in an environment without APPDATA
+        // The directory can be assembled from home even without APPDATA
         assert_windows_path(
             config_dir_on(Platform::Windows, &var),
             r"C:\Users\test\AppData\Roaming\mycoder",
-            "APPDATA \u{4e0d}\u{5728}\u{3067}\u{3082}\u{30db}\u{30fc}\u{30e0}\u{304b}\u{3089}\u{7d44}\u{3081}\u{308b}",
+            "the directory is built from home without APPDATA",
         );
     }
 
-    // -----------------------------------------------------------------------
     // -----------------------------------------------------------------------
     // Documents folder (parent of Chat mode artifacts)
     // -----------------------------------------------------------------------
@@ -676,7 +677,7 @@ mod tests {
         );
     }
 
-    /// If a Known Folder redirected to OneDrive is passed, take precedence over `%USERPROFILE%\Documents`.
+    /// A Known Folder redirected to OneDrive wins over `%USERPROFILE%\Documents`.
     #[test]
     fn windows_documents_prefers_the_known_folder() {
         assert_windows_path(
@@ -684,39 +685,35 @@ mod tests {
                 Platform::Windows,
                 &env(WINDOWS),
                 &no_file,
-                Some(PathBuf::from(
-                    "C:\\Users\\test\\OneDrive\\\u{30c9}\u{30ad}\u{30e5}\u{30e1}\u{30f3}\u{30c8}",
-                )),
+                Some(PathBuf::from(r"C:\Users\test\OneDrive\Documents")),
             ),
-            "C:\\Users\\test\\OneDrive\\\u{30c9}\u{30ad}\u{30e5}\u{30e1}\u{30f3}\u{30c8}",
-            "Known Folder \u{3092}\u{305d}\u{306e}\u{307e}\u{307e}\u{4f7f}\u{3046}",
+            r"C:\Users\test\OneDrive\Documents",
+            "the Known Folder is used as-is",
         );
         assert_windows_path(
             documents_dir_on(Platform::Windows, &env(WINDOWS), &no_file, None),
             r"C:\Users\test\Documents",
-            "\u{5f15}\u{3051}\u{306a}\u{304b}\u{3063}\u{305f}\u{6642}\u{3060}\u{3051}\u{6c7a}\u{3081}\u{6253}\u{3061}\u{306b}\u{5012}\u{3059}",
+            "the default is used only when it is missing",
         );
     }
 
     #[test]
     fn linux_documents_follows_user_dirs() {
         let var = env(&[("HOME", "/home/test")]);
-        let japanese = |path: &Path| {
+        let user_dirs = |path: &Path| {
             (path == Path::new("/home/test/.config/user-dirs.dirs")).then(|| {
-                "# comment\nXDG_DESKTOP_DIR=\"$HOME/\u{30c7}\u{30b9}\u{30af}\u{30c8}\u{30c3}\u{30d7}\"\nXDG_DOCUMENTS_DIR=\"$HOME/\u{30c9}\u{30ad}\u{30e5}\u{30e1}\u{30f3}\u{30c8}\"\n"
+                "# comment\nXDG_DESKTOP_DIR=\"$HOME/Desktop\"\nXDG_DOCUMENTS_DIR=\"$HOME/Docs\"\n"
                     .to_string()
             })
         };
         assert_eq!(
-            documents_dir_on(Platform::Linux, &var, &japanese, None),
-            Some(PathBuf::from(
-                "/home/test/\u{30c9}\u{30ad}\u{30e5}\u{30e1}\u{30f3}\u{30c8}"
-            ))
+            documents_dir_on(Platform::Linux, &var, &user_dirs, None),
+            Some(PathBuf::from("/home/test/Docs"))
         );
         assert_eq!(
             documents_dir_on(Platform::Linux, &var, &no_file, None),
             Some(PathBuf::from("/home/test/Documents")),
-            "user-dirs.dirs \u{304c}\u{7121}\u{3051}\u{308c}\u{3070} ~/Documents"
+            "without user-dirs.dirs it falls back to ~/Documents"
         );
     }
 
@@ -727,7 +724,7 @@ mod tests {
             xdg_user_dir("XDG_DOCUMENTS_DIR=\"/mnt/docs\"", "XDG_DOCUMENTS_DIR", home),
             Some(PathBuf::from("/mnt/docs"))
         );
-        // `$HOME/` means "This type is invalid". Relative paths are also invalid.
+        // `$HOME/` alone means "unset"; relative paths are invalid too.
         assert_eq!(
             xdg_user_dir("XDG_DOCUMENTS_DIR=\"$HOME/\"", "XDG_DOCUMENTS_DIR", home),
             None
@@ -743,7 +740,7 @@ mod tests {
         );
     }
 
-    /// The document folder does not work if the user's artifact storage = `MYCODER_HOME`. Only dedicated variables work.
+    /// `MYCODER_HOME` does not move the documents folder; only its own variable does.
     #[test]
     fn documents_ignore_mycoder_home_but_honor_their_own_override() {
         let isolated = env(&[("HOME", "/Users/test"), ("MYCODER_HOME", "/tmp/iso")]);
@@ -763,7 +760,8 @@ mod tests {
         }
     }
 
-    // Linux — Regression test for the current bug of “Create Library/Application Support on Linux”
+    // -----------------------------------------------------------------------
+    // Linux: regression test for the old bug that created a macOS directory on Linux
     // -----------------------------------------------------------------------
 
     #[test]
@@ -806,7 +804,7 @@ mod tests {
 
     #[test]
     fn linux_ignores_relative_xdg_variables() {
-        // XDG specification: Treat relative paths as unset
+        // XDG spec: a relative path counts as unset
         let var = env(&[("HOME", "/home/test"), ("XDG_CONFIG_HOME", "relative/path")]);
         assert_eq!(
             config_dir_on(Platform::Linux, &var),
@@ -832,7 +830,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // MYCODER_HOME (overall replacement port)
+    // MYCODER_HOME (total replacement port)
     // -----------------------------------------------------------------------
 
     #[test]
@@ -880,15 +878,16 @@ mod tests {
 
     #[test]
     fn canonicalize_matches_a_path_built_the_way_git_reports_it() {
-        // Make a round trip using the real path (guarantee that it matches the form returned by the external command).
+        // Round-trip a real path to prove it matches the form external commands report.
         let temporary = std::env::temp_dir();
-        let canonical = canonicalize(&temporary).expect("The temporary directory exists");
+        let canonical = canonicalize(&temporary).expect("the temporary directory exists");
         let rendered = canonical.to_string_lossy();
         assert!(
             !rendered.starts_with(r"\\?\"),
-            "verbatim \u{30d7}\u{30ec}\u{30d5}\u{30a3}\u{30af}\u{30b9}\u{304c}\u{6b8b}\u{3063}\u{3066}\u{3044}\u{308b}: {rendered}"
+            "the Windows verbatim prefix is still there: {rendered}"
         );
-        // Paths that differ only in delimiter characters match as Path (= they can be excluded from normalization)
+        // Paths that differ only in delimiter characters compare equal, so no
+        // normalization is needed.
         let with_forward_slashes = PathBuf::from(rendered.replace('\\', "/"));
         assert_eq!(canonical, with_forward_slashes);
     }

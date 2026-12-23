@@ -65,20 +65,12 @@ impl EditorView {
     /// (clamped to the sorted file). Returns false when the file was already sorted.
     pub fn sort_lines(&mut self, descending: bool, cx: &mut Context<Self>) -> bool {
         let snapshot = self.buffer.snapshot();
-        let caret = snapshot.byte_to_point(self.primary().head);
-        let wanted = (
-            caret.row,
-            caret.column.min(snapshot.line_len_bytes(caret.row)),
-        );
+        let wanted = self.caret_point(&snapshot);
         let changed = self.buffer.sort_lines(descending);
         if !changed {
             return false;
         }
-        let snapshot = self.buffer.snapshot();
-        let row = wanted.0.min(snapshot.line_count().saturating_sub(1));
-        let column = wanted.1.min(snapshot.line_len_bytes(row));
-        let offset = snapshot.point_to_byte(BufferPoint::new(row, column));
-        self.buffer.set_selections(vec![Selection::cursor(offset)]);
+        self.restore_caret(wanted);
         self.after_edit(cx);
         true
     }
@@ -88,11 +80,7 @@ impl EditorView {
     /// step; the caret keeps its (row, column) (clamped). Returns false when nothing changed.
     pub fn transform_lines(&mut self, utility: LineUtility, cx: &mut Context<Self>) -> bool {
         let snapshot = self.buffer.snapshot();
-        let caret = snapshot.byte_to_point(self.primary().head);
-        let wanted = (
-            caret.row,
-            caret.column.min(snapshot.line_len_bytes(caret.row)),
-        );
+        let wanted = self.caret_point(&snapshot);
         let range = match self
             .buffer
             .selections()
@@ -106,13 +94,28 @@ impl EditorView {
         if !changed {
             return false;
         }
+        self.restore_caret(wanted);
+        self.after_edit(cx);
+        true
+    }
+
+    /// The caret's `(row, column)` with the column clipped to its line, saved before an edit and
+    /// passed to [`Self::restore_caret`] after it.
+    fn caret_point(&self, snapshot: &BufferSnapshot) -> (usize, usize) {
+        let caret = snapshot.byte_to_point(self.primary().head);
+        (
+            caret.row,
+            caret.column.min(snapshot.line_len_bytes(caret.row)),
+        )
+    }
+
+    /// Put the caret back at `wanted` after an edit, clamped to the new text.
+    fn restore_caret(&mut self, wanted: (usize, usize)) {
         let snapshot = self.buffer.snapshot();
         let row = wanted.0.min(snapshot.line_count().saturating_sub(1));
         let column = wanted.1.min(snapshot.line_len_bytes(row));
         let offset = snapshot.point_to_byte(BufferPoint::new(row, column));
         self.buffer.set_selections(vec![Selection::cursor(offset)]);
-        self.after_edit(cx);
-        true
     }
 
     /// Backspace once (for type-through of completion popup; same post-processing as via action).
@@ -389,6 +392,18 @@ impl EditorView {
     /// Highlight tracking is done by prepaint (incremental parsing/M11-8). Only when needed for version comparison.
     pub(crate) fn refresh_highlights(&mut self) {
         // Do nothing (retained for compatibility. Parse using sync_highlight_tree in prepaint).
+    }
+
+    /// Highlight spans of `range` from the incremental highlighter (empty without one).
+    pub(crate) fn highlight_spans(
+        &self,
+        snapshot: &BufferSnapshot,
+        range: Range<usize>,
+    ) -> Vec<lang::HighlightSpan> {
+        self.highlighter
+            .as_ref()
+            .map(|highlighter| highlighter.spans(&snapshot.text(), range))
+            .unwrap_or_default()
     }
 
     /// Call prepaint at the beginning: If buffer version is ahead, make Tree follow it.

@@ -56,11 +56,6 @@ impl EventListener for Recorder {
     }
 }
 
-/// Shell to launch in the PTY on this platform. `None` means defer to `$SHELL` (alacritty's default).
-fn shell_for_platform() -> Option<tty::Shell> {
-    None
-}
-
 /// Flattens the visible area of `Term` into a single string.
 fn visible_text(term: &Term<Recorder>) -> String {
     term.renderable_content()
@@ -86,7 +81,8 @@ fn pty_starts_a_shell_and_delivers_its_output() {
     let mut env = HashMap::new();
     env.insert("TERM".to_string(), "xterm-256color".to_string());
     let options = tty::Options {
-        shell: shell_for_platform(),
+        // Defer to $SHELL (alacritty's default).
+        shell: None,
         working_directory: None,
         drain_on_exit: true,
         env,
@@ -115,10 +111,8 @@ fn pty_starts_a_shell_and_delivers_its_output() {
     let mut found = false;
     while Instant::now() < deadline {
         // When a Wakeup arrives (i.e. the PTY emitted something), peek at the screen.
-        match events_rx.recv_timeout(Duration::from_millis(250)) {
-            Ok(AlacEvent::Wakeup) => wakeups += 1,
-            Ok(_) => {}
-            Err(_) => {}
+        if let Ok(AlacEvent::Wakeup) = events_rx.recv_timeout(Duration::from_millis(250)) {
+            wakeups += 1;
         }
         if visible_text(&term.lock()).contains(MARKER) {
             found = true;

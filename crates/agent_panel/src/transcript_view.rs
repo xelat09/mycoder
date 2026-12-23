@@ -6,6 +6,7 @@
 use super::*;
 
 mod actions;
+mod step;
 mod transcript_markdown;
 
 use gpui::Role;
@@ -34,6 +35,7 @@ fn entry_a11y(entry: &Entry) -> (Role, SharedString) {
         ),
         Entry::Notice(text) => (Role::ListItem, text.clone()),
         Entry::Shell(run) => (Role::ListItem, run.command.clone()),
+        Entry::Question(_) => (Role::ListItem, i18n::t!("agent.question_header").into()),
     }
 }
 
@@ -65,6 +67,17 @@ impl AgentPanel {
                     Entry::Checkpoint { label, .. } => ("⟲", label.clone()),
                     Entry::Notice(text) => ("—", text.clone()),
                     Entry::Shell(run) => ("!", run.command.clone()),
+                    Entry::Question(record) => (
+                        "?",
+                        match record.outcome {
+                            Some(QuestionOutcome::Answered) => SharedString::from(format!(
+                                "{} ↳ {}",
+                                record.message,
+                                record.answer.join(", ")
+                            )),
+                            _ => record.message.clone(),
+                        },
+                    ),
                 };
                 (SharedString::from(bullet), text)
             })
@@ -163,7 +176,7 @@ impl AgentPanel {
                                 .max_h(px(PINNED_PROMPT_MAX_HEIGHT))
                                 .overflow_y_scroll()
                         })
-                        .text_size(px(11.5))
+                        .text_size(px(12.))
                         .text_color(theme.fg1)
                         .child(body),
                 )
@@ -248,7 +261,7 @@ impl AgentPanel {
             .when_some(elapsed, |element, secs| {
                 element.child(
                     div()
-                        .text_size(px(10.5))
+                        .text_size(px(12.))
                         .text_color(theme.fg2)
                         .font_family(ui::code_font(cx))
                         .child(human_elapsed(secs)),
@@ -265,7 +278,7 @@ impl AgentPanel {
             .bg(theme.bg1)
             .border_b_1()
             .border_color(theme.border)
-            .text_size(px(11.))
+            .text_size(px(12.))
             .text_color(theme.fg1)
             .child(status_row)
             .child(div().flex_1())
@@ -368,7 +381,8 @@ impl AgentPanel {
             .absolute()
             .top(px(10.))
             .bottom(px(56.))
-            .right(px(2.))
+            // Left of the scrollbar thumb: the two thin indicators used to share the same pixels.
+            .right(px(10.))
             .w(px(12.));
         for mark in marks {
             let preview = match thread.entries.get(mark.entry) {
@@ -587,7 +601,7 @@ impl AgentPanel {
     pub(crate) fn render_transcript_item(
         &mut self,
         index: usize,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         // Reset the region id counter for this entry (so drawing the same entry twice yields the same ids).
@@ -647,6 +661,11 @@ impl AgentPanel {
         let Some(entry) = thread.entries.get(index) else {
             return div().into_any_element();
         };
+        // A waiting question takes the keyboard once when it first appears at the tail (unless a
+        // draft is being written); `maybe_focus_question` filters to the active thread's question.
+        if matches!(entry, Entry::Question(_)) {
+            self.maybe_focus_question(index, window, cx);
+        }
         let live_stream = index + 1 == entry_count
             && thread.running
             && matches!(entry, Entry::Agent(_) | Entry::Thinking(_));
@@ -683,7 +702,7 @@ impl AgentPanel {
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.bg2)
-                .text_size(px(11.))
+                .text_size(px(12.))
                 .text_color(theme.fg2)
                 .cursor_pointer()
                 .hover(|style| style.text_color(theme.fg0).bg(theme.bg3))
@@ -769,16 +788,19 @@ impl AgentPanel {
         // Action row (collapse → entry copy → response copy → retry/edit/fork).
         // one click is enough; full strength on hover over the entry.
         let entry_actions = self.render_entry_actions(index, entry, cx);
+        // Actions sit in a reserved strip right of the body, so they never cover text (they used
+        // to float over the first line). Dimmed at rest, full strength while the row is hovered
+        // (the manual documents them as hover actions) — and always clickable: hiding them
+        // entirely would leave invisible hit targets that steal clicks.
         let controls = div()
             .id(("entry-controls", index))
             .role(Role::Toolbar)
-            .absolute()
-            .top(px(0.))
-            .right(px(0.))
-            .opacity(0.35)
+            .flex_none()
+            .pt(px(2.))
+            .opacity(0.3)
             .group_hover("transcript-entry", |style| style.opacity(1.0))
             .flex()
-            .items_center()
+            .items_start()
             .gap(px(4.))
             .children(fold_button)
             .child(copy_button)
@@ -788,7 +810,9 @@ impl AgentPanel {
         let entry_body = div()
             .relative()
             .group("transcript-entry")
-            .child(rendered_entry)
+            .flex()
+            .items_start()
+            .child(div().flex_1().min_w_0().child(rendered_entry))
             .child(controls);
         let entry_body = if cx.reduce_motion() {
             entry_body.into_any_element()
@@ -826,6 +850,8 @@ impl AgentPanel {
         match entry {
             // A command run by the human via `!` (#37, `shell.rs`).
             Entry::Shell(run) => self.render_shell_entry(index, run, cx),
+            // The agent's question: the interactive card while it waits, a compact record afterwards.
+            Entry::Question(record) => self.render_question_entry(index, record, cx),
             // A mycoder notice (`auto_prompt.rs`): a gray card separated from human utterances.
             Entry::AutoPrompt(auto) => self.render_auto_prompt_entry(index, auto, cx),
             // Conversation boundary (O15): a one-line note between thin rules. Color is neutral (no identity color, UI-SPEC §1.3).
@@ -839,7 +865,7 @@ impl AgentPanel {
                     div()
                         .flex_none()
                         .max_w(px(360.))
-                        .text_size(px(11.))
+                        .text_size(px(12.))
                         .text_color(theme.fg2)
                         .child(text.clone()),
                 )
@@ -858,13 +884,14 @@ impl AgentPanel {
                 } else {
                     user_entry_preview(text)
                 };
+                // Flat text with a thread-color edge, like the Thinking rows (the prompt used to be
+                // a bordered box on bg2, which made the transcript read as a stack of cards). A
+                // `chat_user_bg` theme token still fills the row when set.
                 let mut column = div()
                     .flex_1()
                     .min_w_0() // allow flex children to wrap (prevents overflow)
-                    .px(px(11.))
-                    .py(px(8.))
+                    .px(px(12.))
                     .text_size(px(self.transcript_font_sizes.0))
-                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.fg0)
                     .child(self.selectable_text(shown, cx));
                 if foldable && !expanded {
@@ -874,11 +901,9 @@ impl AgentPanel {
                 div()
                     .flex()
                     .items_stretch()
-                    .rounded(px(7.))
-                    .overflow_hidden()
-                    .bg(theme_core::ThemeToken::ChatUserBg.effective(theme))
-                    .border_1()
-                    .border_color(theme.border)
+                    .when_some(theme.chat_user_bg, |row, background| {
+                        row.rounded(px(7.)).overflow_hidden().bg(background)
+                    })
                     .child(div().w(px(2.)).flex_none().bg(color.alpha(0.65)))
                     .child(column)
                     .into_any_element()
@@ -913,14 +938,14 @@ impl AgentPanel {
                     .items_center()
                     .gap(px(5.))
                     .cursor_pointer()
-                    .text_size(px(10.5))
+                    .text_size(px(12.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(color.alpha(0.85))
                     .child(star)
                     .child(if live { "Thinking…" } else { "Thought" })
                     .child(
                         div()
-                            .text_size(px(8.))
+                            .text_size(px(10.))
                             .text_color(theme.fg2)
                             .child(if expanded { "▾" } else { "▸" }),
                     )
@@ -949,7 +974,7 @@ impl AgentPanel {
                     let body = self.push_selectable(shown, Vec::new(), cx);
                     column = column.child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(px(12.))
                             .italic()
                             .text_color(theme.fg2)
                             .child(body),
@@ -957,7 +982,7 @@ impl AgentPanel {
                 } else {
                     column = column.child(
                         div()
-                            .text_size(px(11.))
+                            .text_size(px(12.))
                             .italic()
                             .text_color(theme.fg2)
                             .overflow_hidden()
@@ -985,245 +1010,18 @@ impl AgentPanel {
                 diffs,
                 parent,
                 ..
-            } => {
-                let result_language = infer_language_from_tool_argument(args.as_ref())
-                    .or_else(|| infer_language_from_tool_argument(tool.as_ref()));
-                let args_language = args
-                    .contains('\n')
-                    .then(|| infer_language_from_tool_argument(tool.as_ref()))
-                    .flatten();
-                // Claude's Write/Edit puts the path in the title itself (`Write /very/long/path`), so
-                // do not show the same path again as args (prevents the same string appearing twice on one line).
-                let show_args = !args.is_empty() && !tool.contains(args.as_ref());
-                // Long/multi-line arguments (Bash commands, etc.) are collapsed to one line by default, expanded on click
-                // (same as results ⎿). Short paths/commands are shown as-is.
-                let args_collapsible = show_args
-                    && (args.contains('\n') || args.chars().count() > STEP_ARGS_COLLAPSE_MIN_CHARS);
-                // Tool names and paths have no length limit (agent-controlled). To **always fit within the panel**,
-                // put exactly one "take the rest and wrap" element on the line (= `flex_1` + `min_w_0`,
-                // see "Rules for stretchable text" at the top of this module). Only when the tool name is short and the args need no collapsing
-                // put the path right after it (collapsible args go to their own row below).
-                let inline_args = show_args
-                    && !args_collapsible
-                    && tool.chars().count() <= STEP_TITLE_INLINE_MAX_CHARS;
-                let title = if inline_args {
-                    div().flex_none() // natural width: path comes right after the title
-                } else {
-                    div().flex_1().min_w_0() // take the remaining width and wrap
-                };
-                let mut body = div()
-                    .flex_1()
-                    .flex()
-                    .flex_col()
-                    .min_w_0()
-                    .gap(px(4.))
-                    .child(
-                        div()
-                            .flex()
-                            // With baseline alignment, the tool name drops by one line when the path wraps (misaligned with ⏺).
-                            .items_start()
-                            .gap(px(6.))
-                            .child(
-                                title
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.fg0)
-                                    .child(self.selectable_text(tool.clone(), cx)),
-                            )
-                            .when(inline_args, |element| {
-                                element.child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .font_family(ui::code_font(cx))
-                                        .text_size(px(11.))
-                                        .text_color(theme.fg2)
-                                        .child(self.linked_text(args.clone(), cx)),
-                                )
-                            }),
-                    );
-                // Show arguments on their own row (when they did not fit inline).
-                if show_args && !inline_args {
-                    if args_collapsible {
-                        // Long/multi-line commands collapse to ▸ + one-line preview, expanded on click.
-                        let expanded = self.is_args_expanded(index);
-                        let header = div()
-                            .id(("step-args", index))
-                            .role(Role::Button)
-                            .aria_label(i18n::t!("tools.input_label"))
-                            .aria_expanded(expanded)
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .cursor_pointer()
-                            .font_family(ui::code_font(cx))
-                            .text_size(px(11.))
-                            .text_color(theme.fg2)
-                            .child(div().flex_none().text_size(px(8.)).child(if expanded {
-                                "▾"
-                            } else {
-                                "▸"
-                            }))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .child(step_args_preview(tool.as_ref(), args.as_ref())),
-                            )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _window, cx| {
-                                    cx.stop_propagation();
-                                    this.toggle_args(index, cx);
-                                }),
-                            );
-                        let mut column = div()
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .min_w_0()
-                            .gap(px(3.))
-                            .child(header);
-                        if expanded {
-                            column = column.child(
-                                div()
-                                    .min_w_0()
-                                    .font_family(ui::code_font(cx))
-                                    .text_size(px(11.))
-                                    .text_color(theme.fg2)
-                                    .child(self.push_selectable(
-                                        args.clone(),
-                                        self.syntax_highlights(args_language, args.as_ref()),
-                                        cx,
-                                    )),
-                            );
-                        }
-                        body = body.child(column);
-                    } else {
-                        // A long tool name plus another path does not fit on one line. Drop the path to the next line (do not clip horizontally).
-                        body = body.child(
-                            div().flex().child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .font_family(ui::code_font(cx))
-                                    .text_size(px(11.))
-                                    .text_color(theme.fg2)
-                                    .child(self.linked_text(args.clone(), cx)),
-                            ),
-                        );
-                    }
-                }
-                // Edit tools: show the before/after diff inline in the transcript (reuse the approval card's rendering).
-                for diff in diffs {
-                    body = body.child(render_diff(diff, theme, ui::code_font(cx)));
-                }
-                // If the written file can be previewed on its own (HTML / Markdown), open a preview with one click.
-                // Decide using the **structured path** (the diff's path) + existence + extension,
-                // not by parsing the tool's prose (`docs/CHAT.md` §3.3).
-                if let Some(path) = self.step_preview_path(diffs) {
-                    body = body.child(self.render_preview_chip(index, path, theme, cx));
-                }
-                // Bash/Read etc.: output on a ⎿ line (already rounded to 100 lines at each end by cap_output). Long output is
-                // collapsed by default, expanded by clicking the summary line (so reading code does not scroll the transcript away,
-                // same as Thinking).
-                if let Some(result) = result {
-                    // The summary shows the line count **before rounding**. Recounting from the displayed body would make
-                    // 2000 lines look like "201 lines", making the collapse dishonestly smaller.
-                    let shown_lines = result.lines().count().max(1);
-                    let line_count = (*result_lines).max(shown_lines);
-                    let collapsible = shown_lines > STEP_COLLAPSE_MIN_LINES
-                        || result.len() > STEP_COLLAPSE_MIN_BYTES;
-                    let expanded = self.is_step_expanded(index);
-                    // Keep the whole result in one region so multi-line copies preserve the original newlines.
-                    let mut row = div()
-                        .flex()
-                        .items_start()
-                        .gap(px(4.))
-                        .pt(px(3.))
-                        .font_family(ui::code_font(cx))
-                        .text_size(px(11.))
-                        .text_color(theme.fg2)
-                        .child(div().flex_none().child("⎿"));
-                    if collapsible {
-                        let header = div()
-                            .id(("step-result", index))
-                            .role(Role::Button)
-                            .aria_label(i18n::t!("agent.result_lines", "n" => line_count))
-                            .aria_expanded(expanded)
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .cursor_pointer()
-                            .child(div().flex_none().text_size(px(8.)).child(if expanded {
-                                "▾"
-                            } else {
-                                "▸"
-                            }))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .child(step_result_summary(result.as_ref(), line_count)),
-                            )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, _window, cx| {
-                                    cx.stop_propagation();
-                                    this.toggle_step(index, cx);
-                                }),
-                            );
-                        let mut column = div()
-                            .flex_1()
-                            .flex()
-                            .flex_col()
-                            .min_w_0()
-                            .gap(px(3.))
-                            .child(header);
-                        if expanded {
-                            column = column.child(div().min_w_0().child(self.push_selectable(
-                                result.clone(),
-                                self.syntax_highlights(result_language, result.as_ref()),
-                                cx,
-                            )));
-                        }
-                        row = row.child(column);
-                    } else {
-                        row = row.child(div().flex_1().min_w_0().child(self.push_selectable(
-                            result.clone(),
-                            self.syntax_highlights(result_language, result.as_ref()),
-                            cx,
-                        )));
-                    }
-                    body = body.child(row);
-                }
-                // Task / Agent tools: collapse the subagent steps they ran under this row (O17).
-                if let Some(step_id) = id {
-                    body = body.children(self.render_subagent_steps(index, step_id, color, cx));
-                }
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .text_size(px(12.5))
-                    // Only fill when the theme defines the step surface (chat_step_bg). Default is no fill = previous appearance.
-                    // Subagent steps (rows collapsed inside the parent step) are inside the parent's surface, so do not fill them.
-                    .when_some(
-                        theme.chat_step_bg.filter(|_| parent.is_none()),
-                        |element, background| {
-                            element
-                                .bg(background)
-                                .rounded(px(7.))
-                                .px(px(10.))
-                                .py(px(6.))
-                        },
-                    )
-                    .child(div().flex_none().text_color(claude_bullet()).child("⏺"))
-                    .child(body)
-                    .into_any_element()
-            }
+            } => self.render_step_entry(
+                index,
+                id.as_deref(),
+                tool.clone(),
+                args.clone(),
+                result.clone(),
+                *result_lines,
+                diffs,
+                parent.as_deref(),
+                color,
+                cx,
+            ),
             // Same selectable Markdown path while generating and after (unified equivalent of Zed's Markdown.selection,
             // 2026-08-26). While generating, draw only the revealed prefix and play the typewriter animation.
             Entry::Agent(text) => {
@@ -1259,7 +1057,7 @@ impl AgentPanel {
     pub(crate) fn render_subagent_steps(
         &self,
         index: usize,
-        step_id: &SharedString,
+        step_id: &str,
         color: Hsla,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
@@ -1283,13 +1081,13 @@ impl AgentPanel {
             .gap(px(5.))
             .pt(px(2.))
             .cursor_pointer()
-            .text_size(px(11.))
+            .text_size(px(12.))
             .text_color(theme.fg2)
             .hover(|style| style.text_color(theme.fg0))
             .child(
                 div()
                     .flex_none()
-                    .text_size(px(8.))
+                    .text_size(px(10.))
                     .child(if expanded { "▾" } else { "▸" }),
             )
             .child(div().flex_none().child(label))
@@ -1497,12 +1295,12 @@ impl AgentPanel {
             .flex()
             .items_center()
             .gap(px(4.))
-            .text_size(px(11.))
+            .text_size(px(12.))
             .font_weight(FontWeight::NORMAL)
             .text_color(theme.fg2)
             .cursor_pointer()
             .hover(|style| style.text_color(theme.fg0))
-            .child(div().flex_none().text_size(px(8.)).child("▸"))
+            .child(div().flex_none().text_size(px(10.)).child("▸"))
             .child(label)
             .on_mouse_down(
                 MouseButton::Left,
@@ -1691,47 +1489,42 @@ impl AgentPanel {
         })
     }
 
-    pub(crate) fn render_preview_chip(
+    /// `Preview ↗` link on a write step's title line (opens the file in place; HTML / Markdown).
+    pub(crate) fn render_preview_link(
         &self,
         entry_index: usize,
         path: PathBuf,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let hover_background = theme.bg3;
         let hover_text = theme.fg0;
-        div().flex().pt(px(2.)).child(
-            div()
-                .id(("step-preview", entry_index))
-                .role(Role::Button)
-                .aria_label(i18n::t!("chat.preview_tip"))
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .px(px(8.))
-                .py(px(2.))
-                .rounded(px(5.))
-                .border_1()
-                .border_color(theme.border)
-                .text_size(px(11.))
-                .text_color(theme.fg1)
-                .cursor_pointer()
-                .hover(move |style| style.bg(hover_background).text_color(hover_text))
-                .child("▣")
-                .child(SharedString::from(i18n::t!("chat.preview")))
-                .tooltip(ui::Tooltip::text(
-                    SharedString::from(i18n::t!("chat.preview_tip")),
-                    theme.clone(),
-                ))
-                .on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(move |_panel, _, _window, cx| {
-                        // Do not bubble to transcript drag selection or the root's "focus composer".
-                        cx.stop_propagation();
-                        cx.emit(PanelEvent::OpenPreviewRequest { path: path.clone() });
-                    }),
-                ),
-        )
+        div()
+            .id(("step-preview", entry_index))
+            .role(Role::Button)
+            .aria_label(i18n::t!("chat.preview_tip"))
+            .flex_none()
+            .items_center()
+            .gap(px(3.))
+            .text_size(px(12.))
+            .text_color(theme.fg2)
+            .cursor_pointer()
+            .hover(move |style| style.text_color(hover_text))
+            .child(SharedString::from(format!(
+                "{} \u{2197}",
+                i18n::t!("chat.preview")
+            )))
+            .tooltip(ui::Tooltip::text(
+                SharedString::from(i18n::t!("chat.preview_tip")),
+                theme.clone(),
+            ))
+            .on_mouse_down(
+                gpui::MouseButton::Left,
+                cx.listener(move |_panel, _, _window, cx| {
+                    // Do not bubble to transcript drag selection or the root's "focus composer".
+                    cx.stop_propagation();
+                    cx.emit(PanelEvent::OpenPreviewRequest { path: path.clone() });
+                }),
+            )
     }
 }
 

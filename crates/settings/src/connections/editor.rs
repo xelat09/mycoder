@@ -1,5 +1,5 @@
 use super::*;
-use gpui::{FontWeight, MouseButton, Role, Toggled};
+use gpui::{FontWeight, MouseButton, Role};
 
 impl SettingsView {
     /// "+ Add connection" (`None`) / "Change…" (`Some(id)`): open the dialog.
@@ -204,33 +204,6 @@ impl SettingsView {
         let theme = self.theme.clone();
         let accent = self.accent;
         let preset = conn::preset(&editor.preset);
-        let chip = |id: (&'static str, usize), label: String, chosen: bool| {
-            div()
-                .id(id)
-                .role(Role::Button)
-                .aria_label(label.clone())
-                .aria_toggled(if chosen {
-                    Toggled::True
-                } else {
-                    Toggled::False
-                })
-                .flex_none()
-                .px(px(9.))
-                .h(px(24.))
-                .flex()
-                .items_center()
-                .rounded(px(5.))
-                .text_size(px(11.5))
-                .cursor_pointer()
-                .when(chosen, |chip| chip.bg(theme.bg3).text_color(theme.fg0))
-                .when(!chosen, |chip| {
-                    chip.border_1()
-                        .border_color(theme.border)
-                        .text_color(theme.fg1)
-                        .hover(|style| style.text_color(theme.fg0))
-                })
-                .child(SharedString::from(label))
-        };
         let label = |text: String| {
             div()
                 .text_size(px(11.5))
@@ -279,7 +252,7 @@ impl SettingsView {
                 presets = presets.child(
                     self.focus_ring(
                         focused,
-                        chip(
+                        self.choice_chip(
                             ("connection-preset", index),
                             preset_label(candidate),
                             candidate.id == editor.preset,
@@ -304,7 +277,7 @@ impl SettingsView {
             protocol_chips = protocol_chips.child(
                 self.focus_ring(
                     focused,
-                    chip(
+                    self.choice_chip(
                         ("connection-protocol", index),
                         protocol_label(protocol),
                         protocol == editor.protocol,
@@ -339,12 +312,7 @@ impl SettingsView {
             .bg(theme.bg2)
             .border_1()
             .border_color(theme.border)
-            .shadow(vec![gpui::BoxShadow::new(
-                px(0.),
-                px(12.),
-                gpui::hsla(0., 0., 0., 0.5),
-            )
-            .blur_radius(px(28.))])
+            .shadow(Self::dialog_shadow())
             .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, _window, cx| {
                 if event.keystroke.key.as_str() == "escape" {
                     view.close_connection_editor(cx);
@@ -424,22 +392,10 @@ impl SettingsView {
                         )
                     }),
             );
-        Some(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(gpui::hsla(0., 0., 0., 0.25))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|view, _, _window, cx| view.close_connection_editor(cx)),
-                )
-                .child(card)
-                .into_any_element(),
-        )
+        Some(Self::modal(
+            card,
+            |view, cx| view.close_connection_editor(cx),
+            cx,
+        ))
     }
 }

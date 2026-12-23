@@ -763,6 +763,22 @@ mod tests {
         }
     }
 
+    /// Pack `entry` (a relative name inside `content`) into `<scratch>/agent.tar.gz`. Only unix tests use this.
+    #[cfg(unix)]
+    fn tar_content(scratch: &Scratch, content: &Path, entry: &str) -> PathBuf {
+        let archive = scratch.0.join("agent.tar.gz");
+        let status = child_process::command(tar_program())
+            .arg("-czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(content)
+            .arg(entry)
+            .status()
+            .expect("can launch tar");
+        assert!(status.success(), "can create the archive");
+        archive
+    }
+
     /// Build an archive with `tar -czf` (`files` are relative paths and contents inside the install location). Only unix tests use this.
     #[cfg(unix)]
     fn tar_gz(scratch: &Scratch, files: &[(&str, &str)]) -> PathBuf {
@@ -772,17 +788,7 @@ mod tests {
             std::fs::create_dir_all(path.parent().expect("parent")).expect("can create");
             std::fs::write(&path, text).expect("can write");
         }
-        let archive = scratch.0.join("agent.tar.gz");
-        let status = child_process::command(tar_program())
-            .arg("-czf")
-            .arg(&archive)
-            .arg("-C")
-            .arg(&content)
-            .arg(".")
-            .status()
-            .expect("can launch tar");
-        assert!(status.success(), "can create the archive");
-        archive
+        tar_content(scratch, &content, ".")
     }
 
     /// The install location for an OS / arch is split by id, version, and key, using only folder-name-safe names (never pointing outside).
@@ -976,16 +982,7 @@ mod tests {
         std::fs::create_dir_all(&content).expect("can create");
         std::os::unix::fs::symlink("/bin/sh", content.join("agent"))
             .expect("can create the symlink");
-        let archive = scratch.0.join("agent.tar.gz");
-        let status = child_process::command(tar_program())
-            .arg("-czf")
-            .arg(&archive)
-            .arg("-C")
-            .arg(&content)
-            .arg("agent")
-            .status()
-            .expect("can launch tar");
-        assert!(status.success());
+        let archive = tar_content(&scratch, &content, "agent");
         let binary = distribution("https://example.invalid/agent.tar.gz", "./agent", None);
         let target = BinaryTarget {
             id: "linked",
@@ -1017,16 +1014,7 @@ mod tests {
         std::fs::write(content.join("agent"), "#!/bin/sh\n").expect("can write");
         std::os::unix::fs::symlink(&outside, content.join("linked"))
             .expect("can create the symlink");
-        let archive = scratch.0.join("agent.tar.gz");
-        let status = child_process::command(tar_program())
-            .arg("-czf")
-            .arg(&archive)
-            .arg("-C")
-            .arg(&content)
-            .arg(".")
-            .status()
-            .expect("can launch tar");
-        assert!(status.success());
+        let archive = tar_content(&scratch, &content, ".");
         for version in ["1.0.0", "1.1.0"] {
             let binary = distribution("https://example.invalid/agent.tar.gz", "./agent", None);
             BinaryTarget {

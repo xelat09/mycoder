@@ -19,9 +19,11 @@
 //! Record what happened in `logs/agent-setup.log` and show the last few lines on screen on failure.
 
 use super::*;
+use std::fs::File;
 use std::io::{Read as _, Write as _};
 use std::process::{Child, ChildStdin};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 /// Node.js version downloaded by mycoder (LTS). When bumping it, also rewrite the SHA-256 below from the official
 /// `SHASUMS256.txt` (https://nodejs.org/dist/v<version>/SHASUMS256.txt).
@@ -289,7 +291,7 @@ pub fn install_agent(
 }
 
 /// Return a usable node (or download it into mycoder's toolbox first).
-fn ensure_node(log: &mut Option<std::fs::File>) -> Result<PathBuf> {
+fn ensure_node(log: &mut Option<File>) -> Result<PathBuf> {
     if let Some(node) = usable_node() {
         return Ok(node);
     }
@@ -352,7 +354,7 @@ fn download_node() -> Result<()> {
 fn install_globally(
     node: &Path,
     packages: &[String],
-    log: &mut Option<std::fs::File>,
+    log: &mut Option<File>,
     log_path: Option<&Path>,
 ) -> Result<()> {
     let npm = install::Npm::find(node).context("npm not found")?;
@@ -394,11 +396,11 @@ fn install_globally(
         .stderr(output(log_path))
         .spawn()
         .context("cannot start npm")?;
-    let deadline = std::time::Instant::now() + INSTALL_TIMEOUT;
+    let deadline = Instant::now() + INSTALL_TIMEOUT;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if std::time::Instant::now() < deadline => {
+            Ok(None) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(200));
             }
             Ok(None) => {
@@ -419,7 +421,7 @@ fn log_path() -> Option<PathBuf> {
     Some(paths::logs_dir()?.join("agent-setup.log"))
 }
 
-fn open_log(path: Option<&Path>) -> Option<std::fs::File> {
+fn open_log(path: Option<&Path>) -> Option<File> {
     let path = path?;
     if let Some(parent) = path.parent() {
         if let Err(error) = std::fs::create_dir_all(parent) {
@@ -440,7 +442,7 @@ fn open_log(path: Option<&Path>) -> Option<std::fs::File> {
     }
 }
 
-fn write_log(log: &mut Option<std::fs::File>, line: &str) {
+fn write_log(log: &mut Option<File>, line: &str) {
     if let Some(file) = log.as_mut() {
         if let Err(error) = writeln!(file, "{line}") {
             eprintln!("cannot write to the setup log: {error}");
@@ -505,6 +507,18 @@ pub fn start_login(kind: &AgentKind) -> Result<LoginSession> {
         .spawn()
         .with_context(|| format!("cannot start login for {}", kind.label))?;
     let output = Arc::new(Mutex::new(String::new()));
+    collect_streams(&mut child, &output);
+    let stdin = child.stdin.take();
+    Ok(LoginSession {
+        child,
+        stdin,
+        output,
+        finished: None,
+    })
+}
+
+/// Keep reading the child's stdout and stderr into `output` on background threads.
+fn collect_streams(child: &mut Child, output: &Arc<Mutex<String>>) {
     for stream in [
         child
             .stdout
@@ -521,13 +535,6 @@ pub fn start_login(kind: &AgentKind) -> Result<LoginSession> {
         let output = output.clone();
         std::thread::spawn(move || collect_output(stream, &output));
     }
-    let stdin = child.stdin.take();
-    Ok(LoginSession {
-        child,
-        stdin,
-        output,
-        finished: None,
-    })
 }
 
 /// Keep reading the output and accumulating it (the CLI writes UTF-8; replace characters cut mid-sequence).
@@ -768,22 +775,7 @@ mod tests {
             .spawn()
             .expect("starts");
         let output = Arc::new(Mutex::new(String::new()));
-        for stream in [
-            child
-                .stdout
-                .take()
-                .map(|out| Box::new(out) as Box<dyn std::io::Read + Send>),
-            child
-                .stderr
-                .take()
-                .map(|err| Box::new(err) as Box<dyn std::io::Read + Send>),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            let output = output.clone();
-            std::thread::spawn(move || collect_output(stream, &output));
-        }
+        collect_streams(&mut child, &output);
         let stdin = child.stdin.take();
         let mut session = LoginSession {
             child,
@@ -791,9 +783,9 @@ mod tests {
             output,
             finished: None,
         };
-        let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        let deadline = Instant::now() + Duration::from_secs(60);
         while !session.asks_for_code() {
-            assert!(std::time::Instant::now() < deadline, "{}", session.output());
+            assert!(Instant::now() < deadline, "{}", session.output());
             std::thread::sleep(Duration::from_millis(50));
         }
         assert_eq!(
@@ -805,7 +797,7 @@ mod tests {
             if let Some(finished) = session.poll() {
                 break finished;
             }
-            assert!(std::time::Instant::now() < deadline, "{}", session.output());
+            assert!(Instant::now() < deadline, "{}", session.output());
             std::thread::sleep(Duration::from_millis(50));
         };
         assert!(finished, "{}", session.output());

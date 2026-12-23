@@ -678,6 +678,12 @@ fn chat_markdown(name: &str, entries: &[Entry]) -> String {
             }
             Entry::Step { tool, .. } => markdown.push_str(&format!("\n> ⏺ {tool}\n")),
             Entry::Shell(run) => markdown.push_str(&format!("\n> ! {}\n", run.command)),
+            Entry::Question(record) => {
+                markdown.push_str(&format!("\n> ? {}\n", record.message.trim()));
+                if record.outcome == Some(QuestionOutcome::Answered) && !record.answer.is_empty() {
+                    markdown.push_str(&format!("> ↳ {}\n", record.answer.join(" · ")));
+                }
+            }
             Entry::Thinking(_) | Entry::Checkpoint { .. } | Entry::Notice(_) => {}
         }
     }

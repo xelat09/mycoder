@@ -3,6 +3,9 @@
 //! Calls the OS API directly to avoid adding a dependency. Using UTC would put chats created
 //! before 9 a.m. in Japan into the previous day's folder (off by one when browsing by date in Finder).
 
+use std::fmt;
+use std::time::{SystemTime, UNIX_EPOCH};
+
 /// A calendar date. `Display` yields `YYYY-MM-DD`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Date {
@@ -11,8 +14,8 @@ pub struct Date {
     pub day: u32,
 }
 
-impl std::fmt::Display for Date {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for Date {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             formatter,
             "{:04}-{:02}-{:02}",
@@ -76,10 +79,7 @@ impl Date {
 /// Difference between local time and UTC (seconds). For past times spanning a DST change this can be off by an hour,
 /// but that is acceptable for list date groups (we prefer not adding a dependency).
 pub fn local_offset_seconds() -> i64 {
-    let utc_seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs() as i64)
-        .unwrap_or(0);
+    let utc_seconds = unix_now_seconds();
     let (date, hour, minute) = local_now();
     let local_minutes = date.days_from_epoch() * 1440 + i64::from(hour) * 60 + i64::from(minute);
     (local_minutes - utc_seconds.div_euclid(60)) * 60
@@ -88,10 +88,7 @@ pub fn local_offset_seconds() -> i64 {
 /// The current local time as `(date, hour, minute)`.
 pub fn local_now() -> (Date, u32, u32) {
     platform_local_now().unwrap_or_else(|| {
-        let seconds = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|elapsed| elapsed.as_secs() as i64)
-            .unwrap_or(0);
+        let seconds = unix_now_seconds();
         let day_seconds = seconds.rem_euclid(86_400) as u32;
         (
             Date::from_unix_utc(seconds),
@@ -101,11 +98,16 @@ pub fn local_now() -> (Date, u32, u32) {
     })
 }
 
+/// Current Unix time in seconds. 0 before the epoch: a clock that far off is not worth failing for.
+fn unix_now_seconds() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs() as i64)
+        .unwrap_or(0)
+}
+
 fn platform_local_now() -> Option<(Date, u32, u32)> {
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_secs() as libc::time_t;
+    let seconds = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as libc::time_t;
     // SAFETY: `localtime_r` is the reentrant version and only writes to the `tm` passed in. All fields of `tm` are integers or
     // pointers, so zero-initialization yields a valid value. On failure it returns null, which we check.
     let tm = unsafe {

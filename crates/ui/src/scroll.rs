@@ -19,9 +19,10 @@
 
 use gpui::{
     actions, canvas, div, prelude::*, px, App, Bounds, Context, IntoElement, ListOffset, ListState,
-    MouseButton, Orientation, Pixels, Point, Role, ScrollHandle, Window,
+    MouseButton, MouseUpEvent, Orientation, Pixels, Point, Role, ScrollHandle, Window,
 };
 use std::cell::RefCell;
+use std::fmt;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use theme_core::Theme;
@@ -78,8 +79,8 @@ pub struct DelegateTarget {
     apply: Rc<dyn Fn(f32, &mut App)>,
 }
 
-impl std::fmt::Debug for DelegateTarget {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Debug for DelegateTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("DelegateTarget")
             .field("offset", &self.offset)
             .field("max_offset", &self.max_offset)
@@ -137,13 +138,16 @@ impl ScrollTarget {
     }
 
     pub fn page_up(&self, cx: &mut App) {
-        let step = self.viewport_size() * (1.0 - PAGE_OVERLAP);
-        self.scroll_by(-step.max(1.0), cx);
+        self.scroll_by(-self.page_step(), cx);
     }
 
     pub fn page_down(&self, cx: &mut App) {
-        let step = self.viewport_size() * (1.0 - PAGE_OVERLAP);
-        self.scroll_by(step.max(1.0), cx);
+        self.scroll_by(self.page_step(), cx);
+    }
+
+    /// One page = most of the viewport (a little overlap is kept), at least 1px.
+    fn page_step(&self) -> f32 {
+        (self.viewport_size() * (1.0 - PAGE_OVERLAP)).max(1.0)
     }
 
     pub fn line_up(&self, cx: &mut App) {
@@ -443,14 +447,12 @@ fn scrollbar_for_axis(
     let need_layout_frame = state.request_layout_frame(viewport);
     if viewport <= 0.5 || max_offset <= 0.5 {
         // Nothing visible. Place only a transparent canvas and request a next frame if needed.
-        return div()
-            .absolute()
-            .when(axis == Axis::Vertical, |element| {
-                element.top_0().right_0().bottom_0().w(px(TRACK_WIDTH))
-            })
-            .when(axis == Axis::Horizontal, |element| {
-                element.bottom_0().left_0().right_0().h(px(TRACK_WIDTH))
-            })
+        let track = div().absolute();
+        let track = match axis {
+            Axis::Vertical => track.top_0().right_0().bottom_0().w(px(TRACK_WIDTH)),
+            Axis::Horizontal => track.bottom_0().left_0().right_0().h(px(TRACK_WIDTH)),
+        };
+        return track
             .child(
                 canvas(
                     |_, _, _| (),
@@ -470,10 +472,10 @@ fn scrollbar_for_axis(
     let travel = (viewport - thumb_size).max(0.0);
     let thumb_pos = (offset / max_offset).clamp(0.0, 1.0) * travel;
     let opacity = state.opacity(Instant::now());
-    // Run frames only during the fade. Stop while hovering / dragging (motion arrives via events).
-    let fading = opacity > 0.0 && !state.is_active();
-
     let active = state.is_active();
+    // Run frames only during the fade. Stop while hovering / dragging (motion arrives via events).
+    let fading = opacity > 0.0 && !active;
+
     let track_color = theme.bg2.opacity(if active { 0.55 } else { 0.0 });
     let thumb_color = if active {
         theme.fg1.opacity(0.8)
@@ -482,20 +484,40 @@ fn scrollbar_for_axis(
     };
     let thumb_pos = px(thumb_pos);
     let thumb_size = px(thumb_size);
-    let drag_travel = travel;
-    let drag_offset = offset;
-    let drag_max = max_offset;
 
     let hover_state = state.clone();
     let down_state = state.clone();
     let down_target = target.clone();
     let move_state = state.clone();
     let move_target = target.clone();
-    let up_state = state.clone();
-    let up_target = target.clone();
-    let out_state = state.clone();
-    let out_target = target.clone();
     let canvas_state = state.clone();
+    // The same handler ends a drag whether the button is released inside or outside the track.
+    let finish_drag = |state: ScrollbarState, target: ScrollTarget| {
+        move |_: &MouseUpEvent, window: &mut Window, _: &mut App| {
+            if state.end_drag() {
+                target.drag_ended();
+            }
+            window.refresh();
+        }
+    };
+
+    let thumb = div()
+        .absolute()
+        .rounded(px(THUMB_WIDTH / 2.0))
+        .bg(thumb_color)
+        .opacity(opacity);
+    let thumb = match axis {
+        Axis::Vertical => thumb
+            .right(px((TRACK_WIDTH - THUMB_WIDTH) / 2.0))
+            .top(thumb_pos)
+            .w(px(THUMB_WIDTH))
+            .h(thumb_size),
+        Axis::Horizontal => thumb
+            .bottom(px((TRACK_WIDTH - THUMB_WIDTH) / 2.0))
+            .left(thumb_pos)
+            .h(px(THUMB_WIDTH))
+            .w(thumb_size),
+    };
 
     let container = div().id(id).absolute();
     let container = match axis {
@@ -528,7 +550,7 @@ fn scrollbar_for_axis(
             let thumb_start = track_start + f32::from(thumb_pos);
             let thumb_end = thumb_start + f32::from(thumb_size);
             if pos >= thumb_start && pos <= thumb_end {
-                down_state.begin_drag(pos, drag_offset, drag_travel);
+                down_state.begin_drag(pos, offset, travel);
                 down_target.drag_started();
             } else if pos < thumb_start {
                 down_target.page_up(cx);
@@ -539,23 +561,19 @@ fn scrollbar_for_axis(
         })
         .on_mouse_move(move |event, window, cx| {
             let pos = axis.coordinate(event.position);
-            if let Some(offset) = move_state.drag_to(pos, drag_max) {
+            if let Some(offset) = move_state.drag_to(pos, max_offset) {
                 move_target.set_offset(offset, cx);
                 window.refresh();
             }
         })
-        .on_mouse_up(MouseButton::Left, move |_, window, _| {
-            if up_state.end_drag() {
-                up_target.drag_ended();
-            }
-            window.refresh();
-        })
-        .on_mouse_up_out(MouseButton::Left, move |_, window, _| {
-            if out_state.end_drag() {
-                out_target.drag_ended();
-            }
-            window.refresh();
-        })
+        .on_mouse_up(
+            MouseButton::Left,
+            finish_drag(state.clone(), target.clone()),
+        )
+        .on_mouse_up_out(
+            MouseButton::Left,
+            finish_drag(state.clone(), target.clone()),
+        )
         .child(
             canvas(
                 move |bounds, _, _| canvas_state.set_track_bounds(bounds),
@@ -567,26 +585,7 @@ fn scrollbar_for_axis(
             )
             .size_full(),
         )
-        .child(
-            match axis {
-                Axis::Vertical => div()
-                    .absolute()
-                    .right(px((TRACK_WIDTH - THUMB_WIDTH) / 2.0))
-                    .top(thumb_pos)
-                    .w(px(THUMB_WIDTH))
-                    .h(thumb_size)
-                    .rounded(px(THUMB_WIDTH / 2.0)),
-                Axis::Horizontal => div()
-                    .absolute()
-                    .bottom(px((TRACK_WIDTH - THUMB_WIDTH) / 2.0))
-                    .left(thumb_pos)
-                    .h(px(THUMB_WIDTH))
-                    .w(thumb_size)
-                    .rounded(px(THUMB_WIDTH / 2.0)),
-            }
-            .bg(thumb_color)
-            .opacity(opacity),
-        )
+        .child(thumb)
         .into_any_element()
 }
 

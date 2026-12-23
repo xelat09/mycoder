@@ -4,7 +4,8 @@
 //! All of them go through [`command`] so hardening / hook policy stays in one
 //! place, and all report Git's own stderr on failure.
 
-use crate::command::{self, run, run_network, run_user_action, GitTrigger};
+use crate::command::{self, run, run_network, run_user_action, stdout_text, GitTrigger};
+use crate::stamp::git_dir;
 use anyhow::{Context as _, Result};
 use host::Host;
 use std::path::{Path, PathBuf};
@@ -76,24 +77,13 @@ pub fn unstage_all(host: &dyn Host, root: &Path) -> Result<()> {
 /// Throw away worktree changes. Untracked files are removed with `git clean`
 /// (the `Host` boundary has no delete operation).
 pub fn discard(host: &dyn Host, root: &Path, path: &Path, untracked: bool) -> Result<()> {
-    if untracked {
-        finish(
-            host,
-            root,
-            with_paths(
-                vec!["clean".into(), "-f".into(), "-d".into()],
-                &[path.to_path_buf()],
-            ),
-            false,
-        )
+    let mut parts = if untracked {
+        vec!["clean".to_string(), "-f".to_string(), "-d".to_string()]
     } else {
-        finish(
-            host,
-            root,
-            with_paths(vec!["restore".into()], &[path.to_path_buf()]),
-            false,
-        )
-    }
+        vec!["restore".to_string()]
+    };
+    parts.extend(["--".to_string(), path.to_string_lossy().into_owned()]);
+    finish(host, root, parts, false)
 }
 
 /// Apply a patch (hunk / partial staging) to the index only.
@@ -109,7 +99,7 @@ pub fn apply_to_index_reverse(host: &dyn Host, root: &Path, patch: &[u8]) -> Res
 fn apply_patch_to_index(host: &dyn Host, root: &Path, patch: &[u8], reverse: bool) -> Result<()> {
     // `git apply --cached` needs stdin, which the Host command API does not carry.
     // Write the patch to a temp file under the repo's git dir and apply it from there.
-    let git_dir = crate::stamp::git_dir(host, root).unwrap_or_else(|| root.to_path_buf());
+    let git_dir = git_dir(host, root).unwrap_or_else(|| root.to_path_buf());
     let path = git_dir.join(format!("mycoder-hunk-{}.patch", std::process::id()));
     host.write_file(&path, patch, host::WriteCondition::Any)?;
     let mut parts = vec!["apply".to_string(), "--cached".to_string()];
@@ -118,6 +108,7 @@ fn apply_patch_to_index(host: &dyn Host, root: &Path, patch: &[u8], reverse: boo
     }
     parts.push(path.to_string_lossy().into_owned());
     let result = finish(host, root, parts, false);
+    // Best effort: the patch result is what matters, a leftover temp file is harmless.
     let _ = host.run_command(
         &host::CommandSpec::new("rm", root).args(["-f", path.to_string_lossy().as_ref()]),
     );
@@ -165,6 +156,12 @@ impl PullStrategy {
 
 pub fn pull_with(host: &dyn Host, root: &Path, strategy: PullStrategy) -> Result<()> {
     let mut parts = vec!["pull".to_string()];
+    push_pull_strategy(&mut parts, strategy);
+    finish_network(host, root, parts)
+}
+
+/// Append the flags that select how `git pull` integrates upstream commits.
+fn push_pull_strategy(parts: &mut Vec<String>, strategy: PullStrategy) {
     match strategy {
         PullStrategy::FastForwardOnly => parts.push("--ff-only".into()),
         PullStrategy::Merge => parts.push("--no-rebase".into()),
@@ -172,7 +169,6 @@ pub fn pull_with(host: &dyn Host, root: &Path, strategy: PullStrategy) -> Result
             parts.extend(["--rebase".to_string(), "--autostash".to_string()]);
         }
     }
-    finish_network(host, root, parts)
 }
 
 pub fn push(host: &dyn Host, root: &Path) -> Result<()> {
@@ -194,7 +190,7 @@ fn finish_live(
     live: &host::LiveOutput,
 ) -> Result<()> {
     let refs: Vec<&str> = parts.iter().map(String::as_str).collect();
-    let output = crate::command::run_streaming(host, root, &refs, cancel, live)?;
+    let output = command::run_streaming(host, root, &refs, cancel, live)?;
     anyhow::ensure!(!output.cancelled, "git {} was cancelled", refs.join(" "));
     anyhow::ensure!(
         output.status_code == Some(0),
@@ -221,13 +217,8 @@ pub fn pull_live(
     live: &host::LiveOutput,
 ) -> Result<()> {
     let mut parts = vec!["pull".to_string()];
-    match strategy {
-        Some(PullStrategy::FastForwardOnly) => parts.push("--ff-only".into()),
-        Some(PullStrategy::Merge) => parts.push("--no-rebase".into()),
-        Some(PullStrategy::Rebase) => {
-            parts.extend(["--rebase".to_string(), "--autostash".to_string()]);
-        }
-        None => {}
+    if let Some(strategy) = strategy {
+        push_pull_strategy(&mut parts, strategy);
     }
     finish_live(host, root, parts, cancel, live)
 }
@@ -255,7 +246,7 @@ pub fn push_up_to(host: &dyn Host, root: &Path, oid: &str) -> Result<()> {
     );
     let upstream = run(host, root, &["rev-parse", "--symbolic-full-name", "@{u}"])?;
     anyhow::ensure!(upstream.success(), "this branch has no upstream");
-    let upstream = String::from_utf8_lossy(&upstream.stdout).trim().to_string();
+    let upstream = stdout_text(&upstream).trim().to_string();
     let rest = upstream
         .strip_prefix("refs/remotes/")
         .ok_or_else(|| anyhow::anyhow!("unexpected upstream: {upstream}"))?;
@@ -320,7 +311,7 @@ pub fn push_or_set_upstream(host: &dyn Host, root: &Path) -> Result<()> {
     let stderr = String::from_utf8_lossy(&output.stderr);
     if stderr.contains("has no upstream") || stderr.contains("--set-upstream") {
         let head = run(host, root, &["rev-parse", "--abbrev-ref", "HEAD"])?;
-        let branch = String::from_utf8_lossy(&head.stdout).trim().to_string();
+        let branch = stdout_text(&head).trim().to_string();
         anyhow::ensure!(
             head.success() && !branch.is_empty() && branch != "HEAD",
             "push: can't get the current branch (detached HEAD?)"
@@ -423,7 +414,7 @@ fn upstream_remote(host: &dyn Host, root: &Path) -> Option<String> {
     if !output.success() {
         return None;
     }
-    let upstream = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let upstream = stdout_text(&output).trim().to_string();
     let rest = upstream.strip_prefix("refs/remotes/")?;
     rest.split('/').next().map(str::to_string)
 }
@@ -471,7 +462,7 @@ pub fn interactive_rebase(
         !upstream.is_empty() && !upstream.starts_with('-'),
         "invalid upstream"
     );
-    let git_dir = crate::stamp::git_dir(host, root).context("not a git repository")?;
+    let git_dir = git_dir(host, root).context("not a git repository")?;
     let mut text = String::new();
     for (action, oid) in todo {
         anyhow::ensure!(

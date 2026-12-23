@@ -5,6 +5,7 @@ use anyhow::{Context as _, Result};
 use host::Host;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 // ── File watching (watch foundation, M10) ──
 
@@ -58,7 +59,7 @@ pub fn is_ignored_for_watch(
 /// Non-mutating access events (opens/reads/closes) are dropped; the UI receives
 /// via a channel and forwards to the executor.
 pub fn watch_root(
-    _host: &std::sync::Arc<dyn Host>,
+    _host: &Arc<dyn Host>,
     root: &Path,
     on_paths: impl Fn(Vec<PathBuf>) + Send + 'static,
 ) -> Result<Watch> {

@@ -10,7 +10,7 @@
 //! ```
 
 use host::Host;
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -19,7 +19,7 @@ fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
     let dir = args.next().expect("usage: bench_search <dir> [query]");
     let query_text = args.next().unwrap_or_else(|| "fn".to_string());
-    let root = Path::new(&dir).to_path_buf();
+    let root = PathBuf::from(&dir);
     let host: Arc<dyn Host> = host::LocalHost::shared();
 
     let listed = Instant::now();
@@ -29,11 +29,10 @@ fn main() -> anyhow::Result<()> {
     let started = Instant::now();
     let first_batch_ms = Arc::new(AtomicU64::new(0));
     let stamp = first_batch_ms.clone();
-    let since_start = started;
     let (tx, rx) = std::sync::mpsc::channel();
     search::search_project(
-        host.clone(),
-        root.clone(),
+        host,
+        root,
         search::ProjectSearchSpec::new(&query_text, false, false, false),
         Arc::new(AtomicBool::new(false)),
         move |update| {
@@ -41,7 +40,7 @@ fn main() -> anyhow::Result<()> {
                 stamp
                     .compare_exchange(
                         0,
-                        since_start.elapsed().as_millis() as u64,
+                        started.elapsed().as_millis() as u64,
                         Ordering::Relaxed,
                         Ordering::Relaxed,
                     )
@@ -68,12 +67,8 @@ fn main() -> anyhow::Result<()> {
     let matches: usize = results.iter().map(|file| file.matches.len()).sum();
     let bytes: usize = results
         .iter()
-        .map(|file| {
-            file.matches
-                .iter()
-                .map(|m| m.line_text.len())
-                .sum::<usize>()
-        })
+        .flat_map(|file| &file.matches)
+        .map(|m| m.line_text.len())
         .sum();
     let largest = results
         .iter()

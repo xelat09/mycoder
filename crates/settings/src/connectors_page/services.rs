@@ -81,14 +81,18 @@ impl SettingsView {
         .detach();
     }
 
-    fn set_connector_enabled(&mut self, name: &str, enabled: bool, cx: &mut Context<Self>) {
-        let key = self
-            .connectors
+    /// The key a connector is stored under (`codex_app:<id>` for Codex apps, else a slug of the name).
+    fn connector_key_for(&self, name: &str) -> String {
+        self.connectors
             .services
             .iter()
             .find(|service| service.name == name)
             .map(service_key)
-            .unwrap_or_else(|| connector_key(name));
+            .unwrap_or_else(|| connector_key(name))
+    }
+
+    fn set_connector_enabled(&mut self, name: &str, enabled: bool, cx: &mut Context<Self>) {
+        let key = self.connector_key_for(name);
         let result = write_user_file(cx, |path| {
             settings_core::persist_connector_enabled(path, &key, enabled)
         });
@@ -103,13 +107,7 @@ impl SettingsView {
         level: ConnectorToolLevel,
         cx: &mut Context<Self>,
     ) {
-        let key = self
-            .connectors
-            .services
-            .iter()
-            .find(|service| service.name == name)
-            .map(service_key)
-            .unwrap_or_else(|| connector_key(name));
+        let key = self.connector_key_for(name);
         let result = write_user_file(cx, |path| {
             settings_core::persist_connector_tools(path, &key, &tools, level)
         });

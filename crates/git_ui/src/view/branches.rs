@@ -164,14 +164,14 @@ pub(super) fn branch_detail(
     if let Some(branch) = branch {
         column = column.child(div().text_size(TEXT_SM).text_color(theme.fg2).child(
             SharedString::from(format!(
-                    "{}{}",
-                    branch.oid.chars().take(10).collect::<String>(),
-                    branch
-                        .upstream
-                        .as_ref()
-                        .map(|upstream| format!(" · {upstream}"))
-                        .unwrap_or_default()
-                )),
+                "{}{}",
+                branch.oid.chars().take(10).collect::<String>(),
+                branch
+                    .upstream
+                    .as_ref()
+                    .map(|upstream| format!(" · {upstream}"))
+                    .unwrap_or_default()
+            )),
         ));
     }
     let button_row = div()
@@ -294,13 +294,13 @@ fn tag_detail(
     if let Some(tag) = tag {
         column = column.child(div().text_size(TEXT_SM).text_color(theme.fg2).child(
             SharedString::from(format!(
-                    "{}{}",
-                    tag.oid.chars().take(10).collect::<String>(),
-                    tag.message
-                        .as_ref()
-                        .map(|message| format!(" · {message}"))
-                        .unwrap_or_default()
-                )),
+                "{}{}",
+                tag.oid.chars().take(10).collect::<String>(),
+                tag.message
+                    .as_ref()
+                    .map(|message| format!(" · {message}"))
+                    .unwrap_or_default()
+            )),
         ));
     }
     let checkout = name.clone();

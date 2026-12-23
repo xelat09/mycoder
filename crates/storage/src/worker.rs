@@ -3,8 +3,10 @@
 
 use anyhow::{Context as _, Result};
 use redb::Database;
+use std::mem::ManuallyDrop;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
+use std::thread::{self, JoinHandle, ThreadId};
 
 use crate::schema::*;
 
@@ -14,12 +16,12 @@ type Job = Box<dyn FnOnce(&Database) + Send>;
 /// Handle to the local DB. Clones are cheap (internally just a channel sender).
 #[derive(Clone)]
 pub struct Storage {
-    inner: std::sync::Arc<StorageInner>,
+    inner: Arc<StorageInner>,
 }
 
 struct StorageInner {
-    sender: std::mem::ManuallyDrop<mpsc::Sender<Job>>,
-    worker: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
+    sender: ManuallyDrop<mpsc::Sender<Job>>,
+    worker: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl Drop for StorageInner {
@@ -27,7 +29,7 @@ impl Drop for StorageInner {
         // Close the channel so the worker finishes its loop, then wait for it to exit: the
         // redb file lock is released when the worker's `Database` drops, and callers (tests,
         // quick relaunches) may open the DB again immediately after the last handle drops.
-        unsafe { std::mem::ManuallyDrop::drop(&mut self.sender) };
+        unsafe { ManuallyDrop::drop(&mut self.sender) };
         if let Some(worker) = self.worker.lock().ok().and_then(|mut handle| handle.take()) {
             let _ = worker.join();
         }
@@ -50,6 +52,7 @@ pub fn default_blobs_dir() -> Option<PathBuf> {
 fn initialize_schema(db: &Database) -> Result<()> {
     let txn = db.begin_write().context("schema init")?;
     {
+        // Grouped by key/value type: one array can only hold tables of a single type.
         for table in [
             &WINDOW_SESSIONS,
             &THREADS,
@@ -73,20 +76,16 @@ fn initialize_schema(db: &Database) -> Result<()> {
         ] {
             txn.open_table(*table).context("schema init table")?;
         }
-        for table in [&HOT_EXIT, &CHECKPOINT_FILES] {
+        for table in [&HOT_EXIT, &CHECKPOINT_FILES, &CAPTAIN_PROPOSAL_ROWS] {
             txn.open_table(*table).context("schema init table")?;
         }
         for table in [&TURNS_BY_THREAD, &TASK_DEPS] {
             txn.open_table(*table).context("schema init table")?;
         }
-        {
-            let table = &PROJECT_COLORS;
-            txn.open_table(*table).context("schema init table")?;
-        }
         for table in [&TURNS, &TURN_USAGE, &TASK_EVENTS, &CHECKPOINTS] {
             txn.open_table(*table).context("schema init table")?;
         }
-        txn.open_table(CAPTAIN_PROPOSAL_ROWS)
+        txn.open_table(PROJECT_COLORS)
             .context("schema init table")?;
         let mut meta = txn.open_table(META).context("schema init meta")?;
         meta.insert("schema_version", 1).context("schema version")?;
@@ -114,7 +113,7 @@ impl Storage {
         let db = open_or_create(path)?;
         initialize_schema(&db)?;
         let (sender, receiver) = mpsc::channel::<Job>();
-        let worker = std::thread::Builder::new()
+        let worker = thread::Builder::new()
             .name("mycoder-storage".into())
             .spawn(move || {
                 // Job loop (exits when all senders are dropped). The thread owns the Database,
@@ -125,9 +124,9 @@ impl Storage {
             })
             .context("could not start the storage worker thread")?;
         Ok(Storage {
-            inner: std::sync::Arc::new(StorageInner {
-                sender: std::mem::ManuallyDrop::new(sender),
-                worker: std::sync::Mutex::new(Some(worker)),
+            inner: Arc::new(StorageInner {
+                sender: ManuallyDrop::new(sender),
+                worker: Mutex::new(Some(worker)),
             }),
         })
     }
@@ -151,23 +150,22 @@ impl Storage {
 }
 
 /// Id of the UI (main) thread, when the embedding app registers it.
-fn ui_thread() -> &'static std::sync::Mutex<Option<std::thread::ThreadId>> {
-    static UI_THREAD: std::sync::OnceLock<std::sync::Mutex<Option<std::thread::ThreadId>>> =
-        std::sync::OnceLock::new();
-    UI_THREAD.get_or_init(|| std::sync::Mutex::new(None))
+fn ui_thread() -> &'static Mutex<Option<ThreadId>> {
+    static UI_THREAD: OnceLock<Mutex<Option<ThreadId>>> = OnceLock::new();
+    UI_THREAD.get_or_init(|| Mutex::new(None))
 }
 
 /// Whether the current thread is the registered UI thread (the debug guard's notion).
 /// UI code uses this to hand blocking storage work to the background executor.
 pub fn is_ui_thread() -> bool {
-    ui_thread().lock().ok().and_then(|slot| *slot) == Some(std::thread::current().id())
+    ui_thread().lock().ok().and_then(|slot| *slot) == Some(thread::current().id())
 }
 
 /// Register the UI thread id so debug builds can catch a blocking storage call made from it.
 ///
 /// The API blocks on the worker thread, so callers must run it on a background executor, never
 /// the UI thread (§9). Apps call this once at startup with `std::thread::current().id()`.
-pub fn set_ui_thread(thread_id: std::thread::ThreadId) {
+pub fn set_ui_thread(thread_id: ThreadId) {
     if let Ok(mut slot) = ui_thread().lock() {
         *slot = Some(thread_id);
     }
@@ -224,7 +222,7 @@ fn debug_assert_not_ui_thread() {
         return;
     }
     debug_assert!(
-        ui_thread().lock().ok().and_then(|slot| *slot) != Some(std::thread::current().id()),
+        !is_ui_thread(),
         "blocking storage call on the UI thread: call it from a background executor"
     );
 }

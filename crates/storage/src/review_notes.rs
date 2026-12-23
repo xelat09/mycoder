@@ -20,12 +20,13 @@ impl Storage {
                 let mut table = txn.open_table(REVIEW_NOTES).context("review_notes table")?;
                 let row = ReviewNoteRow::from_record(&note);
                 // `WHERE review_notes.updated_at <= ?9`: never roll back newer data with older writes.
-                let stale = table
+                let current = table
                     .get(note.id.as_str())
                     .context("failed to read review_notes")?
-                    .map(|value| de::<ReviewNoteRow>(value.value()).map(|row| row.updated_at))
-                    .transpose()?;
-                if stale.is_none_or(|current| current <= note.updated_at) {
+                    .map(|value| de::<ReviewNoteRow>(value.value()))
+                    .transpose()?
+                    .map(|row| row.updated_at);
+                if current.is_none_or(|current| current <= note.updated_at) {
                     table
                         .insert(note.id.as_str(), json(&row).as_str())
                         .context("failed to write review_notes")?;

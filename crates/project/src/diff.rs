@@ -4,6 +4,7 @@ use crate::git::command::run_git;
 use anyhow::{Context as _, Result};
 use host::{Host, LocalHost};
 use std::ffi::OsStr;
+use std::ops::Range;
 use std::path::Path;
 
 /// Kind of one gutter-diff hunk.
@@ -18,8 +19,8 @@ pub enum HunkKind {
 /// For `Removed`, `new_range` is empty (`n..n`) = draw a deletion marker at the boundary of line n.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffHunk {
-    pub old_range: std::ops::Range<u32>,
-    pub new_range: std::ops::Range<u32>,
+    pub old_range: Range<u32>,
+    pub new_range: Range<u32>,
     pub kind: HunkKind,
 }
 

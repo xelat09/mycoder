@@ -13,9 +13,10 @@
 
 use crate::workspace::*;
 use settings_core::AutoSave;
+use std::time::Duration;
 
 /// Delay from the last edit to the save.
-pub(crate) const AUTO_SAVE_DELAY: std::time::Duration = std::time::Duration::from_millis(1000);
+pub(crate) const AUTO_SAVE_DELAY: Duration = Duration::from_millis(1000);
 
 /// What triggers a save.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,7 +169,6 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     #[test]
     fn each_mode_saves_on_its_own_triggers() {

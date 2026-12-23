@@ -1,27 +1,30 @@
-//! Import terminal settings from Ghostty settings (O45/H14).
+//! Import terminal settings from Ghostty's config (O45/H14).
 //!
-//! Of the Ghostty settings (`key = value` and `#` are comments), there is a setting with the same meaning in the mycoder terminal.
-//! Pick up only:
-//! - font (first one of `font-family`, alternate font sequences are not brought)
-//! - Size (`font-size`)
-//! - Cursor (`cursor-style` and `block_hollow` are `block`)
-//! - Color scheme (`theme = name` means the theme file, `light:A,dark:B` means the darker one. No theme
-//!   If `palette` / `background` / `foreground` is written, the configuration file itself). The person who reads the color scheme of the terminal
-//!   I can only read 6-digit hexadecimal, so I won't bring anything that doesn't have at least one of them (such as only the color name of X11)
+//! Of the Ghostty settings (`key = value`, `#` starts a comment), only those with the same
+//! meaning in the mycoder terminal are picked up:
+//! - font family (the first `font-family`; alternate fonts are not brought over)
+//! - size (`font-size`)
+//! - cursor (`cursor-style`; `block_hollow` becomes `block`)
+//! - color scheme (`theme = name` resolves to the theme file, `light:A,dark:B` picks the dark
+//!   one; without a theme, the config file itself when it writes `palette` / `background` /
+//!   `foreground`). The terminal's color-scheme reader only reads 6-digit hexadecimal colors,
+//!   so a file without at least one of them (e.g. only X11 color names) is not brought over.
 //!
-//! Scrollback (number of bytes for Ghostty), key, and window settings have different meanings, so they are not included.
+//! Scrollback (Ghostty counts bytes), keybindings and window settings mean something different
+//! here, so they are not included.
 //!
-//! The settings read by `config-file` are also followed in the same order as Ghostty (after reading the settings, in the order in which they were written).
-//! Stack nests at the back). The one read later wins; an empty value resets the item to its default (`font-family`
-//! Cancel). No matter where you read it, it will be picked up as the same sequence of lines.
+//! Settings pulled in through `config-file` are read in Ghostty's order too: after the config
+//! that names them, in the order written, with included files stacked behind. The one read
+//! later wins; an empty value resets that item to its default (`font-family =` cancels it).
+//! Wherever a setting was read from, it is applied in the same line order.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-/// Upper limit on the number of files to follow `config-file` (the loop stops at the visited file).
+/// Upper limit on the number of config files read while following `config-file`.
 const MAX_CONFIG_FILES: usize = 32;
 
-/// Things that can be imported (items not found are `None`).
+/// Terminal settings that can be imported (fields not found in the config are `None`).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct GhosttyTerminal {
     pub font_family: Option<String>,
@@ -38,26 +41,22 @@ impl GhosttyTerminal {
     }
 }
 
-/// Location of Ghostty configuration files (in reading order). `ghostty/` of XDG (`$XDG_CONFIG_HOME` or `~/.config`) and
-/// A place for macOS apps. The names are new `config.ghostty` and old `config`.
+/// Locations of Ghostty's config files, in reading order: `ghostty/` under XDG
+/// (`$XDG_CONFIG_HOME` or `~/.config`), the new `config.ghostty` before the old `config`.
 pub fn config_candidates() -> Vec<PathBuf> {
-    let mut directories = Vec::new();
-    match std::env::var_os("XDG_CONFIG_HOME").filter(|value| !value.is_empty()) {
-        Some(xdg) => directories.push(PathBuf::from(xdg).join("ghostty")),
-        None => {
-            if let Some(home) = paths::home_dir() {
-                directories.push(home.join(".config").join("ghostty"));
-            }
-        }
-    }
-    directories
-        .into_iter()
-        .flat_map(|directory| [directory.join("config.ghostty"), directory.join("config")])
-        .collect()
+    let directory = match std::env::var_os("XDG_CONFIG_HOME").filter(|value| !value.is_empty()) {
+        Some(xdg) => PathBuf::from(xdg).join("ghostty"),
+        None => match paths::home_dir() {
+            Some(home) => home.join(".config").join("ghostty"),
+            None => return Vec::new(),
+        },
+    };
+    vec![directory.join("config.ghostty"), directory.join("config")]
 }
 
-/// Where to look for the theme name (User Themes → Themes in the app). The user's theme is set
-/// `ghostty/themes` next door and XDG (even if the settings are in the macOS app storage, the theme is placed in the XDG).
+/// Where to look for a theme name (User Themes → Themes in the app): `themes/` next to the
+/// config, the XDG locations, then the Ghostty resources and system directories. The theme is
+/// looked up in XDG even when the config itself lives in the macOS app storage.
 fn theme_directories(config: &Path) -> Vec<PathBuf> {
     let mut directories = Vec::new();
     if let Some(parent) = config.parent() {
@@ -91,7 +90,8 @@ pub fn read() -> Option<(PathBuf, GhosttyTerminal)> {
     Some((config, imported))
 }
 
-/// Line with `key = value` (excluding comments, blank lines, and lines without `=`). Remove the leading and trailing spaces and `"` from the value.
+/// Lines with `key = value` (comments, blank lines and lines without `=` are skipped).
+/// Spaces and `"` around the value are trimmed.
 fn config_lines(text: &str) -> impl Iterator<Item = (&str, &str)> {
     text.lines().filter_map(|line| {
         let line = line.trim();
@@ -103,7 +103,8 @@ fn config_lines(text: &str) -> impl Iterator<Item = (&str, &str)> {
     })
 }
 
-/// Save the value of `config-file` to the file (it doesn't need to be there if it starts with `?`, `~/` is the house, and the relative is next to the written file).
+/// Path written by `config-file`: a leading `?` marks the file optional, `~/` is the home
+/// directory, and a relative path is resolved next to the file that wrote it.
 fn include_path(value: &str, from: &Path) -> Option<PathBuf> {
     let value = value.strip_prefix('?').unwrap_or(value).trim();
     if value.is_empty() {
@@ -120,9 +121,9 @@ fn include_path(value: &str, from: &Path) -> Option<PathBuf> {
     })
 }
 
-/// Settings arranged in order of reading (first `config`, `text`). `config-file`, like Ghostty, reads its settings.
-/// After finishing, read in the order written, and load the read settings `config-file` further back. Unable to read/circled
-/// Skip the file.
+/// The config and every file it includes through `config-file`, in reading order (the config
+/// first, then includes in the order written, recursively). Cycles are skipped and at most
+/// [`MAX_CONFIG_FILES`] files are read; unreadable files are skipped.
 fn config_files(text: &str, config: &Path) -> Vec<(PathBuf, String)> {
     let mut files = vec![(config.to_path_buf(), text.to_string())];
     let mut visited: HashSet<PathBuf> = HashSet::from([paths::canonicalize_or_keep(config)]);
@@ -148,15 +149,17 @@ fn config_files(text: &str, config: &Path) -> Vec<(PathBuf, String)> {
     files
 }
 
-/// Pick up from the contents of the settings (`config` = location of the file, `theme_directories` = location to search for the theme).
-/// Also read the settings to read with `config-file` (reading order is [`config_files`] - the one read later wins).
+/// Import from config text (`config` = the file's location, `theme_directories` = where to look
+/// for a named theme). Files pulled in via `config-file` are read too, in [`config_files`] order
+/// (the one read later wins).
 pub fn parse(text: &str, config: &Path, theme_directories: &[PathBuf]) -> GhosttyTerminal {
     let files = config_files(text, config);
     let mut imported = GhosttyTerminal::default();
     let mut theme = None;
     for (key, value) in files.iter().flat_map(|(_, text)| config_lines(text)) {
         match key {
-            // The first one is the book's font (later rows are alternate fonts). If it is empty, the sequence is canceled (counting starts again from the next line).
+            // Only the first family is used (later rows are alternate fonts). An empty value
+            // cancels the sequence, so counting restarts at the next row.
             "font-family" => {
                 if value.is_empty() {
                     imported.font_family = None;
@@ -164,7 +167,7 @@ pub fn parse(text: &str, config: &Path, theme_directories: &[PathBuf]) -> Ghostt
                     imported.font_family = Some(value.to_string());
                 }
             }
-            // Empty value returns to default (Ghostty convention).
+            // An empty value returns to the default (Ghostty convention).
             "font-size" => {
                 if value.is_empty() {
                     imported.font_size = None;
@@ -187,9 +190,10 @@ pub fn parse(text: &str, config: &Path, theme_directories: &[PathBuf]) -> Ghostt
             _ => {}
         }
     }
-    // Prioritize the theme (there are 16 colors. The colors written in the settings usually override some of them). If there is no theme,
-    // Since Ghostty's theme and settings have the same format, the settings file that describes the colors itself can be read as a color scheme (readable color
-    // Some last file = the one read later wins. The color scheme reader only reads one file).
+    // Prefer the theme: it defines all 16 colors, while colors written in the config usually
+    // override only some of them. Without a usable theme, fall back to the last config file that
+    // has readable colors (a Ghostty theme file has the same format as a config, and the
+    // color-scheme reader only reads one file - the last one read wins).
     imported.color_scheme = theme
         .and_then(|theme| resolve_theme(&theme, theme_directories))
         .filter(|path| std::fs::read_to_string(path).is_ok_and(|text| has_readable_colors(&text)))
@@ -203,14 +207,15 @@ pub fn parse(text: &str, config: &Path, theme_directories: &[PathBuf]) -> Ghostt
     imported
 }
 
-/// Is the terminal color scheme readable by the reader: 6 hexadecimal digits (with or without `#`).
+/// Whether the color-scheme reader can read this color: 6 hexadecimal digits (with or without `#`).
 fn readable_color(value: &str) -> bool {
     let hex = value.trim().trim_matches('"').trim_start_matches('#');
     hex.len() == 6 && hex.chars().all(|character| character.is_ascii_hexdigit())
 }
 
-/// Is there at least one readable color in the color scheme rows (`palette = N=#rrggbb`, `background`, `foreground`)?
-/// `palette` is the same as on the reading side, only 0 to 15 (if the settings are only 16 to 255, the color of the terminal will not change even if it is imported).
+/// Whether at least one color row is readable (`palette = N=#rrggbb` with N 0-15, `background`,
+/// `foreground`). The reader only uses palette entries 0-15, so a file with only 16-255 would
+/// not change the terminal even if imported.
 fn has_readable_colors(text: &str) -> bool {
     config_lines(text).any(|(key, value)| match key {
         "palette" => value.split_once('=').is_some_and(|(index, color)| {
@@ -221,7 +226,7 @@ fn has_readable_colors(text: &str) -> bool {
     })
 }
 
-/// Save the value of `theme` to the file (`light:A,dark:B` is the darker one, the path remains the same). If not found, `None`.
+/// Resolve a `theme` value to a file (`light:A,dark:B` prefers the dark one). `None` if not found.
 fn resolve_theme(value: &str, theme_directories: &[PathBuf]) -> Option<PathBuf> {
     let name = if value.contains(':') && value.contains(',') {
         value
@@ -268,7 +273,7 @@ mod tests {
         assert_eq!(
             imported.font_family.as_deref(),
             Some("JetBrains Mono"),
-            "\u{6700}\u{521d}\u{306e} 1 \u{3064}"
+            "the first family wins"
         );
         assert_eq!(imported.font_size, Some(14.5));
         assert_eq!(imported.cursor, Some("block"));
@@ -284,12 +289,12 @@ mod tests {
         assert_eq!(
             reset.font_family.as_deref(),
             Some("Iosevka"),
-            "\u{7a7a}\u{3067}\u{6570}\u{3048}\u{76f4}\u{3059}"
+            "an empty value restarts the count"
         );
         let _ = std::fs::remove_dir_all(&directory);
     }
 
-    /// Color scheme: If it is written directly in the settings, that settings file, if `theme = name`, then the theme file (the darker one).
+    /// Color scheme: written directly in the config → the config file itself; `theme = name` → the theme file (the dark one).
     #[test]
     fn colors_come_from_the_config_itself_or_the_named_theme() {
         let directory = scratch("colors");
@@ -320,7 +325,7 @@ mod tests {
         assert_eq!(
             both.color_scheme,
             Some(themes.join("Dracula")),
-            "\u{30c6}\u{30fc}\u{30de}\u{304c}\u{5148}"
+            "the theme wins"
         );
         let missing = parse("theme = Nowhere\n", &config, std::slice::from_ref(&themes));
         assert_eq!(
@@ -335,7 +340,7 @@ mod tests {
         assert_eq!(
             fallback.color_scheme.as_deref(),
             Some(config.as_path()),
-            "\u{7121}\u{3051}\u{308c}\u{3070}\u{8a2d}\u{5b9a}\u{306e}\u{8272}"
+            "colors from the config when the theme is missing"
         );
         // I can't read the X11 color name setting/theme, so I don't bring it in (I'll bring it in if it has one hexadecimal number).
         assert_eq!(
@@ -352,9 +357,9 @@ mod tests {
         assert_eq!(
             parse("theme = Named\n", &config, &[themes]).color_scheme,
             None,
-            "\u{540d}\u{524d}\u{3060}\u{3051}\u{306e}\u{30c6}\u{30fc}\u{30de}"
+            "a theme that is only a name (no readable colors)"
         );
-        assert!(parse("# \u{7a7a}\n", &config, &[]).is_empty());
+        assert!(parse("# empty\n", &config, &[]).is_empty());
         // The reader only reads 0 to 15 of the palette (if only 16 to 255 is imported, the color will not change).
         assert_eq!(
             parse(
@@ -374,15 +379,15 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
     }
 
-    /// `config-file` (Review): Read the settings in the order they are written after the settings, and the one read later wins.
-    /// (not line position). Relative is next to the written file. `?` does not need to be. Skip the ring. Empty value means that item
-    /// Return to default (remove theme with `theme =`, re-count the sequence with `font-family = ""`).
+    /// `config-file` (review): settings are read after the config, in the order written, and the one read later wins
+    /// (not line position). A relative path is next to the file that wrote it, and `?` is optional. Cycles are skipped.
+    /// An empty value returns that item to its default (`theme =` removes the theme, `font-family = ""` re-counts the sequence).
     #[test]
     fn included_config_files_are_read_after_the_config() {
         let directory = scratch("includes");
         let config = directory.join("config");
         let themes = directory.join("themes");
-        std::fs::create_dir_all(themes.clone()).unwrap();
+        std::fs::create_dir_all(&themes).unwrap();
         std::fs::create_dir_all(directory.join("sub")).unwrap();
         std::fs::write(themes.join("Dracula"), "background = #282a36\n").unwrap();
         std::fs::write(
@@ -401,18 +406,18 @@ mod tests {
         assert_eq!(
             imported.font_size,
             Some(16.0),
-            "\u{8aad}\u{307f}\u{8fbc}\u{3093}\u{3060}\u{8a2d}\u{5b9a}\u{304c}\u{5f8c}\u{ff08}\u{884c}\u{306e}\u{4f4d}\u{7f6e}\u{3067}\u{306f}\u{306a}\u{3044}\u{ff09}"
+            "included settings come later (not line position)"
         );
         assert_eq!(
             imported.font_family.as_deref(),
             Some("Iosevka"),
-            "\u{7a7a}\u{3067}\u{6570}\u{3048}\u{76f4}\u{3057}\u{305f}\u{5f8c}\u{306e}\u{6700}\u{521d}"
+            "the first family after the reset"
         );
         assert_eq!(imported.cursor, Some("bar"));
         assert_eq!(
             imported.color_scheme,
             Some(directory.join("sub").join("colors.conf")),
-            "`theme =` \u{3067}\u{5916}\u{308c}\u{3001}\u{8aad}\u{3081}\u{308b}\u{8272}\u{306e}\u{3042}\u{308b}\u{6700}\u{5f8c}\u{306e}\u{30d5}\u{30a1}\u{30a4}\u{30eb}"
+            "`theme =` cleared it; the last file with readable colors"
         );
         let _ = std::fs::remove_dir_all(&directory);
     }

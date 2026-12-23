@@ -62,11 +62,15 @@ pub mod actions {
     );
 }
 
-use std::collections::HashMap;
+#[cfg(any(test, feature = "test-support"))]
+use std::cell::RefCell;
+use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use alacritty_terminal::event::{Event as AlacEvent, EventListener, Notify, WindowSize};
+use alacritty_terminal::event::{Event as AlacEvent, EventListener, Notify, OnResize, WindowSize};
 use alacritty_terminal::event_loop::{EventLoop, Msg, Notifier};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::index::{Column, Line, Point as AlacPoint, Side};
@@ -78,7 +82,7 @@ use alacritty_terminal::term::{ClipboardType, Config, Osc52, Term, TermMode};
 use alacritty_terminal::tty;
 use alacritty_terminal::vte::ansi::{Color as AnsiColor, CursorShape, NamedColor, Rgb};
 
-use futures::channel::mpsc::{unbounded, UnboundedSender};
+use futures::channel::mpsc::{unbounded, UnboundedReceiver, UnboundedSender};
 use futures::StreamExt;
 
 use gpui::{
@@ -87,7 +91,6 @@ use gpui::{
     KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Rgba,
     ScrollEvent, UTF16Selection, Window,
 };
-use std::ops::Range;
 use theme_core::Theme;
 
 /// Notifications from the terminal to the host (workspace).
@@ -106,6 +109,19 @@ pub enum TerminalEvent {
 enum TerminalLinkTarget {
     Path { path: String, line: u32 },
     Url(String),
+}
+
+impl TerminalLinkTarget {
+    /// The event telling the host to open this link.
+    fn event(&self) -> TerminalEvent {
+        match self {
+            Self::Path { path, line } => TerminalEvent::OpenPath {
+                path: path.clone(),
+                line: *line,
+            },
+            Self::Url(url) => TerminalEvent::OpenUrl(url.clone()),
+        }
+    }
 }
 
 /// One visible link (grid line, cell column range, and destination).
@@ -165,8 +181,7 @@ fn detect_links(cells: &[RenderCell], hyperlinks: &[String]) -> Vec<TerminalLink
     }
     let explicit = links.len();
 
-    let mut rows: std::collections::BTreeMap<i32, Vec<(usize, char)>> =
-        std::collections::BTreeMap::new();
+    let mut rows: BTreeMap<i32, Vec<(usize, char)>> = BTreeMap::new();
     for cell in cells {
         if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
             continue;
@@ -443,13 +458,13 @@ pub struct TerminalView {
     marked_text: String,
     marked_selection: Range<usize>,
     #[cfg(any(test, feature = "test-support"))]
-    written_input: std::cell::RefCell<Vec<u8>>,
+    written_input: RefCell<Vec<u8>>,
     /// In-terminal search (⌘F). `None` when closed.
     search: Option<search::TerminalSearch>,
     /// The project color (search field border and caret, same as the editor's ⌘F bar).
     accent: Hsla,
     /// When output last arrived from the PTY (used by `terminal wait` to decide that output has been idle for N seconds).
-    last_output: std::time::Instant,
+    last_output: Instant,
     /// Whether the left mouse button is held for drag selection (used to decide whether move extends the range).
     selecting: bool,
     /// The link under the pointer (an index into `content.links`). Drawn with a stronger underline and a pointer cursor.
@@ -564,6 +579,13 @@ fn foreground_is_busy(group: libc::pid_t, shell_pid: libc::pid_t) -> bool {
     group > 0 && group != shell_pid
 }
 
+/// The current selection as a grid range, if there is one.
+fn selection_range(term: &Term<Listener>) -> Option<SelectionRange> {
+    term.selection
+        .as_ref()
+        .and_then(|selection| selection.to_range(term))
+}
+
 impl TerminalView {
     /// Start a shell in `cwd`. On creation failure, return a "dead terminal" rather than crashing.
     pub fn new(cwd: Option<PathBuf>, theme: Theme, cx: &mut Context<Self>) -> Self {
@@ -572,15 +594,6 @@ impl TerminalView {
 
     /// Start a local PTY with an explicit shell command.
     pub fn new_with_shell(
-        cwd: Option<PathBuf>,
-        shell: Option<(String, Vec<String>)>,
-        theme: Theme,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        Self::create(cwd, shell, theme, cx)
-    }
-
-    fn create(
         cwd: Option<PathBuf>,
         shell: Option<(String, Vec<String>)>,
         theme: Theme,
@@ -598,7 +611,6 @@ impl TerminalView {
             &size,
             listener.clone(),
         )));
-        let font_scale = 1.0;
 
         let window_size = WindowSize {
             num_lines: size.lines as u16,
@@ -626,8 +638,7 @@ impl TerminalView {
             }
             env.insert("TERM".to_string(), "xterm-256color".to_string());
             env.insert("COLORTERM".to_string(), "truecolor".to_string());
-            #[allow(unused_mut)]
-            let mut options = tty::Options {
+            let options = tty::Options {
                 shell: shell.map(|(program, args)| tty::Shell::new(program, args)),
                 working_directory: cwd.clone(),
                 drain_on_exit: true,
@@ -661,11 +672,31 @@ impl TerminalView {
             }
         };
         let (notifier, pump) = started.unzip();
+        let mut terminal = Self::without_pty(term, size, appearance, theme, cx);
+        terminal.exited = notifier.is_none();
+        terminal.notifier = notifier;
+        terminal.cwd = cwd;
+        terminal.shell_activity = shell_activity;
+        #[cfg(unix)]
+        {
+            terminal.foreground = foreground;
+        }
+        terminal._pump = pump;
+        terminal
+    }
 
-        let exited = notifier.is_none();
+    /// The fields shared by [`Self::new_with_shell`] and [`Self::new_test`], with no PTY attached:
+    /// the caller fills in the PTY half (notifier, pump, shell state) or leaves it dead.
+    fn without_pty(
+        term: Arc<FairMutex<Term<Listener>>>,
+        size: TerminalSize,
+        appearance: TerminalAppearance,
+        theme: Theme,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             term,
-            notifier,
+            notifier: None,
             content: TerminalContent::default(),
             size,
             mode: TermMode::default(),
@@ -673,10 +704,10 @@ impl TerminalView {
             marked_text: String::new(),
             marked_selection: 0..0,
             #[cfg(any(test, feature = "test-support"))]
-            written_input: std::cell::RefCell::new(Vec::new()),
+            written_input: RefCell::new(Vec::new()),
             search: None,
             accent: theme.fg2,
-            last_output: std::time::Instant::now(),
+            last_output: Instant::now(),
             selecting: false,
             hovered_link: None,
             context_menu: None,
@@ -691,19 +722,19 @@ impl TerminalView {
             drag_frame: None,
             drag_autoscroll_running: false,
             scroll_remainder: 0.0,
-            exited,
+            exited: false,
             title: None,
             custom_title: None,
             bell_pending: false,
-            cwd,
-            font_scale,
+            cwd: None,
+            font_scale: 1.0,
             background_alpha: 1.0,
             #[cfg(unix)]
-            foreground,
-            shell_activity,
+            foreground: None,
+            shell_activity: Arc::default(),
             theme,
             focus_handle: cx.focus_handle(),
-            _pump: pump,
+            _pump: None,
         }
     }
 
@@ -714,14 +745,11 @@ impl TerminalView {
         listener: Listener,
         pty: P,
         shell_activity: Arc<pty_guard::ShellActivity>,
-        mut events_rx: futures::channel::mpsc::UnboundedReceiver<AlacEvent>,
+        mut events_rx: UnboundedReceiver<AlacEvent>,
         cx: &mut Context<Self>,
     ) -> Option<(Notifier, gpui::Task<()>)>
     where
-        P: alacritty_terminal::tty::EventedPty
-            + alacritty_terminal::event::OnResize
-            + Send
-            + 'static,
+        P: tty::EventedPty + OnResize + Send + 'static,
     {
         // Prevent the PTY thread from dying from a kitty-keyboard stack overflow (`pty_guard`).
         let event_loop = match EventLoop::new(
@@ -778,48 +806,7 @@ impl TerminalView {
             &size,
             listener,
         )));
-        Self {
-            term,
-            notifier: None,
-            content: TerminalContent::default(),
-            size,
-            mode: TermMode::default(),
-            cell_pixels: (8, 16),
-            marked_text: String::new(),
-            marked_selection: 0..0,
-            #[cfg(any(test, feature = "test-support"))]
-            written_input: std::cell::RefCell::new(Vec::new()),
-            search: None,
-            accent: theme.fg2,
-            last_output: std::time::Instant::now(),
-            selecting: false,
-            hovered_link: None,
-            context_menu: None,
-            mouse_down_cell: None,
-            reported_button: None,
-            last_reported_cell: None,
-            grid_frame: None,
-            reported_focus: None,
-            focus_subscriptions: Vec::new(),
-            appearance,
-            _appearance_observer: cx.observe_global::<TerminalAppearance>(Self::apply_appearance),
-            drag_frame: None,
-            drag_autoscroll_running: false,
-            scroll_remainder: 0.0,
-            exited: false,
-            title: None,
-            custom_title: None,
-            bell_pending: false,
-            cwd: None,
-            font_scale: 1.0,
-            background_alpha: 1.0,
-            #[cfg(unix)]
-            foreground: None,
-            shell_activity: Arc::default(),
-            theme,
-            focus_handle: cx.focus_handle(),
-            _pump: None,
-        }
+        Self::without_pty(term, size, appearance, theme, cx)
     }
 
     pub fn focus_handle(&self) -> FocusHandle {
@@ -1081,7 +1068,7 @@ impl TerminalView {
     fn on_alac_event(&mut self, event: AlacEvent, cx: &mut Context<Self>) {
         match event {
             AlacEvent::Wakeup => {
-                self.last_output = std::time::Instant::now();
+                self.last_output = Instant::now();
                 self.sync(cx);
                 // While searching, recount the matches added by the new output (throttled).
                 self.schedule_search_refresh(cx);
@@ -1288,14 +1275,14 @@ impl TerminalView {
     /// Send input from the CLI (`mycoder terminal send`) straight to the PTY. Unlike `insert_text`, newlines are also sent
     /// (`\n` is converted to the terminal's Enter, `\r`). Permission is decided by the caller (GUI settings).
     pub fn send_input(&self, text: &str) {
-        let bytes = text.replace("\r\n", "\r").replace('\n', "\r").into_bytes();
+        let bytes = normalize_newlines(text).into_bytes();
         if !bytes.is_empty() {
             self.write_bytes(bytes);
         }
     }
 
     /// Time since output last arrived (for the CLI's `terminal wait`).
-    pub fn output_idle(&self) -> std::time::Duration {
+    pub fn output_idle(&self) -> Duration {
         self.last_output.elapsed()
     }
 
@@ -1318,7 +1305,7 @@ impl TerminalView {
             alacritty_terminal::vte::ansi::StdSyncHandler,
         >::new();
         parser.advance(&mut *self.term.lock(), bytes);
-        self.last_output = std::time::Instant::now();
+        self.last_output = Instant::now();
     }
 
     /// For tests: read the input sent to this terminal.
@@ -1703,10 +1690,7 @@ impl TerminalView {
         let offset = term.grid().display_offset() as i32;
         let point = AlacPoint::new(Line(row - offset), Column(column));
         term.selection = Some(Selection::new(selection_type, point, side));
-        let range = term
-            .selection
-            .as_ref()
-            .and_then(|selection| selection.to_range(&term));
+        let range = selection_range(&term);
         drop(term);
         self.content.selection = range;
         cx.notify();
@@ -1739,10 +1723,7 @@ impl TerminalView {
         if let Some(selection) = term.selection.as_mut() {
             selection.update(point, side);
         }
-        let range = term
-            .selection
-            .as_ref()
-            .and_then(|selection| selection.to_range(&term));
+        let range = selection_range(&term);
         drop(term);
         self.content.selection = range;
         // When dragged outside the view, keep scrolling while held (down = newest side, up = history side).
@@ -1764,7 +1745,7 @@ impl TerminalView {
         self.drag_autoscroll_running = true;
         cx.spawn(async move |view, cx| loop {
             cx.background_executor()
-                .timer(std::time::Duration::from_millis(33))
+                .timer(Duration::from_millis(33))
                 .await;
             let keep_going = view
                 .update(cx, |view, cx| view.drag_autoscroll_tick(cx))
@@ -1827,10 +1808,7 @@ impl TerminalView {
         if empty {
             term.selection = None;
         }
-        let range = term
-            .selection
-            .as_ref()
-            .and_then(|selection| selection.to_range(&term));
+        let range = selection_range(&term);
         drop(term);
         self.content.selection = range;
         cx.notify();
@@ -2003,27 +1981,15 @@ impl TerminalView {
         let Some(index) = self.hovered_link else {
             return;
         };
-        let Some(link) = self.content.links.get(index) else {
-            return;
-        };
-        match link.target.clone() {
-            TerminalLinkTarget::Path { path, line } => {
-                cx.emit(TerminalEvent::OpenPath { path, line })
-            }
-            TerminalLinkTarget::Url(url) => cx.emit(TerminalEvent::OpenUrl(url)),
+        if let Some(link) = self.content.links.get(index) {
+            cx.emit(link.target.event());
         }
     }
 
     /// Open the link in that cell (just notify the host; how to open is up to the host).
     fn open_link_at(&mut self, point: AlacPoint, cx: &mut Context<Self>) {
-        let Some(link) = self.content.links.iter().find(|link| link.contains(point)) else {
-            return;
-        };
-        match link.target.clone() {
-            TerminalLinkTarget::Path { path, line } => {
-                cx.emit(TerminalEvent::OpenPath { path, line })
-            }
-            TerminalLinkTarget::Url(url) => cx.emit(TerminalEvent::OpenUrl(url)),
+        if let Some(link) = self.content.links.iter().find(|link| link.contains(point)) {
+            cx.emit(link.target.event());
         }
     }
 }
@@ -2570,8 +2536,13 @@ fn paste_bytes(text: &str, bracketed: bool) -> Vec<u8> {
         bytes.extend_from_slice(b"\x1b[201~");
         bytes
     } else {
-        text.replace("\r\n", "\r").replace('\n', "\r").into_bytes()
+        normalize_newlines(text).into_bytes()
     }
+}
+
+/// CRLF / LF → CR (the Enter the terminal sends), so multi-line text runs line by line.
+fn normalize_newlines(text: &str) -> String {
+    text.replace("\r\n", "\r").replace('\n', "\r")
 }
 
 // ── ANSI colors → Hsla (theme fg/bg used as defaults; 16/256 colors use the standard palette) ──

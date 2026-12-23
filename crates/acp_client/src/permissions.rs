@@ -1,6 +1,7 @@
 //! Permission and elicitation requests: mapping to UI events and responses.
 
 use super::*;
+use std::collections::BTreeSet;
 
 /// Collect all possible locations touched by permission requests (no duplication, in the order they appeared).
 ///
@@ -65,21 +66,7 @@ pub(crate) async fn handle_permission_request(
         .clone()
         .unwrap_or_else(|| "Permission to execute tools".to_string());
     // If it is an editing tool, the difference will be displayed (for diff review).
-    let diffs: Vec<PermissionDiff> = request
-        .tool_call
-        .fields
-        .content
-        .iter()
-        .flatten()
-        .filter_map(|content| match content {
-            v1::ToolCallContent::Diff(diff) => Some(PermissionDiff {
-                path: diff.path.display().to_string(),
-                old_text: diff.old_text.clone(),
-                new_text: diff.new_text.clone(),
-            }),
-            _ => None,
-        })
-        .collect();
+    let diffs = tool_diffs(request.tool_call.fields.content.as_deref().unwrap_or(&[]));
     let kind = request.tool_call.fields.kind.map(map_tool_kind);
     let paths = permission_paths(&request.tool_call.fields, &diffs);
     let tool_call_id = request.tool_call.tool_call_id.0.to_string();
@@ -170,7 +157,7 @@ pub(crate) fn simplify_elicitation_form(
     let mut fields = Vec::new();
     // Attachment question (name of selection field) → Name of Other field. Properties come in order of name, so from the selection column
     // Tie them together at the end so that you can tie them even if the Other column comes first.
-    let mut custom_answers = std::collections::BTreeMap::new();
+    let mut custom_answers = BTreeMap::new();
     // Free input without options: possibly an unmarked Other column (adapter ≥ 0.84 attaches the mark to AIR
     // clients only), so hold it here and pair it by name with a selection field afterwards.
     let mut unmarked_strings = Vec::new();
@@ -338,7 +325,7 @@ pub(crate) async fn handle_elicitation_request(
 
     // Response type is determined by field type (single selection = string / multiple selection = array of string).
     // Fields will be passed to the event and released, so we will only handle the name → multiple selection first.
-    let multi_fields: std::collections::BTreeSet<String> = fields
+    let multi_fields: BTreeSet<String> = fields
         .iter()
         .filter(|field| field.multi)
         .map(|field| field.name.clone())
@@ -356,21 +343,20 @@ pub(crate) async fn handle_elicitation_request(
     // Wait for user's decision. Some(selection group)=Accept / None or drop=Decline.
     let action = match respond_rx.next().await.flatten() {
         Some(selections) => {
-            let content: std::collections::BTreeMap<String, v1::ElicitationContentValue> =
-                selections
-                    .into_iter()
-                    .map(|(name, values)| {
-                        // For multiple selections, return an array even if only one is selected (according to the schema type).
-                        let value = if multi_fields.contains(&name) {
-                            v1::ElicitationContentValue::StringArray(values)
-                        } else {
-                            v1::ElicitationContentValue::from(
-                                values.into_iter().next().unwrap_or_default(),
-                            )
-                        };
-                        (name, value)
-                    })
-                    .collect();
+            let content: BTreeMap<String, v1::ElicitationContentValue> = selections
+                .into_iter()
+                .map(|(name, values)| {
+                    // For multiple selections, return an array even if only one is selected (according to the schema type).
+                    let value = if multi_fields.contains(&name) {
+                        v1::ElicitationContentValue::StringArray(values)
+                    } else {
+                        v1::ElicitationContentValue::from(
+                            values.into_iter().next().unwrap_or_default(),
+                        )
+                    };
+                    (name, value)
+                })
+                .collect();
             v1::ElicitationAction::Accept(v1::ElicitationAcceptAction::new().content(content))
         }
         None => v1::ElicitationAction::Decline,

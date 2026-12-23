@@ -5,6 +5,7 @@ use gpui::{
     point, prelude::*, px, size, App, Bounds, Focusable, TitlebarOptions, WindowBounds,
     WindowOptions,
 };
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use workspace::{ProjectSource, RestoredTabs, WindowPersistence, Workspace};
 
@@ -79,16 +80,14 @@ fn restored_window_plans(storage: &storage::Storage) -> Vec<WindowPlan> {
     for (window_id, payload) in rows {
         let plan = workspace::decode_window_session(&payload).and_then(
             |(saved_projects, saved_active)| {
-                restore_window_plan(saved_projects, saved_active, window_id.clone()).map(
-                    |mut plan| {
-                        plan.layout_payload = Some(payload.clone());
-                        plan
-                    },
-                )
+                restore_window_plan(saved_projects, saved_active, window_id.clone())
             },
         );
         match plan {
-            Some(plan) => plans.push(plan),
+            Some(mut plan) => {
+                plan.layout_payload = Some(payload);
+                plans.push(plan);
+            }
             None => {
                 // Corrupted content / no project can be opened → treat as closed and do not show it next time.
                 eprintln!("cannot restore a previous window (treating as closed): {window_id}");
@@ -138,11 +137,9 @@ pub(crate) fn opens_as_project(
     if cwd.parent().is_none() {
         return false;
     }
-    let same = |other: Option<&Path>| {
-        other.is_some_and(|other| {
-            paths::canonicalize_or_keep(other) == paths::canonicalize_or_keep(cwd)
-        })
-    };
+    let cwd = paths::canonicalize_or_keep(cwd);
+    let same =
+        |other: Option<&Path>| other.is_some_and(|other| paths::canonicalize_or_keep(other) == cwd);
     !same(home) && !same(executable_dir)
 }
 
@@ -221,6 +218,22 @@ fn default_window_size() -> gpui::Size<gpui::Pixels> {
         .unwrap_or_else(|| size(px(1280.0), px(800.0)))
 }
 
+/// Project colors keyed by `(scope, path)`, as `Workspace` expects them.
+pub(crate) type ProjectColors = HashMap<(String, String), u32>;
+
+/// Read `project_colors` from the DB. A failed read is reported and treated as no colors.
+pub(crate) fn load_project_colors(storage: &storage::Storage) -> Option<ProjectColors> {
+    storage
+        .load_project_colors()
+        .map(|rows| {
+            rows.into_iter()
+                .map(|(scope, path, color)| ((scope, path), color))
+                .collect()
+        })
+        .map_err(|error| eprintln!("could not read project colors: {error:#}"))
+        .ok()
+}
+
 /// Open windows according to the plan (shared by startup and reopening from the Dock). Windows after the first are slightly offset, and
 /// the last one (main window = most recently touched) is opened last and brought forward. `on_primary` is called with that window once it
 /// has actually opened (gpui-fast: `open_window` returns a Task — dropping it would cancel the open — so the restore runs in the task's
@@ -228,7 +241,7 @@ fn default_window_size() -> gpui::Size<gpui::Pixels> {
 pub(crate) fn open_planned_windows(
     plans: Vec<WindowPlan>,
     storage: Option<storage::Storage>,
-    project_colors: Option<std::collections::HashMap<(String, String), u32>>,
+    project_colors: Option<ProjectColors>,
     theme: theme_core::Theme,
     on_primary: Option<Box<dyn FnOnce(gpui::WindowHandle<Workspace>, &mut App)>>,
     cx: &mut App,
@@ -360,15 +373,7 @@ pub(crate) fn reopen_windows(cx: &mut App) {
                 if plans.is_empty() {
                     plans.push(current_directory_plan());
                 }
-                let colors = storage_for_load
-                    .load_project_colors()
-                    .map(|rows| {
-                        rows.into_iter()
-                            .map(|(scope, path, color)| ((scope, path), color))
-                            .collect()
-                    })
-                    .map_err(|error| eprintln!("could not read project colors: {error:#}"))
-                    .ok();
+                let colors = load_project_colors(&storage_for_load);
                 (plans, colors)
             })
             .await;

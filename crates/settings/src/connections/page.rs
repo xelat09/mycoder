@@ -239,33 +239,6 @@ impl SettingsView {
                         SharedString::from(i18n::t!("settings.connections_agents_sub")),
                     )),
             );
-        let chip = |id: (&'static str, usize), label: String, chosen: bool| {
-            div()
-                .id(id)
-                .role(Role::Button)
-                .aria_label(label.clone())
-                .aria_toggled(if chosen {
-                    gpui::Toggled::True
-                } else {
-                    gpui::Toggled::False
-                })
-                .flex_none()
-                .px(px(9.))
-                .h(px(24.))
-                .flex()
-                .items_center()
-                .rounded(px(5.))
-                .text_size(px(11.5))
-                .cursor_pointer()
-                .when(chosen, |chip| chip.bg(theme.bg3).text_color(theme.fg0))
-                .when(!chosen, |chip| {
-                    chip.border_1()
-                        .border_color(theme.border)
-                        .text_color(theme.fg1)
-                        .hover(|style| style.text_color(theme.fg0))
-                })
-                .child(SharedString::from(label))
-        };
         let mut chip_index = 0usize;
         for (row, (agent, harness)) in connection_harnesses(&catalog).into_iter().enumerate() {
             let agent_id = agent.id().to_string();
@@ -279,7 +252,7 @@ impl SettingsView {
                 chips = chips.child(
                     self.focus_ring(
                         focused,
-                        chip(
+                        self.choice_chip(
                             ("agent-connection", chip_index),
                             i18n::t!("settings.connection_own_login"),
                             chosen.is_none(),
@@ -309,7 +282,7 @@ impl SettingsView {
                         chips = chips.child(
                             self.focus_ring(
                                 focused,
-                                chip(
+                                self.choice_chip(
                                     ("agent-connection", chip_index),
                                     connection.name.clone(),
                                     chosen.as_deref() == Some(id.as_str()),

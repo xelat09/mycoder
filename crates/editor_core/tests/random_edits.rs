@@ -169,6 +169,28 @@ fn seeds(default_count: usize, base: u64) -> Vec<u64> {
 
 // ── Strict suite: check insert / delete / undo / redo against the reference model at every step ──
 
+/// Assert the buffer still matches the reference model after `operation`.
+fn assert_matches(
+    buffer: &Buffer,
+    model: &str,
+    selections: &[Selection],
+    operation: &str,
+    context: &dyn Fn() -> String,
+) {
+    assert_eq!(
+        buffer.text(),
+        model,
+        "text mismatch after {operation}: {}",
+        context()
+    );
+    assert_eq!(
+        buffer.selections(),
+        selections,
+        "selection mismatch after {operation}: {}",
+        context()
+    );
+}
+
 #[test]
 fn strict_ops_match_reference_model() {
     for seed in seeds(40, 0x5AFE_C0DE_2026_0001) {
@@ -210,18 +232,7 @@ fn strict_ops_match_reference_model() {
                     after_selections.push(after.clone());
                     cursor += 1;
 
-                    assert_eq!(
-                        buffer.text(),
-                        model,
-                        "text mismatch after insert: {}",
-                        context()
-                    );
-                    assert_eq!(
-                        buffer.selections(),
-                        &after[..],
-                        "selection mismatch after insert: {}",
-                        context()
-                    );
+                    assert_matches(&buffer, &model, &after, "insert", &context);
                 }
                 // delete_backward (multiple carets)
                 2 => {
@@ -243,18 +254,7 @@ fn strict_ops_match_reference_model() {
                     after_selections.push(after.clone());
                     cursor += 1;
 
-                    assert_eq!(
-                        buffer.text(),
-                        model,
-                        "text mismatch after backspace: {}",
-                        context()
-                    );
-                    assert_eq!(
-                        buffer.selections(),
-                        &after[..],
-                        "selection mismatch after backspace: {}",
-                        context()
-                    );
+                    assert_matches(&buffer, &model, &after, "backspace", &context);
                 }
                 // delete_forward (multiple carets)
                 3 => {
@@ -276,18 +276,7 @@ fn strict_ops_match_reference_model() {
                     after_selections.push(after.clone());
                     cursor += 1;
 
-                    assert_eq!(
-                        buffer.text(),
-                        model,
-                        "text mismatch after delete: {}",
-                        context()
-                    );
-                    assert_eq!(
-                        buffer.selections(),
-                        &after[..],
-                        "selection mismatch after delete: {}",
-                        context()
-                    );
+                    assert_matches(&buffer, &model, &after, "delete", &context);
                 }
                 // undo
                 4 => {

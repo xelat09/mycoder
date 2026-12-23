@@ -1,6 +1,7 @@
 //! Resident ACP session runner: preferences, entry points, and attempt routing.
 
 use super::*;
+use std::collections::VecDeque;
 
 /// The turn loop waits for 4 systems (update from agent / response from plug-in / prompt response / response from UI)
 /// command). Make the return value of `select!` an owned type and close the borrowing of `session` and `command_rx` within the block.
@@ -140,7 +141,7 @@ pub async fn run_session_on(
     };
     // Number of times the connector was restarted because it could not be used and the instructions to be played first on the next startup ([`Attempt::Restart`]).
     let mut restarts = 0;
-    let mut pending = std::collections::VecDeque::new();
+    let mut pending = VecDeque::new();
     loop {
         let attempt = run_session_attempt(
             &host,
@@ -198,14 +199,14 @@ pub(crate) enum Attempt {
     /// Play `pending` (instruction to resend settings changes received during the turn) first.
     Restart {
         session_id: String,
-        pending: std::collections::VecDeque<SessionCommand>,
+        pending: VecDeque<SessionCommand>,
     },
 }
 
 /// What to bring in one boot (continued from [`Attempt::Restart`]).
 pub(crate) struct AttemptStart {
     /// The first instructions to play when opening a session (resend instructions and configuration changes that arrived during the previous startup turn).
-    pending: std::collections::VecDeque<SessionCommand>,
+    pending: VecDeque<SessionCommand>,
     /// Number of times the connector was restarted because it was not usable (0 for the first startup).
     restarts: usize,
 }

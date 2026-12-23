@@ -95,7 +95,7 @@ impl Workspace {
             })
             .collect();
         if let Some(slot) = self.project_sessions.projects.get_mut(session_index) {
-            slot.branch = snapshot.branch.head.clone();
+            slot.branch = snapshot.branch.head;
         }
         cx.notify();
     }
@@ -322,7 +322,7 @@ impl Workspace {
             }
             // The picker needs a window, so open it in a deferred step (`process_pending_shell_effects`).
             TerminalDockEvent::ChooseShell => {
-                self.queue_shell_effect(ShellEffect::OpenTerminalShellMenu(dock.clone()))
+                self.queue_shell_effect(ShellEffect::OpenTerminalShellMenu(dock))
             }
             // Floating-terminal-only events: the project dock never renders that chrome (the
             // buttons exist only behind `with_float_chrome`), so these cannot arrive here.

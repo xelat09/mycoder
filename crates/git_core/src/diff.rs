@@ -98,8 +98,7 @@ pub fn file_at(host: &dyn Host, root: &Path, rev: &str, path: &Path) -> Result<O
     }
     let relative = path.strip_prefix(root).unwrap_or(path);
     let spec = format!("{rev}:./{}", relative.to_string_lossy());
-    let output = run(host, root, &["--no-optional-locks", "show", spec.as_str()])?;
-    Ok(output.success().then_some(output.stdout))
+    show(host, root, &spec)
 }
 
 /// One stage of a conflicted file: `1` base, `2` ours, `3` theirs, `0` the
@@ -113,7 +112,12 @@ pub fn conflict_side(
 ) -> Result<Option<Vec<u8>>> {
     let relative = path.strip_prefix(root).unwrap_or(path);
     let spec = format!(":{stage}:{}", relative.to_string_lossy());
-    let output = run(host, root, &["--no-optional-locks", "show", spec.as_str()])?;
+    show(host, root, &spec)
+}
+
+/// `git show <spec>`: raw stdout, or `None` when the path is absent.
+fn show(host: &dyn Host, root: &Path, spec: &str) -> Result<Option<Vec<u8>>> {
+    let output = run(host, root, &["--no-optional-locks", "show", spec])?;
     Ok(output.success().then_some(output.stdout))
 }
 
@@ -148,29 +152,18 @@ pub fn commits_patch(host: &dyn Host, root: &Path, oids: &[String]) -> Result<St
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::git_ok;
 
     #[test]
     fn context_size_changes_the_patch() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let git = |args: &[&str]| {
-            std::process::Command::new("git")
-                .current_dir(root)
-                .args(args)
-                .env("GIT_AUTHOR_NAME", "t")
-                .env("GIT_AUTHOR_EMAIL", "t@example.com")
-                .env("GIT_COMMITTER_NAME", "t")
-                .env("GIT_COMMITTER_EMAIL", "t@example.com")
-                .output()
-                .map(|output| output.status.success())
-                .unwrap_or(false)
-        };
-        if !git(&["init", "-q"]) {
+        if !git_ok(root, &["init", "-q"]) {
             return; // no git in this environment
         }
         let text: String = (1..=30).map(|i| format!("line {i}\n")).collect();
         std::fs::write(root.join("a.txt"), &text).unwrap();
-        assert!(git(&["add", "-A"]) && git(&["commit", "-qm", "init"]));
+        assert!(git_ok(root, &["add", "-A"]) && git_ok(root, &["commit", "-qm", "init"]));
         std::fs::write(
             root.join("a.txt"),
             text.replace("line 15\n", "line 15 changed\n"),

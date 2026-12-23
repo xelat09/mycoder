@@ -159,6 +159,7 @@ fn remove(host: &dyn Host, root: &Path, path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::git_ok;
 
     #[test]
     fn names_are_sanitized() {
@@ -172,15 +173,7 @@ mod tests {
     fn saves_lists_reads_and_deletes() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let git = |args: &[&str]| {
-            std::process::Command::new("git")
-                .current_dir(root)
-                .args(args)
-                .output()
-                .map(|output| output.status.success())
-                .unwrap_or(false)
-        };
-        if !git(&["init", "-q"]) {
+        if !git_ok(root, &["init", "-q"]) {
             return; // no git in this environment
         }
         let host = host::LocalHost::shared();

@@ -601,12 +601,7 @@ impl SettingsView {
             .bg(theme.bg2)
             .border_1()
             .border_color(theme.border)
-            .shadow(vec![gpui::BoxShadow::new(
-                px(0.),
-                px(12.),
-                gpui::hsla(0., 0., 0., 0.5),
-            )
-            .blur_radius(px(28.))])
+            .shadow(Self::dialog_shadow())
             .on_key_down(
                 cx.listener(|view, event: &gpui::KeyDownEvent, _window, cx| {
                     if event.keystroke.key.as_str() == "escape" {
@@ -689,23 +684,7 @@ impl SettingsView {
                         )
                     }),
             );
-        Some(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(gpui::hsla(0., 0., 0., 0.25))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|view, _, _window, cx| view.close_add_agent(cx)),
-                )
-                .child(card)
-                .into_any_element(),
-        )
+        Some(Self::modal(card, |view, cx| view.close_add_agent(cx), cx))
     }
 }
 

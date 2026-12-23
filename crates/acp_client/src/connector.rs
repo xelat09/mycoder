@@ -7,11 +7,12 @@
 
 use anyhow::{anyhow, Context as _, Result};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader, Write as _};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// How long to wait for a response before trying the next executable (older CLIs do not answer control requests).
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(8);
@@ -179,12 +180,12 @@ fn candidates() -> Vec<PathBuf> {
 }
 
 /// Adapter-bundled `claude` executables in the npx cache (newest first). Skip empty folders for other OSes.
-fn bundled_binaries(home: &std::path::Path) -> Vec<PathBuf> {
+fn bundled_binaries(home: &Path) -> Vec<PathBuf> {
     let binary_name = "claude";
     let Ok(caches) = std::fs::read_dir(home.join(".npm/_npx")) else {
         return Vec::new();
     };
-    let mut found: Vec<(std::time::SystemTime, PathBuf)> = Vec::new();
+    let mut found: Vec<(SystemTime, PathBuf)> = Vec::new();
     for cache in caches.flatten() {
         let scope = cache.path().join("node_modules/@anthropic-ai");
         let Ok(packages) = std::fs::read_dir(scope) else {
@@ -226,6 +227,24 @@ pub fn probe_claude_connectors() -> Result<Vec<Connector>> {
 /// Always stop on exit (do not leave child processes behind even if new paths are added).
 struct KillOnDrop(Child);
 
+/// Forward the JSON lines of `stdout` from a reader thread (non-JSON lines are skipped; the thread ends
+/// at EOF or when the receiver is dropped).
+fn json_lines(stdout: impl std::io::Read + Send + 'static) -> mpsc::Receiver<Value> {
+    let (line_tx, line_rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            let Ok(value) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if line_tx.send(value).is_err() {
+                break;
+            }
+        }
+    });
+    line_rx
+}
+
 impl Drop for KillOnDrop {
     fn drop(&mut self) {
         if let Err(error) = self.0.kill() {
@@ -248,7 +267,7 @@ fn is_settled(connectors: &[Connector], elapsed: Duration) -> bool {
         .all(|connector| connector.state != ConnectorState::Pending)
 }
 
-fn probe_with(binary: &std::path::Path) -> Result<Vec<Connector>> {
+fn probe_with(binary: &Path) -> Result<Vec<Connector>> {
     let mut command = child_process::command(binary);
     command
         .args([
@@ -281,18 +300,7 @@ fn probe_with(binary: &std::path::Path) -> Result<Vec<Connector>> {
     let mut stdin = child.0.stdin.take().context("could not get stdin")?;
     let stdout = child.0.stdout.take().context("could not get stdout")?;
 
-    let (line_tx, line_rx) = mpsc::channel::<Value>();
-    std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines() {
-            let Ok(line) = line else { return };
-            let Ok(value) = serde_json::from_str::<Value>(&line) else {
-                continue;
-            };
-            if line_tx.send(value).is_err() {
-                return;
-            }
-        }
-    });
+    let line_rx = json_lines(stdout);
 
     let mut request = |id: &str, subtype: &str| -> Result<()> {
         let message = json!({
@@ -342,7 +350,7 @@ fn probe_with(binary: &std::path::Path) -> Result<Vec<Connector>> {
 
 /// Aggregate Codex App Server MCP status per app. Does not collect credentials or email bodies.
 pub fn parse_codex_connectors(response: &Value) -> Vec<Connector> {
-    let mut apps = std::collections::BTreeMap::<String, Connector>::new();
+    let mut apps = BTreeMap::<String, Connector>::new();
     for server in response
         .get("data")
         .and_then(Value::as_array)
@@ -386,9 +394,7 @@ pub fn parse_codex_connectors(response: &Value) -> Vec<Connector> {
 }
 
 /// Discover ChatGPT's connected apps and tools without launching a model.
-pub fn probe_codex_connectors(
-    env: &std::collections::BTreeMap<String, String>,
-) -> Result<Vec<Connector>> {
+pub fn probe_codex_connectors(env: &BTreeMap<String, String>) -> Result<Vec<Connector>> {
     let mut child = KillOnDrop(
         child_process::command(env.get("CODEX_PATH").map(String::as_str).unwrap_or("codex"))
             .envs(env)
@@ -401,19 +407,7 @@ pub fn probe_codex_connectors(
     );
     let mut stdin = child.0.stdin.take().context("could not get stdin")?;
     let stdout = child.0.stdout.take().context("could not get stdout")?;
-    let (tx, rx) = mpsc::channel();
-    std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines() {
-            let Ok(line) = line else {
-                break;
-            };
-            if let Ok(value) = serde_json::from_str::<Value>(&line) {
-                if tx.send(value).is_err() {
-                    break;
-                }
-            }
-        }
-    });
+    let rx = json_lines(stdout);
     let mut request = |id: u64, method: &str, params: Value| -> Result<Value> {
         writeln!(
             stdin,

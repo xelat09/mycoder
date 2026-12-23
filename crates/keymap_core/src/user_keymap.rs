@@ -47,7 +47,7 @@ pub fn canonical(keystrokes: &str) -> String {
 /// Keys that are currently active for one action in one context (one line on the screen).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActionBinding {
-    /// Context predicate (`""` = gamut).
+    /// Context predicate (`""` = everywhere).
     pub context: String,
     /// Action name (for example, `workspace::FileFinder`).
     pub action: String,
@@ -73,9 +73,9 @@ fn default_keys(defaults: &[KeymapSection], context: &str, action: &str) -> Vec<
 }
 
 /// Does `keys` have the same key as `key` (it doesn't matter how it's written)?
-fn contains_key(keys: &[String], key: &str) -> bool {
+fn contains_key<'a>(keys: impl IntoIterator<Item = &'a String>, key: &str) -> bool {
     let key = canonical(key);
-    keys.iter().any(|own| canonical(own) == key)
+    keys.into_iter().any(|own| canonical(own) == key)
 }
 
 /// Overlap the default and user keymap to make a line for each action. Sort by default section order (user-only)
@@ -176,10 +176,7 @@ pub fn rebind(
         .retain(|key, bound| bound != action && canonical(key) != wanted);
     for key in own_defaults {
         let own = canonical(&key);
-        let already = section
-            .bindings
-            .keys()
-            .any(|existing| canonical(existing) == own);
+        let already = contains_key(section.bindings.keys(), &key);
         if own != wanted && !already {
             section.bindings.insert(key, NO_ACTION.to_string());
         }
@@ -220,7 +217,7 @@ pub fn conflicts<'a>(
         .collect()
 }
 
-/// Read the contents of user keymap.json. Only the sky/blank space is "nothing".
+/// Read the contents of user keymap.json. Whitespace-only content means no user keymap.
 pub fn parse_user(json: &str) -> anyhow::Result<Vec<KeymapSection>> {
     if json.trim().is_empty() {
         return Ok(Vec::new());

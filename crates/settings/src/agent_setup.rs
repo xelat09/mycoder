@@ -372,39 +372,13 @@ impl SettingsView {
                 .when(!error.log_tail.is_empty(), |panel| {
                     panel.child(log_lines(&error.log_tail))
                 })
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(6.))
-                        .child(
-                            self.job_button(("agent-job-retry", index), i18n::t!("settings.agent_job_retry"), true)
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |view, _, _window, cx| {
-                                        cx.stop_propagation();
-                                        view.agent_jobs.remove(kind.id);
-                                        view.start_agent_setup(kind, cx);
-                                    }),
-                                ),
-                        )
-                        .child(
-                            self.job_button(
-                                ("agent-job-terminal", index),
-                                i18n::t!("settings.agent_job_use_terminal"),
-                                false,
-                            )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |view, _, _window, cx| {
-                                    cx.stop_propagation();
-                                    view.agent_jobs.remove(kind.id);
-                                    view.run_terminal_fallback(kind, kind.install_cmd, cx);
-                                }),
-                            ),
-                        )
-                        .child(self.dismiss_button(index, kind, cx)),
-                ),
+                .child(self.failed_job_actions(
+                    index,
+                    kind,
+                    kind.install_cmd,
+                    Self::start_agent_setup,
+                    cx,
+                )),
             AgentJob::LoggingIn {
                 session,
                 code,
@@ -507,39 +481,13 @@ impl SettingsView {
             AgentJob::LoginFailed { tail } => panel
                 .child(line(i18n::t!("settings.agent_job_login_failed"), theme.fg0))
                 .when(!tail.is_empty(), |panel| panel.child(log_lines(tail)))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(6.))
-                        .child(
-                            self.job_button(("agent-job-retry", index), i18n::t!("settings.agent_job_retry"), true)
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |view, _, _window, cx| {
-                                        cx.stop_propagation();
-                                        view.agent_jobs.remove(kind.id);
-                                        view.start_agent_login(kind, cx);
-                                    }),
-                                ),
-                        )
-                        .child(
-                            self.job_button(
-                                ("agent-job-terminal", index),
-                                i18n::t!("settings.agent_job_use_terminal"),
-                                false,
-                            )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |view, _, _window, cx| {
-                                    cx.stop_propagation();
-                                    view.agent_jobs.remove(kind.id);
-                                    view.run_terminal_fallback(kind, kind.login_cmd, cx);
-                                }),
-                            ),
-                        )
-                        .child(self.dismiss_button(index, kind, cx)),
-                ),
+                .child(self.failed_job_actions(
+                    index,
+                    kind,
+                    kind.login_cmd,
+                    Self::start_agent_login,
+                    cx,
+                )),
         };
         Some(element.into_any_element())
     }
@@ -575,6 +523,53 @@ impl SettingsView {
         {
             self.run_agent_command(index, command, cx);
         }
+    }
+
+    /// Retry / "Run in Terminal" / dismiss under a failed install or login. Both failures show the
+    /// same buttons; only what Retry starts and the terminal command differ.
+    fn failed_job_actions(
+        &self,
+        index: usize,
+        kind: &'static AgentKind,
+        terminal_command: &'static str,
+        retry: fn(&mut SettingsView, &'static AgentKind, &mut Context<SettingsView>),
+        cx: &mut Context<Self>,
+    ) -> Div {
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(px(6.))
+            .child(
+                self.job_button(
+                    ("agent-job-retry", index),
+                    i18n::t!("settings.agent_job_retry"),
+                    true,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |view, _, _window, cx| {
+                        cx.stop_propagation();
+                        view.agent_jobs.remove(kind.id);
+                        retry(view, kind, cx);
+                    }),
+                ),
+            )
+            .child(
+                self.job_button(
+                    ("agent-job-terminal", index),
+                    i18n::t!("settings.agent_job_use_terminal"),
+                    false,
+                )
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |view, _, _window, cx| {
+                        cx.stop_propagation();
+                        view.agent_jobs.remove(kind.id);
+                        view.run_terminal_fallback(kind, terminal_command, cx);
+                    }),
+                ),
+            )
+            .child(self.dismiss_button(index, kind, cx))
     }
 
     /// Buttons inside the operation (`primary` = next step, with a bg3 surface; others are outline only). No identity colors.

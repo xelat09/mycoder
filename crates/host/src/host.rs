@@ -6,15 +6,15 @@
 use anyhow::{bail, Context as _, Result};
 use ignore::WalkBuilder;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-use std::fs::OpenOptions;
+use std::collections::{HashMap, VecDeque};
+use std::fs::{Metadata, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How the process ends (exit code or signal).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,7 +42,7 @@ impl ProcessExit {
         self.code == Some(0)
     }
 
-    pub(crate) fn from_status(status: std::process::ExitStatus) -> Self {
+    pub(crate) fn from_status(status: ExitStatus) -> Self {
         #[cfg(unix)]
         let signal = std::os::unix::process::ExitStatusExt::signal(&status);
         #[cfg(not(unix))]
@@ -188,12 +188,12 @@ impl HostProcess {
 /// Discard old lines first. Control characters such as colors are removed.
 #[derive(Clone, Default)]
 pub struct StderrTail {
-    shared: Arc<(Mutex<StderrTailState>, std::sync::Condvar)>,
+    shared: Arc<(Mutex<StderrTailState>, Condvar)>,
 }
 
 #[derive(Default)]
 struct StderrTailState {
-    lines: std::collections::VecDeque<String>,
+    lines: VecDeque<String>,
     /// The child has closed (done) stderr.
     closed: bool,
 }
@@ -406,19 +406,24 @@ pub struct LiveOutput(Arc<Mutex<LiveTail>>);
 
 #[derive(Default)]
 struct LiveTail {
-    bytes: std::collections::VecDeque<u8>,
+    bytes: VecDeque<u8>,
     received: u64,
 }
 
 /// The size of the tail of [`LiveOutput`] (sufficient since it only displays a few lines on the screen).
 const LIVE_OUTPUT_BYTES: usize = 16 * 1024;
 
+/// A poisoned lock still holds the last valid output. One panicking reader must not blank the live
+/// view or lose the captured result, so recover the data instead of propagating the poison.
+fn lock_or_recover<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 impl LiveOutput {
     fn push(&self, chunk: &[u8]) {
-        let mut tail = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut tail = lock_or_recover(&self.0);
         tail.received += chunk.len() as u64;
         tail.bytes.extend(chunk);
         let excess = tail.bytes.len().saturating_sub(LIVE_OUTPUT_BYTES);
@@ -427,28 +432,19 @@ impl LiveOutput {
 
     /// Number of bytes received so far (to redraw only when it increases).
     pub fn received(&self) -> u64 {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .received
+        lock_or_recover(&self.0).received
     }
 
     /// The end of the received output (maximum [`LIVE_OUTPUT_BYTES`], the beginning can start in the middle of a character).
     pub fn tail(&self) -> Vec<u8> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .bytes
-            .iter()
-            .copied()
-            .collect()
+        lock_or_recover(&self.0).bytes.iter().copied().collect()
     }
 }
 
 /// An inlet with only a head and a tail (make [`CapturedOutput`]). Shared between the reader's thread and the retriever.
 struct CaptureBuffer {
     head: Vec<u8>,
-    tail: std::collections::VecDeque<u8>,
+    tail: VecDeque<u8>,
     head_limit: usize,
     tail_limit: usize,
     omitted: u64,
@@ -461,7 +457,7 @@ impl CaptureBuffer {
         let head_limit = limit / 2;
         Self {
             head: Vec::new(),
-            tail: std::collections::VecDeque::new(),
+            tail: VecDeque::new(),
             head_limit,
             tail_limit: limit - head_limit,
             omitted: 0,
@@ -614,14 +610,6 @@ impl Host for LocalHost {
 
     fn display_name(&self) -> &str {
         "Local"
-    }
-
-    fn shell_script(&self, script: &str, cwd: &Path) -> CommandSpec {
-        posix_shell_script(script, cwd)
-    }
-
-    fn has_posix_shell(&self) -> bool {
-        true
     }
 
     fn host_for_project(&self, path: &Path) -> Result<Arc<dyn Host>> {
@@ -836,7 +824,7 @@ fn metadata_for(path: &Path) -> Result<HostMetadata> {
     })
 }
 
-fn modified_ns(metadata: &std::fs::Metadata) -> u128 {
+fn modified_ns(metadata: &Metadata) -> u128 {
     metadata
         .modified()
         .ok()
@@ -855,7 +843,7 @@ fn content_hash(bytes: &[u8]) -> u64 {
     hash
 }
 
-fn revision_for(metadata: &std::fs::Metadata, bytes: &[u8]) -> FileRevision {
+fn revision_for(metadata: &Metadata, bytes: &[u8]) -> FileRevision {
     FileRevision {
         len: metadata.len(),
         modified_ns: modified_ns(metadata),
@@ -970,11 +958,18 @@ fn list_files_local(root: &Path, limit: usize) -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-fn run_command_local(spec: &CommandSpec) -> Result<CommandOutput> {
-    let output = child_process::command(&spec.program)
+/// Child command for `spec` before stdio is chosen: program, arguments, working directory and extra environment.
+fn command_for(spec: &CommandSpec) -> Command {
+    let mut command = child_process::command(&spec.program);
+    command
         .args(&spec.args)
         .current_dir(&spec.cwd)
-        .envs(&spec.env)
+        .envs(&spec.env);
+    command
+}
+
+fn run_command_local(spec: &CommandSpec) -> Result<CommandOutput> {
+    let output = command_for(spec)
         .stdin(Stdio::null())
         .output()
         .with_context(|| format!("Unable to start process: {}", spec.program))?;
@@ -999,10 +994,7 @@ fn run_command_cancellable_local(
     if cancel.load(Ordering::Acquire) {
         return Ok(None);
     }
-    let mut child = child_process::command(&spec.program)
-        .args(&spec.args)
-        .current_dir(&spec.cwd)
-        .envs(&spec.env)
+    let mut child = command_for(spec)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1103,11 +1095,8 @@ fn run_user_command_local(
     if cancel.load(Ordering::Acquire) {
         return Ok(UserCommandOutput::not_started());
     }
-    let mut command = child_process::command(&spec.program);
+    let mut command = command_for(spec);
     command
-        .args(&spec.args)
-        .current_dir(&spec.cwd)
-        .envs(&spec.env)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -1143,9 +1132,9 @@ fn run_user_command_local(
         return Err(error);
     }
     let mut open_pipes = 2usize;
-    let mut status: Option<std::process::ExitStatus> = None;
-    let mut exited_at: Option<std::time::Instant> = None;
-    let mut stop_started_at: Option<std::time::Instant> = None;
+    let mut status: Option<ExitStatus> = None;
+    let mut exited_at: Option<Instant> = None;
+    let mut stop_started_at: Option<Instant> = None;
     let mut killed = false;
     loop {
         match receiver.recv_timeout(CANCEL_POLL_INTERVAL) {
@@ -1157,7 +1146,7 @@ fn run_user_command_local(
             match child.try_wait() {
                 Ok(Some(exit)) => {
                     status = Some(exit);
-                    exited_at = Some(std::time::Instant::now());
+                    exited_at = Some(Instant::now());
                 }
                 Ok(None) => {}
                 Err(error) => {
@@ -1171,7 +1160,7 @@ fn run_user_command_local(
             match stop_started_at {
                 None => {
                     signal_process_group(&mut child, StopSignal::Terminate);
-                    stop_started_at = Some(std::time::Instant::now());
+                    stop_started_at = Some(Instant::now());
                 }
                 Some(started) if !killed && started.elapsed() >= USER_COMMAND_STOP_GRACE => {
                     signal_process_group(&mut child, StopSignal::Kill);
@@ -1186,12 +1175,7 @@ fn run_user_command_local(
             }
         }
     }
-    let take = |buffer: &Arc<Mutex<CaptureBuffer>>| {
-        buffer
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
-    };
+    let take = |buffer: &Mutex<CaptureBuffer>| lock_or_recover(buffer).take();
     Ok(UserCommandOutput {
         status_code: status.and_then(|status| status.code()),
         stdout: take(&buffers[0]),
@@ -1214,10 +1198,7 @@ fn capture_pipe_in_background(
                 match pipe.read(&mut chunk) {
                     Ok(0) => break,
                     Ok(read) => {
-                        buffer
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .push(&chunk[..read]);
+                        lock_or_recover(&buffer).push(&chunk[..read]);
                         live.push(&chunk[..read]);
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
@@ -1318,10 +1299,7 @@ fn stop_user_command(child: &mut Child) {
 }
 
 fn spawn_process_local(spec: &CommandSpec) -> Result<HostProcess> {
-    let mut child = child_process::command(&spec.program)
-        .args(&spec.args)
-        .current_dir(&spec.cwd)
-        .envs(&spec.env)
+    let mut child = command_for(spec)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         // Has only the last part (Shows the reason why the child fell immediately, [`StderrTail`]). The reader continues reading until the end.
@@ -1451,7 +1429,7 @@ mod tests {
             thread::sleep(Duration::from_millis(100));
             flag.store(true, Ordering::Release);
         });
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         let sleeper = CommandSpec::new("sh", std::env::temp_dir()).args(["-c", "exec sleep 30"]);
         let output = LocalHost
             .run_command_cancellable(&sleeper, &cancel)
@@ -1561,7 +1539,7 @@ mod tests {
             "-c",
             "echo started; sleep 30 & echo $! > sleeper.pid; wait; echo never",
         ]);
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         let output = LocalHost
             .run_user_command(&spec, &cancel, 1_000, &LiveOutput::default())
             .expect("Can be started");
@@ -1613,7 +1591,7 @@ mod tests {
             thread::sleep(Duration::from_millis(200));
             flag.store(true, Ordering::Release);
         });
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         let output = LocalHost
             .run_user_command(&stubborn, &cancel_stubborn, 1_000, &LiveOutput::default())
             .expect("Can be started");
@@ -1664,7 +1642,7 @@ mod tests {
             });
             let spec = CommandSpec::new("sh", std::env::temp_dir())
                 .args(["-c", "echo started; sleep 30; echo never"]);
-            let started = std::time::Instant::now();
+            let started = Instant::now();
             let output = LocalHost.run_user_command(&spec, &cancel, 1_000, &LiveOutput::default());
             let elapsed = started.elapsed();
             canceller.join().expect("Canceller thread");
@@ -1691,7 +1669,7 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let spec = CommandSpec::new("sh", &scratch)
             .args(["-c", "sleep 30 & echo $! > sleeper.pid; echo done"]);
-        let started = std::time::Instant::now();
+        let started = Instant::now();
         let output = LocalHost
             .run_user_command(&spec, &cancel, 1_000, &LiveOutput::default())
             .expect("Can be started");

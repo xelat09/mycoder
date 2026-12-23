@@ -331,26 +331,28 @@ impl Workspace {
 
     /// Take a queued project switch (a caller with a `Window` completes it immediately).
     pub(crate) fn take_pending_project_switch(&mut self) -> Option<usize> {
-        let index = self
-            .pending_shell_effects
-            .iter()
-            .position(|effect| matches!(effect, ShellEffect::SwitchProject(_)))?;
-        match self.pending_shell_effects.remove(index) {
-            Some(ShellEffect::SwitchProject(index)) => Some(index),
-            _ => unreachable!("checked above"),
-        }
+        self.take_pending_effect(|effect| match effect {
+            ShellEffect::SwitchProject(index) => Some(*index),
+            _ => None,
+        })
     }
 
     /// Take a queued focus move (a caller with a `Window` applies it immediately).
     pub(crate) fn take_pending_focus(&mut self) -> Option<FocusHandle> {
+        self.take_pending_effect(|effect| match effect {
+            ShellEffect::FocusNextFrame(focus) => Some(focus.clone()),
+            _ => None,
+        })
+    }
+
+    /// Remove the first queued effect `pick` recognizes and return its value.
+    fn take_pending_effect<T>(&mut self, pick: impl Fn(&ShellEffect) -> Option<T>) -> Option<T> {
         let index = self
             .pending_shell_effects
             .iter()
-            .position(|effect| matches!(effect, ShellEffect::FocusNextFrame(_)))?;
-        match self.pending_shell_effects.remove(index) {
-            Some(ShellEffect::FocusNextFrame(focus)) => Some(focus),
-            _ => unreachable!("checked above"),
-        }
+            .position(|effect| pick(effect).is_some())?;
+        let effect = self.pending_shell_effects.remove(index)?;
+        pick(&effect)
     }
 
     /// Whether post-processing of child events requiring a Window is pending.

@@ -425,7 +425,7 @@ impl Workspace {
         match event {
             // The "▾" on the floating terminal also opens the chosen shell in that floating terminal.
             TerminalDockEvent::ChooseShell => {
-                self.queue_shell_effect(ShellEffect::OpenTerminalShellMenu(dock.clone()));
+                self.queue_shell_effect(ShellEffect::OpenTerminalShellMenu(dock));
             }
             TerminalDockEvent::OpenPath { path, line } => {
                 let resolved = if Path::new(path).is_absolute() {
@@ -464,7 +464,7 @@ impl Workspace {
             TerminalDockEvent::FloatMoveToDock => {
                 self.queue_shell_effect(ShellEffect::MoveFloatToDock)
             }
-            TerminalDockEvent::ChooseFolder => self.open_float_folder_picker(dock.clone(), cx),
+            TerminalDockEvent::ChooseFolder => self.open_float_folder_picker(dock, cx),
         }
         cx.notify();
     }

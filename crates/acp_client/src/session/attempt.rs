@@ -1,13 +1,14 @@
 //! One agent startup: handshake, session open, and the turn loop handoff.
 
 use super::*;
+use std::collections::{HashMap, VecDeque};
 
 /// If the session fails before opening, returns how it ended and the end of stderr if the child is finished (if it is still running)
 /// If there is a silent hang or a discrepancy in ACP, then `None`). Immediately after the fall, the final collection and reading of stderr is done.
 /// Since it may not be able to catch up, wait a little bit (maximum 1.5 seconds at the end, maximum 0.5 seconds for stderr).
 pub(crate) async fn startup_exit(
     process: &mut host::HostProcess,
-    env: &std::collections::HashMap<String, String>,
+    env: &HashMap<String, String>,
 ) -> Option<AgentExited> {
     let mut status = process.try_exit_status();
     for _ in 0..30 {
@@ -36,7 +37,7 @@ pub(crate) async fn startup_exit(
 pub(crate) async fn run_session_attempt(
     host: &Arc<dyn Host>,
     command: &AgentCommand,
-    task_env: &std::collections::HashMap<String, String>,
+    task_env: &HashMap<String, String>,
     preferences: &SessionPreferences,
     route: ConnectionRoute,
     start: AttemptStart,
@@ -130,8 +131,7 @@ pub(crate) async fn run_session_attempt(
                 Vec::new()
             };
             // Configuration changes that arrive while waiting for login (carry over to turn queue).
-            let mut deferred: std::collections::VecDeque<SessionCommand> =
-                std::mem::take(&mut carried);
+            let mut deferred: VecDeque<SessionCommand> = std::mem::take(&mut carried);
             // Is this the first instruction in this startup (wait for the list of connectors to be completed only once)?
             let first_prompt = true;
             // Were you logged in before opening this session (informs the UI after opening)?

@@ -2,6 +2,7 @@
 
 use anyhow::{Context as _, Result};
 use redb::{ReadableDatabase as _, ReadableTable as _};
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Bound;
 use std::path::PathBuf;
 
@@ -23,21 +24,11 @@ impl Storage {
         let now = unix_ms();
         self.run(move |db| {
             let txn = db.begin_write().context("task_spaces write")?;
-            {
-                let mut table = txn.open_table(TASK_SPACES).context("task_spaces table")?;
-                let mut row = TaskSpaceRow::from_record(&task, now);
-                // created_at keeps its initial value on update (the SQL upsert did not touch it either).
-                if let Some(existing) = table.get(task.id.as_str()).context("task_spaces get")? {
-                    row.created_at = de::<TaskSpaceRow>(existing.value())?.created_at;
-                }
-                table
-                    .insert(task.id.as_str(), json(&row).as_str())
-                    .context("failed to upsert task_spaces")?;
-                // Like the SQL upsert (write only when Some), an update that does not know the
-                // parent (e.g. a CLI update) does not erase the relation.
-                if let Some(parent) = task.parent.as_deref() {
-                    write_task_parent(&txn, &task.id, Some(parent))?;
-                }
+            upsert_task_space_on(&txn, &task, now)?;
+            // Like the SQL upsert (write only when Some), an update that does not know the
+            // parent (e.g. a CLI update) does not erase the relation.
+            if let Some(parent) = task.parent.as_deref() {
+                write_task_parent(&txn, &task.id, Some(parent))?;
             }
             txn.commit().context("task_spaces commit")
         })
@@ -48,56 +39,49 @@ impl Storage {
         self.run(move |db| {
             let txn = db.begin_read().context("task_spaces read")?;
             let table = txn.open_table(TASK_SPACES).context("task_spaces table")?;
-            let mut result: Vec<(TaskSpaceRecord, i64)> = Vec::new();
+            let mut result: Vec<TaskSpaceRecord> = Vec::new();
             for row in table.iter().context("failed to read task_spaces")? {
                 let (id, value) = row.context("failed to get task_spaces row")?;
                 let task_row: TaskSpaceRow = de(value.value())?;
                 let (kind, phase) = TaskSpaceRecord::parse_phase_column(&task_row.phase);
-                result.push((
-                    TaskSpaceRecord {
-                        id: id.value().to_string(),
-                        repository_id: task_row.repository_id,
-                        root: PathBuf::from(&task_row.root),
-                        branch: task_row.branch,
-                        title: task_row.title,
-                        kind,
-                        phase,
-                        base_oid: task_row.base_oid,
-                        head_oid: task_row.head_oid,
-                        result_summary: task_row.result_summary,
-                        depends_on: Vec::new(),
-                        parent: None,
-                        created_at: task_row.created_at,
-                        updated_at: task_row.updated_at,
-                    },
-                    task_row.updated_at,
-                ));
+                result.push(TaskSpaceRecord {
+                    id: id.value().to_string(),
+                    repository_id: task_row.repository_id,
+                    root: PathBuf::from(&task_row.root),
+                    branch: task_row.branch,
+                    title: task_row.title,
+                    kind,
+                    phase,
+                    base_oid: task_row.base_oid,
+                    head_oid: task_row.head_oid,
+                    result_summary: task_row.result_summary,
+                    depends_on: Vec::new(),
+                    parent: None,
+                    created_at: task_row.created_at,
+                    updated_at: task_row.updated_at,
+                });
             }
             // Join dependencies and parent-child relations in memory (P6 / O21, A07).
             let deps = txn.open_table(TASK_DEPS).context("task_deps table")?;
             for row in deps.iter().context("failed to read task_deps")? {
                 let (key, _) = row.context("failed to get task_deps row")?;
                 let (task_id, depends_on) = parse_key2(key.value())?;
-                if let Some((record, _)) =
-                    result.iter_mut().find(|(record, _)| record.id == task_id)
-                {
+                if let Some(record) = result.iter_mut().find(|record| record.id == task_id) {
                     record.depends_on.push(depends_on);
                 }
             }
             let parents = txn.open_table(TASK_PARENTS).context("task_parents table")?;
             for row in parents.iter().context("failed to read task_parents")? {
                 let (task_id, parent) = row.context("failed to get task_parents row")?;
-                if let Some((record, _)) = result
+                if let Some(record) = result
                     .iter_mut()
-                    .find(|(record, _)| record.id == task_id.value())
+                    .find(|record| record.id == task_id.value())
                 {
                     record.parent = Some(parent.value().to_string());
                 }
             }
-            let mut records: Vec<TaskSpaceRecord> =
-                result.into_iter().map(|(record, _)| record).collect();
-            records.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
-            Ok(records)
+            result.sort_by_key(|record| std::cmp::Reverse(record.updated_at));
+            Ok(result)
         })
     }
 
@@ -116,14 +100,7 @@ impl Storage {
         self.run(move |db| {
             let txn = db.begin_write().context("task transition begin")?;
             {
-                let mut table = txn.open_table(TASK_SPACES).context("task_spaces table")?;
-                let mut row = TaskSpaceRow::from_record(&task, now);
-                if let Some(existing) = table.get(task.id.as_str()).context("task_spaces get")? {
-                    row.created_at = de::<TaskSpaceRow>(existing.value())?.created_at;
-                }
-                table
-                    .insert(task.id.as_str(), json(&row).as_str())
-                    .context("failed to upsert task_spaces")?;
+                upsert_task_space_on(&txn, &task, now)?;
                 write_task_parent(&txn, &task.id, task.parent.as_deref())?;
                 let mut events = txn.open_table(TASK_EVENTS).context("task_events table")?;
                 let mut meta = txn.open_table(META).context("meta table")?;
@@ -241,13 +218,7 @@ impl Storage {
                     break;
                 }
                 let event: TaskEventRow = de(value.value())?;
-                result.push(TaskEventRecord {
-                    id: id.value() as i64,
-                    task_id: event.task_id,
-                    kind: event.kind,
-                    payload: event.payload,
-                    created_at: event.created_at,
-                });
+                result.push(event_record(id.value(), event));
             }
             Ok(result)
         })
@@ -269,13 +240,7 @@ impl Storage {
                     break;
                 }
                 let event: TaskEventRow = de(value.value())?;
-                result.push(TaskEventRecord {
-                    id: id.value() as i64,
-                    task_id: event.task_id,
-                    kind: event.kind,
-                    payload: event.payload,
-                    created_at: event.created_at,
-                });
+                result.push(event_record(id.value(), event));
             }
             Ok(result)
         })
@@ -292,13 +257,7 @@ impl Storage {
                 let (id, value) = row.context("failed to get task_events row")?;
                 let event: TaskEventRow = de(value.value())?;
                 if event.task_id == task_id {
-                    result.push(TaskEventRecord {
-                        id: id.value() as i64,
-                        task_id: event.task_id,
-                        kind: event.kind,
-                        payload: event.payload,
-                        created_at: event.created_at,
-                    });
+                    result.push(event_record(id.value(), event));
                 }
             }
             Ok(result)
@@ -378,8 +337,7 @@ impl Storage {
         self.run(move |db| {
             let txn = db.begin_read().context("repository ledger read")?;
             // LEFT JOIN task_spaces / captain_proposals by task id, as in the SQL query.
-            let mut task_repo: std::collections::HashMap<String, (String, Option<String>)> =
-                std::collections::HashMap::new();
+            let mut task_repo: HashMap<String, (String, Option<String>)> = HashMap::new();
             let spaces = txn.open_table(TASK_SPACES).context("task_spaces table")?;
             for row in spaces.iter().context("failed to read task_spaces")? {
                 let (id, value) = row.context("failed to get task_spaces row")?;
@@ -417,13 +375,7 @@ impl Storage {
                     continue;
                 }
                 result.push(RepositoryEvent {
-                    event: TaskEventRecord {
-                        id: id.value() as i64,
-                        task_id: event.task_id,
-                        kind: event.kind,
-                        payload: event.payload,
-                        created_at: event.created_at,
-                    },
+                    event: event_record(id.value(), event),
                     title: title.clone(),
                 });
             }
@@ -595,7 +547,7 @@ impl Storage {
         self.run(move |db| {
             let txn = db.begin_read().context("task_events read")?;
             let table = txn.open_table(TASK_EVENTS).context("task_events table")?;
-            let mut seen = std::collections::BTreeSet::new();
+            let mut seen = BTreeSet::new();
             for row in table
                 .iter()
                 .context("failed to read task_events (by kind)")?
@@ -609,6 +561,35 @@ impl Storage {
             Ok(seen.into_iter().collect())
         })
     }
+}
+
+/// Public record of one ledger row (`id` lives in the redb key).
+fn event_record(id: u64, event: TaskEventRow) -> TaskEventRecord {
+    TaskEventRecord {
+        id: id as i64,
+        task_id: event.task_id,
+        kind: event.kind,
+        payload: event.payload,
+        created_at: event.created_at,
+    }
+}
+
+/// Upsert a TaskSpace snapshot inside an open write transaction, keeping the stored `created_at`.
+pub(crate) fn upsert_task_space_on(
+    txn: &redb::WriteTransaction,
+    task: &TaskSpaceRecord,
+    now: i64,
+) -> Result<()> {
+    let mut table = txn.open_table(TASK_SPACES).context("task_spaces table")?;
+    let mut row = TaskSpaceRow::from_record(task, now);
+    // created_at keeps its initial value on update (the SQL upsert did not touch it either).
+    if let Some(existing) = table.get(task.id.as_str()).context("task_spaces get")? {
+        row.created_at = de::<TaskSpaceRow>(existing.value())?.created_at;
+    }
+    table
+        .insert(task.id.as_str(), json(&row).as_str())
+        .context("failed to upsert task_spaces")?;
+    Ok(())
 }
 
 /// Write or clear a task parent inside an open write transaction (shared by upsert and explicit setter).

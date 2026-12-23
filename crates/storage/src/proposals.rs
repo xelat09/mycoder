@@ -4,7 +4,7 @@ use anyhow::{Context as _, Result};
 use redb::{ReadableDatabase as _, ReadableTable as _};
 use std::path::PathBuf;
 
-use crate::fleet::write_task_parent;
+use crate::fleet::{upsert_task_space_on, write_task_parent};
 use crate::schema::{
     CaptainProposalRecord, OpenProposalRow, ProposalRowData, ProposalRowRec, ProposalRowRecord,
     ProposalRowStatus, ProposalStatus, SpaceKind, TaskEventRow, TaskSpaceRecord, TaskSpaceRow,
@@ -204,14 +204,7 @@ impl Storage {
         self.run(move |db| {
             let txn = db.begin_write().context("proposal row task begin")?;
             {
-                let mut table = txn.open_table(TASK_SPACES).context("task_spaces table")?;
-                let mut task_row = TaskSpaceRow::from_record(&task, now);
-                if let Some(existing) = table.get(task.id.as_str()).context("task_spaces get")? {
-                    task_row.created_at = de::<TaskSpaceRow>(existing.value())?.created_at;
-                }
-                table
-                    .insert(task.id.as_str(), json(&task_row).as_str())
-                    .context("failed to upsert task_spaces")?;
+                upsert_task_space_on(&txn, &task, now)?;
                 write_task_parent(&txn, &task.id, task.parent.as_deref())?;
                 let mut events = txn.open_table(TASK_EVENTS).context("task_events table")?;
                 let mut meta = txn.open_table(META).context("meta table")?;

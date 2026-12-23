@@ -727,9 +727,6 @@ pub(crate) fn goal_from_meta(goal: &serde_json::Value) -> Option<AgentGoal> {
     })
 }
 
-/// Bridge `session/request_permission` to the UI and respond.
-/// Stream the title, editing difference, and options with [`AgentEvent::PermissionRequest`], and use the **subscript** selected by the UI.
-/// Receive via `respond` and return `Selected(option_id)`. `Cancelled` when UI drops sender.
 /// Copy `ToolKind` of ACP to [`ToolCallKind`] that is independent of UI (unknown value is Other).
 pub(crate) fn map_tool_kind(kind: v1::ToolKind) -> ToolCallKind {
     match kind {

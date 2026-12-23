@@ -133,3 +133,122 @@ impl AgentPanel {
         }
     }
 }
+
+impl AgentPanel {
+    /// Selector pills at the bottom of the composer (Zed-style; click to open a dropdown).
+    /// Bottom composer selector control. Zed-style "text + chevron" = **no border or fill**,
+    /// with a faint surface appearing only on hover. Color the label with the thread color (accent) only while open (not a chip).
+    pub(crate) fn render_selector_pill(
+        &self,
+        selector: Selector,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = self.theme.clone();
+        // Build choices once and derive both the label and the inactive state from them (do not build twice per render).
+        let choices = self.selector_choices(selector, cx);
+        let current = self.selector_value(selector);
+        let value = label_for(&choices, &current);
+        let (id, kind_key) = match selector {
+            Selector::Agent => ("pill-agent", "agent.pill_kind_agent"),
+            Selector::Mode => ("pill-mode", "agent.pill_kind_mode"),
+            Selector::Model => ("pill-model", "agent.pill_kind_model"),
+            Selector::Effort => ("pill-effort", "agent.pill_kind_effort"),
+        };
+        // An unset pill used to show a bare "—" (it read as broken); the pill's own kind in muted
+        // fg says what the control is while still looking unset.
+        let unset = value.as_ref() == SELECTOR_UNSET;
+        let is_open = self.open_menu == Some(selector);
+        // No choices means no advertisements yet. To avoid a **clickable surface that shows nothing**,
+        // remove the chevron and do not accept clicks (lesson from JOURNAL 2026-07-27, "a screen that looks clickable but is dead").
+        // The Agent pill stays clickable even after conversation starts: choosing another agent opens a new thread
+        // (we do not mix into the same transcript). So it is inactive only when there are no advertisements.
+        let locked = choices.is_empty();
+        let accent = self.active_color();
+        let mut tip = i18n::t!(selector.label_key());
+        if locked {
+            tip = i18n::t!("agent.pill_awaiting_agent");
+        } else if selector == Selector::Agent && self.agent_selector_locked() {
+            // Make it clear that we keep the current thread and open a new one for the chosen agent.
+            tip = i18n::t!("agent.pill_agent_switch_new");
+        }
+        // Connection (issue #38 H3 / §5-2): do not hide the fact that a third-party connection is plugged into Claude Code. Add the
+        // connection name to the agent pill (launch connection for a running session, otherwise the one current settings would use).
+        let connection = (selector == Selector::Agent)
+            .then(|| self.active_connection_name(cx))
+            .flatten();
+        if let Some(connection) = &connection {
+            tip = format!(
+                "{tip}\n{}",
+                i18n::t!("agent.pill_connection", "connection" => connection.as_ref())
+            );
+        }
+        let label_color = if is_open {
+            accent
+        } else if unset {
+            theme.fg2
+        } else {
+            theme.fg1
+        };
+        let mut pill = div()
+            .id(id)
+            .role(Role::Button)
+            .aria_label(tip.clone())
+            .aria_expanded(is_open)
+            .aria_disabled(locked)
+            .relative() // position the dropdown absolutely relative to this pill (prevents misalignment)
+            .flex()
+            .items_center()
+            .gap(px(3.))
+            .px(px(5.))
+            .py(px(2.))
+            .rounded(px(4.))
+            .text_size(px(12.))
+            .text_color(label_color)
+            .when(is_open, |element| element.bg(theme.bg2))
+            // Only the agent pill gets a brand badge (same stock as tab/List rows), so the destination is obvious even when closed.
+            .when(selector == Selector::Agent, |element| {
+                element.child(agent_badge(&value, 12.))
+            })
+            .child(if unset {
+                SharedString::from(i18n::t!(kind_key))
+            } else {
+                value.clone()
+            })
+            .when_some(connection, |element, connection| {
+                element.child(
+                    div()
+                        .text_color(theme.fg2)
+                        .child(SharedString::from(format!("· {connection}"))),
+                )
+            })
+            .tooltip(Tooltip::text(tip, theme.clone()));
+        if !locked {
+            pill = pill
+                .cursor_pointer()
+                // Faint fill only on hover and open; text brightens slightly on hover.
+                .hover(|style| {
+                    style
+                        .bg(theme.bg2)
+                        .text_color(if is_open { accent } else { theme.fg0 })
+                })
+                .child(div().text_size(px(8.)).text_color(theme.fg2).child("▾"))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        // Even if the menu's mouse-down-out closes first, prevent the previously open pill from reopening.
+                        if is_open {
+                            this.open_menu = None;
+                            this.close_selector_menu_state(cx);
+                        } else {
+                            this.toggle_menu(selector, window, cx);
+                        }
+                    }),
+                );
+        }
+        // When open, draw the dropdown directly above this pill (pill-relative, so no misalignment). Draw on top:
+        // GPUI draws borders after children, so crossing the border in a short composer (Fleet embed) would show through.
+        pill.when(is_open, |element| {
+            element.child(gpui::deferred(self.render_selector_menu(selector, cx)).with_priority(1))
+        })
+    }
+}

@@ -14,14 +14,21 @@ mod view;
 pub use syntax::DiffSyntax;
 
 use editor_view::EditorView;
-use git_core::{CommitDetail, GraphCommit, StatusKind, WorkingChange, WorktreeEntry};
+use git_core::{
+    CommitDetail, ConflictBlock, ConflictChoice, GraphCommit, StatusKind, WorkingChange,
+    WorktreeEntry,
+};
 use git_service::{GitService, RepoKey, RepoSnapshot};
 use gpui::{
     AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla, IntoElement, Render,
     SharedString, Window,
 };
 use host::Host;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use theme_core::Theme;
 
@@ -80,7 +87,7 @@ impl TextSelection {
         hunk: usize,
         line: usize,
         line_len: usize,
-    ) -> Option<std::ops::Range<usize>> {
+    ) -> Option<Range<usize>> {
         let (start, end) = self.ordered();
         let key = (file, hunk, line);
         let start_key = (start.file, start.hunk, start.line);
@@ -88,16 +95,10 @@ impl TextSelection {
         if key < start_key || key > end_key {
             return None;
         }
-        let from = if key == start_key {
-            start.offset.min(line_len)
-        } else {
-            0
-        };
-        let to = if key == end_key {
-            end.offset.min(line_len)
-        } else {
-            line_len
-        };
+        let start_offset = start.offset.min(line_len);
+        let end_offset = end.offset.min(line_len);
+        let from = if key == start_key { start_offset } else { 0 };
+        let to = if key == end_key { end_offset } else { line_len };
         (from < to).then_some(from..to)
     }
 }
@@ -110,7 +111,7 @@ pub struct ChangeContextMenu {
     pub path: PathBuf,
     pub staged: bool,
     pub untracked: bool,
-    pub kind: git_core::StatusKind,
+    pub kind: StatusKind,
 }
 
 /// Layout preferences, persisted per project in `<config>/git-layout.json`.
@@ -153,7 +154,7 @@ impl GitLayout {
         paths::config_dir().map(|dir| dir.join("git-layout.json"))
     }
 
-    fn read_all() -> std::collections::HashMap<String, Self> {
+    fn read_all() -> HashMap<String, Self> {
         Self::path()
             .and_then(|path| std::fs::read_to_string(path).ok())
             .and_then(|text| serde_json::from_str(&text).ok())
@@ -175,12 +176,13 @@ impl GitLayout {
         };
         let mut all = Self::read_all();
         all.insert(root.to_string_lossy().to_string(), self.clone());
-        if let Ok(text) = serde_json::to_string_pretty(&all) {
-            if let Some(parent) = path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            let _ = std::fs::write(path, text);
+        let Ok(text) = serde_json::to_string_pretty(&all) else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
         }
+        let _ = std::fs::write(path, text);
     }
 }
 
@@ -473,8 +475,8 @@ pub struct GitPanel {
     pub show_conflict: bool,
     /// Editable merged result of the conflict.
     pub conflict_editor: Option<Entity<EditorView>>,
-    pub conflict_blocks: Vec<git_core::ConflictBlock>,
-    pub conflict_choices: Vec<git_core::ConflictChoice>,
+    pub conflict_blocks: Vec<ConflictBlock>,
+    pub conflict_choices: Vec<ConflictChoice>,
     /// Path whose conflict data already initialized the resolver.
     pub conflict_for: Option<PathBuf>,
     /// Detail dock under the list instead of on its right.
@@ -490,9 +492,9 @@ pub struct GitPanel {
     /// Pinned refs (persisted with the layout).
     pub favorites: Vec<String>,
     /// Context gaps expanded in the diff viewer (path, hunk index, gap start).
-    pub expanded_gaps: std::collections::HashSet<(String, usize, usize)>,
+    pub expanded_gaps: HashSet<(String, usize, usize)>,
     /// Files marked as viewed (dimmed in the change list).
-    pub viewed_files: std::collections::HashSet<PathBuf>,
+    pub viewed_files: HashSet<PathBuf>,
     /// In-diff find bar.
     pub diff_find_open: bool,
     pub diff_find: String,
@@ -501,7 +503,7 @@ pub struct GitPanel {
     pub diff_find_current: usize,
     pub diff_scroll: gpui::UniformListScrollHandle,
     /// Syntax spans of the selected file patch (computed in the background).
-    pub syntax: Option<std::sync::Arc<DiffSyntax>>,
+    pub syntax: Option<Arc<DiffSyntax>>,
     /// Selected diff rows (anchor, cursor).
     pub diff_selection: Option<(usize, usize)>,
     /// Character-level selection inside the diff.
@@ -509,11 +511,9 @@ pub struct GitPanel {
     /// A text selection drag is in progress.
     pub dragging_text: bool,
     /// Row bounds recorded during paint (row index → bounds on screen).
-    pub row_bounds: std::rc::Rc<
-        std::cell::RefCell<std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>>>,
-    >,
+    pub row_bounds: Rc<RefCell<HashMap<usize, gpui::Bounds<gpui::Pixels>>>>,
     /// Parsed/projected patch cache (invalidated by patch text, mode or folds).
-    pub(crate) diff_cache: Option<std::sync::Arc<crate::view::DiffCache>>,
+    pub(crate) diff_cache: Option<Arc<crate::view::DiffCache>>,
     /// Image zoom factor (1 = fit).
     pub image_zoom: f32,
     /// Blend (crossfade) mode between the before/after images.
@@ -536,7 +536,6 @@ pub struct GitPanel {
 impl EventEmitter<GitPanelEvent> for GitPanel {}
 
 impl GitPanel {
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         message: Entity<EditorView>,
         service: Entity<GitService>,
@@ -609,8 +608,8 @@ impl GitPanel {
             resizing_list: None,
             resizing_detail: None,
             favorites: layout.favorites.clone(),
-            expanded_gaps: std::collections::HashSet::new(),
-            viewed_files: std::collections::HashSet::new(),
+            expanded_gaps: HashSet::new(),
+            viewed_files: HashSet::new(),
             diff_find_open: false,
             diff_find: String::new(),
             diff_find_rows: Vec::new(),
@@ -620,7 +619,7 @@ impl GitPanel {
             diff_selection: None,
             text_selection: None,
             dragging_text: false,
-            row_bounds: std::rc::Rc::new(std::cell::RefCell::new(std::collections::HashMap::new())),
+            row_bounds: Rc::new(RefCell::new(HashMap::new())),
             diff_cache: None,
             image_zoom: 1.0,
             image_blend: false,
@@ -745,6 +744,11 @@ impl GitPanel {
         Some(RepoKey::new(host.as_ref(), root))
     }
 
+    /// Host and root of the attached checkout, if any.
+    fn checkout(&self) -> Option<(Arc<dyn Host>, PathBuf)> {
+        Some((self.host.clone()?, self.root.clone()?))
+    }
+
     pub fn snapshot(&self, cx: &gpui::App) -> Option<RepoSnapshot> {
         let key = self.repo_key()?;
         self.service.read(cx).snapshot(&key).cloned()
@@ -752,7 +756,7 @@ impl GitPanel {
 
     /// Working-tree read plus any lazily loaded section.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        let (Some(host), Some(root)) = (self.host.clone(), self.root.clone()) else {
+        let Some((host, root)) = self.checkout() else {
             return;
         };
         self.service.update(cx, |service, cx| {
@@ -763,7 +767,7 @@ impl GitPanel {
 
     /// Load the data of the current section once (history, branches, ...).
     pub fn ensure_loaded(&mut self, cx: &mut Context<Self>) {
-        let (Some(host), Some(root)) = (self.host.clone(), self.root.clone()) else {
+        let Some((host, root)) = self.checkout() else {
             return;
         };
         let section = self.section;
@@ -797,7 +801,7 @@ impl GitPanel {
         untracked: bool,
         cx: &mut Context<Self>,
     ) {
-        let (Some(host), Some(root)) = (self.host.clone(), self.root.clone()) else {
+        let Some((host, root)) = self.checkout() else {
             return;
         };
         self.selected_change = Some(path.clone());
@@ -872,7 +876,7 @@ impl GitPanel {
                 .spawn(async move { syntax::compute(&task_path, &patch, hash) })
                 .await;
             let _ = panel.update(cx, |panel, cx| {
-                panel.syntax = Some(std::sync::Arc::new(syntax));
+                panel.syntax = Some(Arc::new(syntax));
                 cx.notify();
             });
         })
@@ -884,7 +888,7 @@ impl GitPanel {
         let Some(path) = self.selected_change.clone() else {
             return;
         };
-        let (Some(host), Some(root)) = (self.host.clone(), self.root.clone()) else {
+        let Some((host, root)) = self.checkout() else {
             return;
         };
         let snapshot = self.snapshot(cx);
@@ -895,9 +899,10 @@ impl GitPanel {
             .unwrap_or(8);
         let staged = self.selected_change_staged;
         let untracked = snapshot.as_ref().is_some_and(|snapshot| {
-            snapshot.changes.iter().any(|change| {
-                change.path == path && change.unstaged == Some(git_core::StatusKind::Untracked)
-            })
+            snapshot
+                .changes
+                .iter()
+                .any(|change| change.path == path && change.unstaged == Some(StatusKind::Untracked))
         });
         self.service.update(cx, |service, cx| {
             service.load_file_diff_with_context(
@@ -1235,11 +1240,9 @@ impl GitPanel {
         self.show_blame = !self.show_blame;
         if self.show_blame {
             self.show_file_history = false;
-            if let (Some(host), Some(root), Some(path)) = (
-                self.host.clone(),
-                self.root.clone(),
-                self.selected_change.clone(),
-            ) {
+            if let (Some((host, root)), Some(path)) =
+                (self.checkout(), self.selected_change.clone())
+            {
                 self.service.update(cx, |service, cx| {
                     service.load_blame(host, root, path, cx);
                 });
@@ -1256,19 +1259,7 @@ impl GitPanel {
         untracked: bool,
         cx: &mut Context<Self>,
     ) {
-        self.select_change(path, staged, untracked, cx);
-        self.show_blame = false;
-        self.show_file_history = true;
-        if let (Some(host), Some(root), Some(path)) = (
-            self.host.clone(),
-            self.root.clone(),
-            self.selected_change.clone(),
-        ) {
-            self.service.update(cx, |service, cx| {
-                service.load_file_history(host, root, path, cx);
-            });
-        }
-        cx.notify();
+        self.show_detail_for(path, staged, untracked, false, cx);
     }
 
     /// Right-click menu entry: blame of a specific change.
@@ -1279,16 +1270,28 @@ impl GitPanel {
         untracked: bool,
         cx: &mut Context<Self>,
     ) {
+        self.show_detail_for(path, staged, untracked, true, cx);
+    }
+
+    /// Select a change and open its blame (`blame`) or file history.
+    fn show_detail_for(
+        &mut self,
+        path: PathBuf,
+        staged: bool,
+        untracked: bool,
+        blame: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.select_change(path, staged, untracked, cx);
-        self.show_file_history = false;
-        self.show_blame = true;
-        if let (Some(host), Some(root), Some(path)) = (
-            self.host.clone(),
-            self.root.clone(),
-            self.selected_change.clone(),
-        ) {
+        self.show_blame = blame;
+        self.show_file_history = !blame;
+        if let (Some((host, root)), Some(path)) = (self.checkout(), self.selected_change.clone()) {
             self.service.update(cx, |service, cx| {
-                service.load_blame(host, root, path, cx);
+                if blame {
+                    service.load_blame(host, root, path, cx);
+                } else {
+                    service.load_file_history(host, root, path, cx);
+                }
             });
         }
         cx.notify();
@@ -1299,11 +1302,9 @@ impl GitPanel {
         self.show_file_history = !self.show_file_history;
         if self.show_file_history {
             self.show_blame = false;
-            if let (Some(host), Some(root), Some(path)) = (
-                self.host.clone(),
-                self.root.clone(),
-                self.selected_change.clone(),
-            ) {
+            if let (Some((host, root)), Some(path)) =
+                (self.checkout(), self.selected_change.clone())
+            {
                 self.service.update(cx, |service, cx| {
                     service.load_file_history(host, root, path, cx);
                 });
@@ -1314,7 +1315,7 @@ impl GitPanel {
 
     /// Select a commit and load its detail + patch.
     pub fn select_commit(&mut self, oid: String, cx: &mut Context<Self>) {
-        let (Some(host), Some(root)) = (self.host.clone(), self.root.clone()) else {
+        let Some((host, root)) = self.checkout() else {
             return;
         };
         self.selected_commit = Some(oid.clone());
@@ -1388,7 +1389,7 @@ impl GitPanel {
             _ => {
                 self.selected_commit = None;
                 let oids = self.selected_commits.clone();
-                if let (Some(host), Some(root)) = (self.host.clone(), self.root.clone()) {
+                if let Some((host, root)) = self.checkout() {
                     self.service.update(cx, |service, cx| {
                         service.load_batch_patch(host, root, oids, cx);
                     });
@@ -1599,8 +1600,8 @@ impl GitPanel {
             GitSection::Changes if self.selected_change.is_none() => {
                 if let Some(change) = snapshot.changes.first() {
                     let staged = change.staged.is_some();
-                    let untracked = change.staged.is_none()
-                        && change.unstaged == Some(git_core::StatusKind::Untracked);
+                    let untracked =
+                        change.staged.is_none() && change.unstaged == Some(StatusKind::Untracked);
                     self.select_change(change.path.clone(), staged, untracked, cx);
                 }
             }
@@ -1623,7 +1624,7 @@ impl GitPanel {
                 if let Some(stash) = snapshot.stashes.first() {
                     let selector = stash.selector.clone();
                     self.selected_stash = Some(selector.clone());
-                    if let (Some(host), Some(root)) = (self.host.clone(), self.root.clone()) {
+                    if let Some((host, root)) = self.checkout() {
                         self.service.update(cx, |service, cx| {
                             service.load_stash_patch(host, root, selector, cx);
                         });
@@ -1638,8 +1639,8 @@ impl GitPanel {
             let still_conflicted = self.selected_change.as_ref().is_some_and(|path| {
                 snapshot.changes.iter().any(|change| {
                     &change.path == path
-                        && (change.staged == Some(git_core::StatusKind::Conflicted)
-                            || change.unstaged == Some(git_core::StatusKind::Conflicted))
+                        && (change.staged == Some(StatusKind::Conflicted)
+                            || change.unstaged == Some(StatusKind::Conflicted))
                 })
             });
             if !still_conflicted {
@@ -1657,7 +1658,7 @@ impl GitPanel {
     /// when they arrive (`sync_rebase`).
     pub fn start_interactive_rebase(&mut self, upstream: String, cx: &mut Context<Self>) {
         self.rebase_requested = Some(upstream.clone());
-        if let (Some(host), Some(root)) = (self.host.clone(), self.root.clone()) {
+        if let Some((host, root)) = self.checkout() {
             self.service.update(cx, |service, cx| {
                 service.load_rebase_plan(host, root, upstream, cx);
             });
@@ -1737,7 +1738,7 @@ impl GitPanel {
 
     /// Scope the history list to a branch / tag / commit (`None` = HEAD).
     pub fn scope_history(&mut self, revision: Option<String>, cx: &mut Context<Self>) {
-        let (Some(host), Some(root)) = (self.host.clone(), self.root.clone()) else {
+        let Some((host, root)) = self.checkout() else {
             return;
         };
         self.selected_commits.clear();
@@ -1767,12 +1768,19 @@ impl GitPanel {
             let accent = self.accent;
             self.conflict_editor = Some(cx.new(|cx| EditorView::plain(theme, accent, false, cx)));
         }
-        if let (Some(host), Some(root)) = (self.host.clone(), self.root.clone()) {
+        if let Some((host, root)) = self.checkout() {
             self.service.update(cx, |service, cx| {
                 service.load_conflict(host, root, path, cx);
             });
         }
         cx.notify();
+    }
+
+    /// Conflict data for `path`, once the service has it.
+    fn conflict_data(&self, path: &Path, cx: &gpui::App) -> Option<Arc<git_service::ConflictData>> {
+        self.snapshot(cx)?
+            .conflict
+            .filter(|data| data.path.as_path() == path)
     }
 
     /// Initialize the resolver once its conflict data arrives.
@@ -1786,16 +1794,11 @@ impl GitPanel {
         if self.conflict_for.as_deref() == Some(path.as_path()) {
             return;
         }
-        let Some(data) = self
-            .snapshot(cx)
-            .and_then(|snapshot| snapshot.conflict)
-            .filter(|data| data.path == path)
-        else {
+        let Some(data) = self.conflict_data(&path, cx) else {
             return;
         };
         self.conflict_blocks = git_core::conflict::parse_blocks(&data.working);
-        self.conflict_choices =
-            vec![git_core::conflict::ConflictChoice::Ours; self.conflict_blocks.len()];
+        self.conflict_choices = vec![ConflictChoice::Ours; self.conflict_blocks.len()];
         self.conflict_for = Some(path);
         self.rewrite_conflict_editor(cx);
     }
@@ -1808,11 +1811,7 @@ impl GitPanel {
         let Some(path) = self.selected_change.clone() else {
             return;
         };
-        let Some(data) = self
-            .snapshot(cx)
-            .and_then(|snapshot| snapshot.conflict)
-            .filter(|data| data.path == path)
-        else {
+        let Some(data) = self.conflict_data(&path, cx) else {
             return;
         };
         let text = git_core::conflict::resolve(
@@ -1826,7 +1825,7 @@ impl GitPanel {
     pub fn set_conflict_choice(
         &mut self,
         index: usize,
-        choice: git_core::conflict::ConflictChoice,
+        choice: ConflictChoice,
         cx: &mut Context<Self>,
     ) {
         let Some(slot) = self.conflict_choices.get_mut(index) else {
@@ -1837,11 +1836,7 @@ impl GitPanel {
         cx.notify();
     }
 
-    pub fn all_conflict_choices(
-        &mut self,
-        choice: git_core::conflict::ConflictChoice,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn all_conflict_choices(&mut self, choice: ConflictChoice, cx: &mut Context<Self>) {
         self.conflict_choices.fill(choice);
         self.rewrite_conflict_editor(cx);
         cx.notify();
@@ -1892,7 +1887,7 @@ impl GitPanel {
     }
 
     /// Arms (or disarms) the two-step discard confirmation.
-    pub fn toggle_discard_pending(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+    pub fn toggle_discard_pending(&mut self, path: &Path, cx: &mut Context<Self>) {
         self.discard_pending = match &self.discard_pending {
             Some(pending) if pending == path => None,
             _ => Some(path.to_path_buf()),
@@ -1939,8 +1934,8 @@ impl GitPanel {
             .iter()
             .filter(|change| {
                 change.staged.is_some()
-                    && !(change.staged == Some(git_core::StatusKind::Conflicted)
-                        && change.unstaged == Some(git_core::StatusKind::Conflicted))
+                    && !(change.staged == Some(StatusKind::Conflicted)
+                        && change.unstaged == Some(StatusKind::Conflicted))
             })
             .cloned()
             .collect();

@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::focus::FocusAction;
-use gpui::{svg, Div, FontWeight, MouseButton, Role, Stateful, Toggled};
+use gpui::{svg, BoxShadow, Div, FontWeight, MouseButton, Role, Stateful, Toggled};
 
 /// Value written when pressing ± on a numeric setting (−, +). Snap to the step grid (from 12.5,
 /// − gives 12 and + gives 13; a value already on the grid moves by one step). Never goes outside the
@@ -19,22 +19,23 @@ impl SettingsView {
     // the UI. set_user_value handles persistence + observe_global propagation, so changes appear in
     // every view immediately.
 
-    fn set_pref_bool(&mut self, key: &'static str, value: bool, cx: &mut Context<Self>) {
-        let result = set_user_value(cx, key, serde_json::Value::Bool(value));
+    /// Write one preference through the store and redraw its row (shared by the setters below).
+    fn apply_pref(&mut self, key: &'static str, value: serde_json::Value, cx: &mut Context<Self>) {
+        let result = set_user_value(cx, key, value);
         self.report_save(result, cx);
         cx.notify();
+    }
+
+    fn set_pref_bool(&mut self, key: &'static str, value: bool, cx: &mut Context<Self>) {
+        self.apply_pref(key, serde_json::Value::Bool(value), cx);
     }
 
     fn set_pref_int(&mut self, key: &'static str, value: i64, cx: &mut Context<Self>) {
-        let result = set_user_value(cx, key, serde_json::json!(value));
-        self.report_save(result, cx);
-        cx.notify();
+        self.apply_pref(key, serde_json::json!(value), cx);
     }
 
     fn set_pref_float(&mut self, key: &'static str, value: f64, cx: &mut Context<Self>) {
-        let result = set_user_value(cx, key, serde_json::json!(value));
-        self.report_save(result, cx);
-        cx.notify();
+        self.apply_pref(key, serde_json::json!(value), cx);
     }
 
     fn set_pref_string(&mut self, key: &'static str, value: &'static str, cx: &mut Context<Self>) {
@@ -45,9 +46,7 @@ impl SettingsView {
         } else {
             serde_json::Value::String(value.to_string())
         };
-        let result = set_user_value(cx, key, json);
-        self.report_save(result, cx);
-        cx.notify();
+        self.apply_pref(key, json, cx);
     }
 
     /// On/off switch (knob slides left/right; on = accent). `label` names it for assistive
@@ -461,7 +460,6 @@ impl SettingsView {
     }
     /// Fractional stepper with a subtitle. `stepper_row` can't have one, so use this only for
     /// settings that need an explanation.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn stepper_row_with_sub(
         &self,
         key: &'static str,
@@ -504,6 +502,34 @@ impl SettingsView {
             ))
             .into_any_element();
         self.pref_row_with_keywords(&[key], label, Some(sub), control)
+    }
+
+    /// Shadow under a modal dialog card (the same depth for every dialog).
+    pub(crate) fn dialog_shadow() -> Vec<BoxShadow> {
+        vec![BoxShadow::new(px(0.), px(12.), gpui::hsla(0., 0., 0., 0.5)).blur_radius(px(28.))]
+    }
+
+    /// Full-surface dimmed backdrop for a modal dialog. Clicking outside the card runs `dismiss`.
+    pub(crate) fn modal(
+        card: impl IntoElement,
+        dismiss: impl Fn(&mut SettingsView, &mut Context<SettingsView>) + 'static,
+        cx: &mut Context<SettingsView>,
+    ) -> gpui::AnyElement {
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui::hsla(0., 0., 0., 0.25))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |view, _, _window, cx| dismiss(view, cx)),
+            )
+            .child(card)
+            .into_any_element()
     }
 }
 

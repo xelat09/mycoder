@@ -4,7 +4,11 @@
 //! Windows uses the same route (until 2026-10-19 Windows relies on npx, the first thread resolves npx every time)
 //! I was waiting). npm directly launches `npm-cli.js` included with Node.js in node ([`Npm`]).
 use super::*;
+use std::collections::HashSet;
 use std::ffi::OsString;
+use std::fs::File;
+use std::sync::{Mutex, MutexGuard};
+use std::time::Instant;
 
 fn directory(root: &Path, package: &str) -> PathBuf {
     // '%' is not included in the allowed package names, so scope-separated substitutions do not conflict.
@@ -70,9 +74,9 @@ fn npm_cli_beside(node: &Path) -> Option<PathBuf> {
 
 /// Install and clean one file at a time (even if multiple threads start for the first time in the same app, npm install will only be performed once).
 /// Cleaning does not erase the version just introduced).
-static INSTALL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static INSTALL: Mutex<()> = Mutex::new(());
 
-fn install_guard() -> Result<std::sync::MutexGuard<'static, ()>> {
+fn install_guard() -> Result<MutexGuard<'static, ()>> {
     INSTALL
         .lock()
         .map_err(|_| anyhow::anyhow!("Introduction lock is broken"))
@@ -126,7 +130,7 @@ fn preinstall_leased(
 #[derive(Debug)]
 pub(crate) struct VersionLease {
     /// `None` = Locks cannot be taken with this file system (use without markings, cleaning or deleting).
-    _lock: Option<std::fs::File>,
+    _lock: Option<File>,
 }
 
 impl VersionLease {
@@ -163,7 +167,7 @@ fn lock_path(directory: &Path) -> PathBuf {
     directory.with_file_name(name)
 }
 
-fn open_lock(directory: &Path) -> std::io::Result<std::fs::File> {
+fn open_lock(directory: &Path) -> std::io::Result<File> {
     std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -250,11 +254,11 @@ fn install_package(
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
-    let deadline = std::time::Instant::now() + Duration::from_secs(180);
+    let deadline = Instant::now() + Duration::from_secs(180);
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            Ok(None) if std::time::Instant::now() < deadline => {
+            Ok(None) if Instant::now() < deadline => {
                 std::thread::sleep(Duration::from_millis(100));
             }
             outcome => {
@@ -321,7 +325,7 @@ pub(crate) fn sweep_stale_versions(keep: &[String]) {
 }
 
 fn sweep_stale_versions_in(root: &Path, keep: &[String]) {
-    let keep: std::collections::HashSet<PathBuf> = keep
+    let keep: HashSet<PathBuf> = keep
         .iter()
         .filter(|package| exact_package(package).is_some())
         .map(|package| directory(root, package))
@@ -534,6 +538,13 @@ fn installed_entry(directory: &Path, package: &str, bin: &str) -> Option<PathBuf
 mod tests {
     use super::*;
 
+    /// A fake installed version directory (with a `node_modules` folder) under `root`.
+    fn version_dir(root: &Path, name: &str) -> PathBuf {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.join("node_modules")).unwrap();
+        path
+    }
+
     #[test]
     #[cfg(unix)]
     fn install_publishes_only_a_complete_adapter() {
@@ -586,16 +597,11 @@ printf '%s' 'console.log("adapter")' > node_modules/adapter/index.js
     #[test]
     fn publishing_a_version_removes_the_older_ones_of_the_same_package() {
         let root = tempfile::tempdir().unwrap();
-        let version = |name: &str| {
-            let path = root.path().join(name);
-            std::fs::create_dir_all(path.join("node_modules")).unwrap();
-            path
-        };
-        let current = version("@scope%2Fadapter@1.2.4");
-        let old = version("@scope%2Fadapter@1.2.3");
-        let other_package = version("@scope%2Fother@1.2.3");
+        let current = version_dir(root.path(), "@scope%2Fadapter@1.2.4");
+        let old = version_dir(root.path(), "@scope%2Fadapter@1.2.3");
+        let other_package = version_dir(root.path(), "@scope%2Fother@1.2.3");
         // Match up to the version break (do not confuse `adapter-extra` with an older version of `adapter`).
-        let similar_name = version("@scope%2Fadapter-extra@1.2.3");
+        let similar_name = version_dir(root.path(), "@scope%2Fadapter-extra@1.2.3");
         remove_stale_versions(root.path(), "@scope/adapter@1.2.4", &current);
         assert!(current.is_dir());
         assert!(!old.exists());
@@ -608,13 +614,8 @@ printf '%s' 'console.log("adapter")' > node_modules/adapter/index.js
     #[test]
     fn a_version_in_use_survives_until_its_sessions_end() {
         let root = tempfile::tempdir().unwrap();
-        let version = |name: &str| {
-            let path = root.path().join(name);
-            std::fs::create_dir_all(path.join("node_modules")).unwrap();
-            path
-        };
-        let current = version("@scope%2Fadapter@1.2.4");
-        let running = version("@scope%2Fadapter@1.2.3");
+        let current = version_dir(root.path(), "@scope%2Fadapter@1.2.4");
+        let running = version_dir(root.path(), "@scope%2Fadapter@1.2.3");
         let lease = VersionLease::take(&running).expect("Not in the process of erasing");
 
         remove_stale_versions(root.path(), "@scope/adapter@1.2.4", &current);
@@ -671,16 +672,11 @@ printf '%s' 'console.log("adapter")' > node_modules/adapter/index.js
     #[test]
     fn sweeping_keeps_current_versions_and_clears_leftovers() {
         let root = tempfile::tempdir().unwrap();
-        let version = |name: &str| {
-            let path = root.path().join(name);
-            std::fs::create_dir_all(path.join("node_modules")).unwrap();
-            path
-        };
-        let codex = version("@scope%2Fcodex@2.5.0");
-        let old_codex = version("@scope%2Fcodex@1.8.0");
-        let claude = version("claude@0.99.1");
-        let interrupted = version(".removing-1-@scope%2Fcodex@1.0.0");
-        let installing = version("install-abc123");
+        let codex = version_dir(root.path(), "@scope%2Fcodex@2.5.0");
+        let old_codex = version_dir(root.path(), "@scope%2Fcodex@1.8.0");
+        let claude = version_dir(root.path(), "claude@0.99.1");
+        let interrupted = version_dir(root.path(), ".removing-1-@scope%2Fcodex@1.0.0");
+        let installing = version_dir(root.path(), "install-abc123");
         let orphan_lock = root.path().join("@scope%2Fcodex@0.9.0.lock");
         std::fs::write(&orphan_lock, "").unwrap();
 

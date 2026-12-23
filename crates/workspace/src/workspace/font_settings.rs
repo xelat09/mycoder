@@ -64,9 +64,9 @@ impl Workspace {
         let current = {
             let settings = settings::get(cx);
             match key {
-                "ui_font_family" => settings.ui_font_family.clone(),
-                "code_font_family" => settings.code_font_family.clone(),
-                "terminal_font_family" => settings.terminal_font_family.clone(),
+                "ui_font_family" => settings.ui_font_family,
+                "code_font_family" => settings.code_font_family,
+                "terminal_font_family" => settings.terminal_font_family,
                 _ => String::new(),
             }
         };

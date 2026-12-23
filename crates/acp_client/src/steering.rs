@@ -1,6 +1,8 @@
 //! Mid-turn steering (`_session/steering`): advertisement, params, outcomes, queue.
 
 use super::*;
+use futures::future::{BoxFuture, Fuse};
+use std::collections::VecDeque;
 
 /// Extension method for insertion into the running turn (`STEER_METHOD` of claude-agent-acp/codex-acp /
 ///`SESSION_STEERING_METHOD`). Advertising is [`steering_supported`].
@@ -48,18 +50,16 @@ pub(crate) fn steer_outcome(response: Result<serde_json::Value, acp::Error>) -> 
 pub(crate) struct Steering {
     /// The id of the plug-in waiting for a response (`Some` only while `response` is alive).
     pub(crate) in_flight: Option<u64>,
-    pub(crate) response: futures::future::Fuse<
-        futures::future::BoxFuture<'static, Result<serde_json::Value, acp::Error>>,
-    >,
-    pub(crate) waiting: std::collections::VecDeque<(u64, String, Vec<PromptImage>)>,
+    pub(crate) response: Fuse<BoxFuture<'static, Result<serde_json::Value, acp::Error>>>,
+    pub(crate) waiting: VecDeque<(u64, String, Vec<PromptImage>)>,
 }
 
 impl Steering {
     pub(crate) fn new() -> Self {
         Self {
             in_flight: None,
-            response: futures::future::Fuse::terminated(),
-            waiting: std::collections::VecDeque::new(),
+            response: Fuse::terminated(),
+            waiting: VecDeque::new(),
         }
     }
 

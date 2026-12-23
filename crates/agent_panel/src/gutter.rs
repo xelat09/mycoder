@@ -65,15 +65,13 @@ impl AgentPanel {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme = self.theme.clone();
+        // No box around the section: the gutter used to be a card inside a card inside a card.
+        // A heading with a hover surface and the open body are enough structure.
         div()
             .id(SharedString::from(id))
             .flex_none()
             .flex()
             .flex_col()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.bg1)
             .child(
                 div()
                     .id(SharedString::from(format!("{id}-head")))

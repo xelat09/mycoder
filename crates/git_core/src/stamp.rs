@@ -40,10 +40,11 @@ impl RefStamp {
             return None;
         }
 
-        let head_file = host.read_file(&git_dir.join("HEAD")).ok()?;
+        let head_path = git_dir.join("HEAD");
+        let head_file = host.read_file(&head_path).ok()?;
         let head = head_file.bytes;
         let mut files = BTreeMap::new();
-        files.insert(git_dir.join("HEAD"), stamp_of(head_file.revision));
+        files.insert(head_path, stamp_of(head_file.revision));
 
         for path in [
             common_dir.join("config"),
@@ -112,12 +113,7 @@ impl Operation {
     }
 
     pub fn label(self) -> &'static str {
-        match self {
-            Self::Merge => "merge",
-            Self::Rebase => "rebase",
-            Self::CherryPick => "cherry-pick",
-            Self::Revert => "revert",
-        }
+        self.command()
     }
 
     pub fn from_command(command: &str) -> Option<Self> {
@@ -167,63 +163,47 @@ pub fn git_dir(host: &dyn Host, root: &Path) -> Option<PathBuf> {
     let content = host.read_file(&dot_git).ok()?;
     let text = String::from_utf8_lossy(&content.bytes);
     let path = text.trim().strip_prefix("gitdir:")?.trim();
-    let path = PathBuf::from(path);
-    Some(if path.is_absolute() {
-        path
-    } else {
-        root.join(path)
-    })
+    Some(resolve(PathBuf::from(path), root))
 }
 
 /// Shared git dir for linked worktrees (`<git_dir>/commondir`).
 pub fn common_dir(host: &dyn Host, git_dir: &Path) -> Option<PathBuf> {
     let content = host.read_file(&git_dir.join("commondir")).ok()?;
     let text = String::from_utf8_lossy(&content.bytes);
-    let path = PathBuf::from(text.trim());
-    Some(if path.is_absolute() {
+    Some(resolve(PathBuf::from(text.trim()), git_dir))
+}
+
+/// Git writes these paths either absolute or relative to the file's directory.
+fn resolve(path: PathBuf, base: &Path) -> PathBuf {
+    if path.is_absolute() {
         path
     } else {
-        git_dir.join(path)
-    })
+        base.join(path)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::git_ok;
 
     #[test]
     fn stamp_detects_ref_changes() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let git = |args: &[&str]| {
-            std::process::Command::new("git")
-                .current_dir(root)
-                .args(args)
-                .env("GIT_AUTHOR_NAME", "t")
-                .env("GIT_AUTHOR_EMAIL", "t@example.com")
-                .env("GIT_COMMITTER_NAME", "t")
-                .env("GIT_COMMITTER_EMAIL", "t@example.com")
-                .output()
-        };
-        if !git(&["init", "-q"])
-            .map(|out| out.status.success())
-            .unwrap_or(false)
-        {
+        if !git_ok(root, &["init", "-q"]) {
             return; // no git in this environment
         }
         std::fs::write(root.join("a.txt"), "one\n").unwrap();
-        assert!(git(&["add", "-A"]).unwrap().status.success());
-        assert!(git(&["commit", "-q", "-m", "init"])
-            .unwrap()
-            .status
-            .success());
+        assert!(git_ok(root, &["add", "-A"]));
+        assert!(git_ok(root, &["commit", "-q", "-m", "init"]));
 
         let host = host::LocalHost::shared();
         let before = RefStamp::capture(host.as_ref(), root).expect("stamp on a plain checkout");
         assert!(before.is_unchanged(host.as_ref(), root));
 
         // A new branch writes a loose ref: the stamp must notice.
-        assert!(git(&["branch", "other"]).unwrap().status.success());
+        assert!(git_ok(root, &["branch", "other"]));
         assert!(!before.is_unchanged(host.as_ref(), root));
     }
 }

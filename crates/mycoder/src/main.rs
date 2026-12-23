@@ -8,6 +8,7 @@
 
 use gpui::{actions, App};
 use gpui_platform::application;
+use std::borrow::Cow;
 use std::time::Instant;
 
 /// The `mycodercli` command for the terminal (`mycoder cli` / `install-cli` / `uninstall-cli`).
@@ -30,7 +31,7 @@ actions!(mycoder, [Quit]);
 struct Assets;
 
 impl gpui::AssetSource for Assets {
-    fn load(&self, path: &str) -> anyhow::Result<Option<std::borrow::Cow<'static, [u8]>>> {
+    fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
         macro_rules! icon {
             ($name:literal) => {
                 include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icons/", $name))
@@ -45,6 +46,7 @@ impl gpui::AssetSource for Assets {
             ))
             .as_slice(),
             "icons/panel-left.svg" => icon!("panel-left.svg"),
+            "icons/history.svg" => icon!("history.svg"),
             "icons/search.svg" => icon!("search.svg"),
             "icons/git-branch.svg" => icon!("git-branch.svg"),
             "icons/sparkles.svg" => icon!("sparkles.svg"),
@@ -131,7 +133,7 @@ impl gpui::AssetSource for Assets {
             "icons/folder-open.svg" => icon!("folder-open.svg"),
             _ => return Ok(None),
         };
-        Ok(Some(std::borrow::Cow::Borrowed(bytes)))
+        Ok(Some(Cow::Borrowed(bytes)))
     }
 
     fn list(&self, _path: &str) -> anyhow::Result<Vec<gpui::SharedString>> {

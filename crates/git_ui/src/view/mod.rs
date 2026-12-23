@@ -9,13 +9,13 @@ use crate::patch;
 use crate::tokens::*;
 use crate::{BranchMenu, GitPanel, GitPanelEvent, GitSection};
 use diff_view::DiffDocument;
-use git_core::{CommitDetail, GraphCommit, StashEntry, StatusKind, WorkingChange, WorktreeEntry};
+use git_core::{CommitDetail, GraphCommit, StatusKind, WorkingChange};
 use git_service::RepoSnapshot;
 use gpui::{
     div, img, prelude::*, px, svg, AnyElement, Context, Focusable, Hsla, ImageFormat, IntoElement,
     MouseButton, MouseDownEvent, ObjectFit, SharedString, Window,
 };
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use theme_core::Theme;
 use ui::Tooltip;
 
@@ -209,30 +209,7 @@ pub(super) fn render(
                 }
             } else if event.keystroke.key == "enter" && event.keystroke.modifiers.control {
                 cx.stop_propagation();
-                if this.submit_remote_input(window, cx) {
-                } else if this.tag_name.is_some() {
-                    if let Some(editor) = this.tag_name.clone() {
-                        let name = editor.read(cx).plain_text().trim().to_string();
-                        if let (false, Some(oid)) = (name.is_empty(), this.tag_target.clone()) {
-                            cx.emit(GitPanelEvent::CreateTag { name, oid });
-                        }
-                    }
-                    this.tag_name = None;
-                    this.tag_target = None;
-                    cx.notify();
-                } else if this.branch_name.is_some() {
-                    if let Some(editor) = this.branch_name.clone() {
-                        let name = editor.read(cx).plain_text().trim().to_string();
-                        if !name.is_empty() {
-                            cx.emit(GitPanelEvent::CreateBranch(name));
-                        }
-                    }
-                    this.branch_name = None;
-                    cx.notify();
-                } else {
-                    this.remember_message(cx);
-                    cx.emit(GitPanelEvent::Commit);
-                }
+                submit_input(this, window, cx);
             }
         }))
         .on_action(cx.listener(|this, _: &editor_view::Cancel, _window, cx| {
@@ -276,52 +253,15 @@ pub(super) fn render(
         )
         .on_mouse_up(
             MouseButton::Left,
-            cx.listener(|this, _: &gpui::MouseUpEvent, _window, cx| {
-                this.dragging_text = false;
-                this.image_blend_drag = None;
-                if this.resizing_list.take().is_some() || this.resizing_detail.take().is_some() {
-                    this.save_layout();
-                    cx.notify();
-                }
-            }),
+            cx.listener(|this, _: &gpui::MouseUpEvent, _window, cx| finish_drag(this, cx)),
         )
         .on_mouse_up_out(
             MouseButton::Left,
-            cx.listener(|this, _: &gpui::MouseUpEvent, _window, cx| {
-                this.dragging_text = false;
-                this.image_blend_drag = None;
-                if this.resizing_list.take().is_some() || this.resizing_detail.take().is_some() {
-                    this.save_layout();
-                    cx.notify();
-                }
-            }),
+            cx.listener(|this, _: &gpui::MouseUpEvent, _window, cx| finish_drag(this, cx)),
         )
         .on_action(
             cx.listener(|this, _: &agent_panel::SubmitPrompt, window, cx| {
-                if this.submit_remote_input(window, cx) {
-                } else if this.tag_name.is_some() {
-                    if let Some(editor) = this.tag_name.clone() {
-                        let name = editor.read(cx).plain_text().trim().to_string();
-                        if let (false, Some(oid)) = (name.is_empty(), this.tag_target.clone()) {
-                            cx.emit(GitPanelEvent::CreateTag { name, oid });
-                        }
-                    }
-                    this.tag_name = None;
-                    this.tag_target = None;
-                    cx.notify();
-                } else if this.branch_name.is_some() {
-                    if let Some(editor) = this.branch_name.clone() {
-                        let name = editor.read(cx).plain_text().trim().to_string();
-                        if !name.is_empty() {
-                            cx.emit(GitPanelEvent::CreateBranch(name));
-                        }
-                    }
-                    this.branch_name = None;
-                    cx.notify();
-                } else {
-                    this.remember_message(cx);
-                    cx.emit(GitPanelEvent::Commit);
-                }
+                submit_input(this, window, cx);
             }),
         )
         .child(view_tabs(panel, &snapshot, cx))
@@ -347,13 +287,13 @@ pub(super) fn render(
             root.child(operation_banner(operation, &theme, panel.busy, cx))
         })
         .when(panel.branch_name.is_some(), |root| {
-            root.child(branch_input_bar(panel, cx))
+            root.child(branch_input_bar(panel))
         })
         .when(panel.tag_name.is_some(), |root| {
-            root.child(tag_input_bar(panel, cx))
+            root.child(tag_input_bar(panel))
         })
         .when(panel.remote_input.is_some(), |root| {
-            root.child(remote_input_bar(panel, cx))
+            root.child(remote_input_bar(panel))
         })
         .child(view_body(panel, &snapshot, focused, cx))
         // Menus float above the body, anchored under the tab strip.
@@ -367,6 +307,46 @@ pub(super) fn render(
             root.child(menu)
         })
         .into_any_element()
+}
+
+/// Commit the open name/URL field, else the commit message.
+fn submit_input(panel: &mut GitPanel, window: &mut Window, cx: &mut Context<GitPanel>) {
+    if panel.submit_remote_input(window, cx) {
+        return;
+    }
+    if panel.tag_name.is_some() {
+        if let Some(editor) = panel.tag_name.clone() {
+            let name = editor.read(cx).plain_text().trim().to_string();
+            if let (false, Some(oid)) = (name.is_empty(), panel.tag_target.clone()) {
+                cx.emit(GitPanelEvent::CreateTag { name, oid });
+            }
+        }
+        panel.tag_name = None;
+        panel.tag_target = None;
+        cx.notify();
+    } else if panel.branch_name.is_some() {
+        if let Some(editor) = panel.branch_name.clone() {
+            let name = editor.read(cx).plain_text().trim().to_string();
+            if !name.is_empty() {
+                cx.emit(GitPanelEvent::CreateBranch(name));
+            }
+        }
+        panel.branch_name = None;
+        cx.notify();
+    } else {
+        panel.remember_message(cx);
+        cx.emit(GitPanelEvent::Commit);
+    }
+}
+
+/// End a drag and persist a resized layout.
+fn finish_drag(panel: &mut GitPanel, cx: &mut Context<GitPanel>) {
+    panel.dragging_text = false;
+    panel.image_blend_drag = None;
+    if panel.resizing_list.take().is_some() || panel.resizing_detail.take().is_some() {
+        panel.save_layout();
+        cx.notify();
+    }
 }
 
 /// Top view switcher (Changes / History / Branches / Worktrees / Stash).
@@ -501,13 +481,7 @@ fn view_body(
                     .child(list_column(panel, snapshot, true, focused, cx)),
             )
             .child(resize_handle_h(cx))
-            .child(
-                div()
-                    .flex_none()
-                    .h(px(panel.detail_height))
-                    .flex()
-                    .child(detail_column(panel, snapshot, cx)),
-            )
+            .child(detail_dock(panel, snapshot, cx))
             .child(commit_box(panel, cx))
             .into_any_element(),
         GitSection::Changes => div()
@@ -540,13 +514,7 @@ fn view_body(
                     .flex_col()
                     .child(list_column(panel, snapshot, true, focused, cx))
                     .child(resize_handle_h(cx))
-                    .child(
-                        div()
-                            .flex_none()
-                            .h(px(panel.detail_height))
-                            .flex()
-                            .child(detail_column(panel, snapshot, cx)),
-                    ),
+                    .child(detail_dock(panel, snapshot, cx)),
             )
             .into_any_element(),
         GitSection::History => div()
@@ -996,71 +964,15 @@ fn list_column(
         );
 
     if section == GitSection::History {
-        column = column.child(
-            div()
-                .flex_none()
-                .mx(px(8.))
-                .my(px(6.))
-                .px(px(8.))
-                .h(px(26.))
-                .rounded(px(5.))
-                .border_1()
-                .border_color(theme.border)
-                .bg(theme.bg2)
-                .flex()
-                .items_center()
-                .gap(px(5.))
-                .text_size(TEXT_MD)
-                .text_color(if panel.history_filter.is_empty() {
-                    theme.fg2
-                } else {
-                    theme.fg0
-                })
-                .child(
-                    svg()
-                        .path("icons/search.svg")
-                        .size(px(11.))
-                        .flex_none()
-                        .text_color(theme.fg2),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .child(SharedString::from(if panel.history_filter.is_empty() {
-                            i18n::t!("git.filter_commits")
-                        } else {
-                            panel.history_filter.clone()
-                        })),
-                )
-                .when(!panel.history_filter.is_empty(), |row| {
-                    row.child(
-                        div()
-                            .id("git-filter-clear")
-                            .flex_none()
-                            .cursor_pointer()
-                            .text_color(theme.fg2)
-                            .hover(|style| style.text_color(theme.fg0))
-                            .child("×")
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _window, cx| {
-                                    this.history_filter.clear();
-                                    cx.notify();
-                                }),
-                            ),
-                    )
-                })
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, window, cx| {
-                        window.focus(&this.focus, cx);
-                        cx.notify();
-                    }),
-                ),
-        );
+        column = column.child(filter_box(
+            &panel.history_filter,
+            i18n::t!("git.filter_commits"),
+            "git-filter-clear",
+            theme.border,
+            &theme,
+            |panel| panel.history_filter.clear(),
+            cx,
+        ));
     }
 
     let rows = match section {
@@ -1111,11 +1023,19 @@ fn detail_column(
         .into_any_element()
 }
 
-// ── small pieces ──
-
-// ── interactive rebase planner ──
-
-// ── change row context menu ──
+/// Detail pane docked under the list at the persisted height.
+fn detail_dock(
+    panel: &mut GitPanel,
+    snapshot: &RepoSnapshot,
+    cx: &mut Context<GitPanel>,
+) -> AnyElement {
+    div()
+        .flex_none()
+        .h(px(panel.detail_height))
+        .flex()
+        .child(detail_column(panel, snapshot, cx))
+        .into_any_element()
+}
 
 // ── small pieces ──
 
@@ -1139,6 +1059,79 @@ fn empty_note(theme: &Theme, text: impl Into<String>) -> AnyElement {
         .text_size(TEXT_MD)
         .text_color(theme.fg2)
         .child(SharedString::from(text.into()))
+        .into_any_element()
+}
+
+/// Search/filter field shared by the Changes and History lists.
+fn filter_box(
+    value: &str,
+    placeholder: String,
+    clear_id: &'static str,
+    border: Hsla,
+    theme: &Theme,
+    clear: fn(&mut GitPanel),
+    cx: &mut Context<GitPanel>,
+) -> AnyElement {
+    let empty = value.is_empty();
+    div()
+        .flex_none()
+        .mx(px(8.))
+        .my(px(6.))
+        .px(px(8.))
+        .h(px(26.))
+        .rounded(px(5.))
+        .border_1()
+        .border_color(border)
+        .bg(theme.bg2)
+        .flex()
+        .items_center()
+        .gap(px(5.))
+        .text_size(TEXT_MD)
+        .text_color(if empty { theme.fg2 } else { theme.fg0 })
+        .child(
+            svg()
+                .path("icons/search.svg")
+                .size(px(11.))
+                .flex_none()
+                .text_color(theme.fg2),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .child(SharedString::from(if empty {
+                    placeholder
+                } else {
+                    value.to_string()
+                })),
+        )
+        .when(!empty, |row| {
+            row.child(
+                div()
+                    .id(clear_id)
+                    .flex_none()
+                    .cursor_pointer()
+                    .text_color(theme.fg2)
+                    .hover(|style| style.text_color(theme.fg0))
+                    .child("×")
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _window, cx| {
+                            clear(this);
+                            cx.notify();
+                        }),
+                    ),
+            )
+        })
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, window, cx| {
+                window.focus(&this.focus, cx);
+                cx.notify();
+            }),
+        )
         .into_any_element()
 }
 
@@ -1214,7 +1207,6 @@ fn detail_button(
         .into_any_element()
 }
 
-#[allow(clippy::too_many_arguments)]
 fn icon_button(
     id: &'static str,
     icon: &'static str,

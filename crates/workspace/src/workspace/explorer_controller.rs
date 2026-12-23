@@ -221,20 +221,15 @@ impl Workspace {
         position: Point<gpui::Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.active_session_mut()
-            .explorer
-            .update(cx, |explorer, cx| {
-                explorer.show_context_menu(
-                    ExplorerContextMenu {
-                        path,
-                        is_dir,
-                        background: false,
-                        position,
-                    },
-                    cx,
-                )
-            });
-        cx.notify();
+        self.show_explorer_menu(
+            ExplorerContextMenu {
+                path,
+                is_dir,
+                background: false,
+                position,
+            },
+            cx,
+        );
     }
 
     /// Show the right-click menu for the margin (`dir` = that view's contextual folder).
@@ -244,19 +239,22 @@ impl Workspace {
         position: Point<gpui::Pixels>,
         cx: &mut Context<Self>,
     ) {
+        self.show_explorer_menu(
+            ExplorerContextMenu {
+                path: dir,
+                is_dir: true,
+                background: true,
+                position,
+            },
+            cx,
+        );
+    }
+
+    /// Hand a menu to the Explorer and repaint.
+    fn show_explorer_menu(&mut self, menu: ExplorerContextMenu, cx: &mut Context<Self>) {
         self.active_session_mut()
             .explorer
-            .update(cx, |explorer, cx| {
-                explorer.show_context_menu(
-                    ExplorerContextMenu {
-                        path: dir,
-                        is_dir: true,
-                        background: true,
-                        position,
-                    },
-                    cx,
-                )
-            });
+            .update(cx, |explorer, cx| explorer.show_context_menu(menu, cx));
         cx.notify();
     }
 
@@ -2508,7 +2506,7 @@ mod tests {
         );
         assert_eq!(
             open_menu(&workspace, cx),
-            Some((canonical_root.clone(), true)),
+            Some((canonical_root, true)),
             "the earlier level's margin is that level's folder"
         );
         right_click(

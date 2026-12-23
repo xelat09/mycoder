@@ -132,7 +132,6 @@ impl SettingsView {
     // ── expanded content ─────────────────────────────────────────────────────────
 
     /// Expanded content of a row (aligned with the name's left edge as a continuation, with no box).
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn agent_details(
         &self,
         index: usize,
@@ -327,7 +326,6 @@ impl SettingsView {
     }
 
     /// Role: `★ Default` / `Make default` and `⚑ Captain (click to stop)` / `Make Captain`.
-    #[allow(clippy::too_many_arguments)]
     fn role_controls(
         &self,
         index: usize,

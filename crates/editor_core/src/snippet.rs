@@ -284,6 +284,14 @@ fn remap_range(
         }
         return false;
     }
+    remap_overlap(range, edit_start, old_end, new_end);
+    true
+}
+
+/// Remap a range that the edit partially overlaps (shared tail of [`remap_range`] and
+/// [`remap_current`]): keep the uncovered start, and move or replace the end.
+fn remap_overlap(range: &mut Range<usize>, edit_start: usize, old_end: usize, new_end: usize) {
+    let shift = new_end as isize - old_end as isize;
     let start = range.start.min(edit_start);
     let end = if range.end >= old_end {
         (range.end as isize + shift).max(0) as usize
@@ -291,7 +299,6 @@ fn remap_range(
         new_end
     };
     *range = start..end.max(start);
-    true
 }
 
 /// Remap the tabstop the session is on. Unlike a background stop it follows the
@@ -317,13 +324,7 @@ fn remap_current(range: &mut Range<usize>, edit_start: usize, old_end: usize, ne
     } else if edit_start >= range.end {
         // The edit is after the stop: leave it alone.
     } else {
-        let start = range.start.min(edit_start);
-        let end = if range.end >= old_end {
-            (range.end as isize + shift).max(0) as usize
-        } else {
-            new_end
-        };
-        *range = start..end.max(start);
+        remap_overlap(range, edit_start, old_end, new_end);
     }
 }
 
@@ -384,7 +385,7 @@ fn parse_placeholder(chars: &[char], start: usize) -> Option<(Placeholder, usize
             ))
         }
         current if is_name_start(*current) => {
-            let (_, next) = parse_name(chars, start + 1);
+            let next = parse_name(chars, start + 1);
             Some((
                 Placeholder {
                     number: None,
@@ -406,8 +407,7 @@ fn parse_braced(chars: &[char], start: usize) -> Option<(Placeholder, usize)> {
         position = next;
         Some(number)
     } else if is_name_start(first) {
-        let (_, next) = parse_name(chars, position);
-        position = next;
+        position = parse_name(chars, position);
         None
     } else {
         return None;
@@ -443,8 +443,9 @@ fn parse_number(chars: &[char], start: usize) -> Option<(u32, usize)> {
     Some((value, position))
 }
 
-/// Identifier of a variable name.
-fn parse_name(chars: &[char], start: usize) -> (String, usize) {
+/// End of a variable name identifier (the name itself has no meaning without a
+/// context to resolve it against, so only the position is needed).
+fn parse_name(chars: &[char], start: usize) -> usize {
     let mut position = start;
     while chars
         .get(position)
@@ -452,14 +453,7 @@ fn parse_name(chars: &[char], start: usize) -> (String, usize) {
     {
         position += 1;
     }
-    (
-        chars
-            .get(start..position)
-            .unwrap_or_default()
-            .iter()
-            .collect(),
-        position,
-    )
+    position
 }
 
 fn is_name_start(current: char) -> bool {

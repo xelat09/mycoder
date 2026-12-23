@@ -35,7 +35,7 @@ Next actions (`fleet_stage.rs`):
 |---|---|---|
 | Working / planned | Review | advance to `review_ready` and run the read-only merge preview |
 | Blocked (approval) | Allow | answer the current ACP permission request |
-| Blocked (question) | Answer | open the thread that is waiting for a question |
+| Blocked (question) | Answer | open the thread that is waiting for a question; the pane expands (one column, bottom dock collapsed) so the question fits without scrolling |
 | Failed / changes requested | Request changes | focus the composer |
 | Review ready | Review | run Conflict Radar |
 | Merge ready with conflicts | Have the agent fix conflicts | ask the Task's agent to pull in the base, resolve, commit |

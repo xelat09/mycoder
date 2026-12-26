@@ -837,6 +837,7 @@ impl Workspace {
                 fleet_clock: false,
                 show_settings: std::env::var_os("MYCODER_SETTINGS").is_some(),
                 show_git: std::env::var_os("MYCODER_GIT_PANEL").is_some(),
+                git_menu_open: false,
                 settings_view,
                 resize_start_x: 0.0,
                 resize_start_width: 0.0,

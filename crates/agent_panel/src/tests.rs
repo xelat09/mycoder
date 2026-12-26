@@ -2381,7 +2381,7 @@ fn transcript_font_sizes_follow_saved_settings(cx: &mut gpui::TestAppContext) {
     std::fs::remove_file(settings_path).unwrap();
 }
 
-fn init_test_settings(cx: &mut gpui::TestAppContext, label: &str) -> PathBuf {
+pub(crate) fn init_test_settings(cx: &mut gpui::TestAppContext, label: &str) -> PathBuf {
     let path = std::env::temp_dir().join(format!(
         "mycoder_agent_{label}_{}_{}.json",
         std::process::id(),

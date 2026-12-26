@@ -416,11 +416,15 @@ pub struct AgentPanel {
     window_active: bool,
     /// Composer input height (px). Changed within [MIN, MAX] by dragging the top-edge handle.
     composer_height: f32,
-    /// Whether the composer input is being resized via the top-edge drag (read by root's on_mouse_move).
+    /// Whether the composer input is being resized via the top-edge drag (read by the window-level
+    /// move/up handlers the splitter registers while a drag is active).
     resizing_composer: bool,
     /// Mouse Y and height at resize start (the baseline for drag delta).
     composer_resize_start_y: f32,
     composer_resize_start_height: f32,
+    /// Painted bounds of the composer splitter (recorded at paint; the window-level press handler
+    /// targets these instead of the strip's hitbox, which real pointer events do not reliably reach).
+    composer_strip_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
     /// Advertisement stock ([`AgentAdvertisement`], keyed by [`StockKey`]). For tabs whose session is not open yet,
     /// pills get choices and display names from this stock under the same key.
     catalog: HashMap<StockKey, AgentAdvertisement>,
@@ -585,13 +589,9 @@ impl Render for AgentPanel {
                     this.focus_composer(window, cx);
                 }),
             )
-            // Drag the composer's top-edge handle (root catches move/up and follows beyond the frame).
-            .on_mouse_move(cx.listener(Self::on_composer_resize_move))
-            // Transcript drag selection is also handled at root (extend the selection even over the composer,
-            // and start auto-scroll when outside the view).
-            .on_mouse_move(cx.listener(Self::on_transcript_mouse_move))
-            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_composer_resize_end))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_composer_resize_end));
+            // Transcript drag selection is handled at root (extend the selection even over the
+            // composer, and start auto-scroll when outside the view).
+            .on_mouse_move(cx.listener(Self::on_transcript_mouse_move));
         // Key scrolling (PageUp / PageDown, ⌃↑ / ⌃↓, Home / End). The composer keeps focus,
         // so "which surface to scroll" is decided by what is under the pointer (thread list if over the drawer,
         // otherwise the transcript).

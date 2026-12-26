@@ -933,10 +933,6 @@ impl Workspace {
                 panel.split_diff = true;
                 cx.notify();
             }),
-            "remote" => self.active_session_mut().git_panel.update(cx, |panel, cx| {
-                panel.remote_menu = true;
-                cx.notify();
-            }),
             "shelf" => {
                 let first = self
                     .active_session_mut()

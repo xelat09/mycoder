@@ -7,10 +7,12 @@
 //! which owns the busy indicator and the toasts.
 
 mod patch;
+mod section;
 mod syntax;
 mod tokens;
 mod view;
 
+pub use section::GitSection;
 pub use syntax::DiffSyntax;
 
 use editor_view::EditorView;
@@ -31,17 +33,6 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use theme_core::Theme;
-
-/// Sections of the internal sidebar.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GitSection {
-    Changes,
-    History,
-    Branches,
-    Worktrees,
-    Stashes,
-    Remotes,
-}
 
 /// Which remote field is being edited.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,6 +116,9 @@ pub struct GitLayout {
     pub list_width: f32,
     #[serde(default = "default_detail_height")]
     pub detail_height: f32,
+    /// Pinned composer height (the minimum editor height; content grows past it).
+    #[serde(default = "default_composer_height")]
+    pub composer_height: f32,
     /// Pinned refs (branch / tag names), shown first in the ref tree.
     #[serde(default)]
     pub favorites: Vec<String>,
@@ -136,6 +130,9 @@ fn default_list_width() -> f32 {
 fn default_detail_height() -> f32 {
     320.
 }
+fn default_composer_height() -> f32 {
+    COMPOSER_DEFAULT_HEIGHT
+}
 
 impl Default for GitLayout {
     fn default() -> Self {
@@ -144,6 +141,7 @@ impl Default for GitLayout {
             split_diff: false,
             list_width: default_list_width(),
             detail_height: default_detail_height(),
+            composer_height: default_composer_height(),
             favorites: Vec::new(),
         }
     }
@@ -242,17 +240,6 @@ pub struct RebaseRow {
     pub short: String,
     pub summary: String,
     pub action: RebaseAction,
-}
-
-impl GitSection {
-    pub const ALL: [Self; 6] = [
-        Self::Changes,
-        Self::History,
-        Self::Branches,
-        Self::Worktrees,
-        Self::Stashes,
-        Self::Remotes,
-    ];
 }
 
 /// Branch / worktree switcher data (enumerated by the workspace in the
@@ -423,8 +410,6 @@ pub struct GitPanel {
     pub branch_menu: Option<BranchMenu>,
     /// Commit ▾ menu open.
     pub commit_menu: bool,
-    /// Remote operations menu (pull strategies, force push).
-    pub remote_menu: bool,
     /// Unstaged row armed for discard (first click arms, second runs).
     pub discard_pending: Option<PathBuf>,
     /// Last ✨ generation failure, shown under the input.
@@ -485,10 +470,14 @@ pub struct GitPanel {
     pub list_width: f32,
     /// Detail height when docked below (resizable, persisted).
     pub detail_height: f32,
+    /// Pinned composer height (persisted): the minimum editor height.
+    pub composer_height: f32,
     /// Active horizontal resize: (mouse x at start, width at start).
     pub resizing_list: Option<(f32, f32)>,
     /// Active vertical resize of the detail dock: (mouse y at start, height at start).
     pub resizing_detail: Option<(f32, f32)>,
+    /// Active vertical resize of the commit composer: (mouse y at start, height at start).
+    pub resizing_composer: Option<(f32, f32)>,
     /// Pinned refs (persisted with the layout).
     pub favorites: Vec<String>,
     /// Context gaps expanded in the diff viewer (path, hunk index, gap start).
@@ -512,6 +501,9 @@ pub struct GitPanel {
     pub dragging_text: bool,
     /// Row bounds recorded during paint (row index → bounds on screen).
     pub row_bounds: Rc<RefCell<HashMap<usize, gpui::Bounds<gpui::Pixels>>>>,
+    /// Painted bounds of the composer splitter, recorded at paint (the
+    /// window-level drag handlers target these; the hitbox cannot be relied on).
+    pub strip_bounds: Rc<RefCell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// Parsed/projected patch cache (invalidated by patch text, mode or folds).
     pub(crate) diff_cache: Option<Arc<crate::view::DiffCache>>,
     /// Image zoom factor (1 = fit).
@@ -567,7 +559,6 @@ impl GitPanel {
             remote_progress: None,
             branch_menu: None,
             commit_menu: false,
-            remote_menu: false,
             discard_pending: None,
             generation_error: None,
             service,
@@ -605,8 +596,12 @@ impl GitPanel {
             detail_below: layout.detail_below,
             list_width: layout.list_width.clamp(240., 640.),
             detail_height: layout.detail_height.clamp(160., 640.),
+            composer_height: layout
+                .composer_height
+                .clamp(crate::COMPOSER_DEFAULT_HEIGHT, crate::COMPOSER_MAX_HEIGHT),
             resizing_list: None,
             resizing_detail: None,
+            resizing_composer: None,
             favorites: layout.favorites.clone(),
             expanded_gaps: HashSet::new(),
             viewed_files: HashSet::new(),
@@ -620,6 +615,7 @@ impl GitPanel {
             text_selection: None,
             dragging_text: false,
             row_bounds: Rc::new(RefCell::new(HashMap::new())),
+            strip_bounds: Rc::new(RefCell::new(None)),
             diff_cache: None,
             image_zoom: 1.0,
             image_blend: false,
@@ -647,6 +643,7 @@ impl GitPanel {
             split_diff: self.split_diff,
             list_width: self.list_width,
             detail_height: self.detail_height,
+            composer_height: self.composer_height,
             favorites: self.favorites.clone(),
         }
         .save(root);
@@ -690,6 +687,9 @@ impl GitPanel {
         self.split_diff = layout.split_diff;
         self.list_width = layout.list_width.clamp(240., 640.);
         self.detail_height = layout.detail_height.clamp(160., 640.);
+        self.composer_height = layout
+            .composer_height
+            .clamp(crate::COMPOSER_DEFAULT_HEIGHT, crate::COMPOSER_MAX_HEIGHT);
         self.favorites = layout.favorites;
         self.host = Some(host);
         self.root = Some(root);
@@ -1969,6 +1969,11 @@ pub(crate) fn is_image(path: &Path) -> bool {
 
 /// Conventional Commit prefixes offered by the composer.
 pub(crate) const COMMIT_PREFIXES: [&str; 6] = ["feat", "fix", "refactor", "docs", "test", "chore"];
+
+/// Composer sizing: the pinned minimum, the auto-grow cap, and the slack.
+pub const COMPOSER_DEFAULT_HEIGHT: f32 = 64.;
+pub const COMPOSER_MAX_HEIGHT: f32 = 420.;
+pub(crate) const COMPOSER_GROW_SLACK: f32 = 8.;
 
 /// `feat(ui): x` / `fix: y` → the part after the prefix.
 pub(crate) fn commit_body(text: &str) -> &str {

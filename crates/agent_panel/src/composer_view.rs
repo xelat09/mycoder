@@ -4,43 +4,123 @@ use gpui::Role;
 
 #[cfg(test)]
 mod a11y_tests;
+#[cfg(test)]
+mod drag_test;
 mod popups;
 
 impl AgentPanel {
-    /// Called while dragging the composer height (root's on_mouse_move). Moving up makes it taller.
-    pub(crate) fn on_composer_resize_move(
-        &mut self,
-        event: &MouseMoveEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if !self.resizing_composer {
-            return;
-        }
-        // Treat a move received with the left button released (e.g. an up outside the frame) as the end.
-        if event.pressed_button != Some(MouseButton::Left) {
-            self.resizing_composer = false;
-            cx.notify();
-            return;
-        }
-        let dy = f32::from(event.position.y) - self.composer_resize_start_y;
-        // Moving the top-edge handle up (negative dy) makes it taller.
-        self.composer_height =
-            (self.composer_resize_start_height - dy).clamp(COMPOSER_INPUT_MIN, COMPOSER_INPUT_MAX);
-        cx.notify();
-    }
-
-    /// End of composer-height drag (root's on_mouse_up).
-    pub(crate) fn on_composer_resize_end(
-        &mut self,
-        _event: &MouseUpEvent,
-        _window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.resizing_composer {
-            self.resizing_composer = false;
-            cx.notify();
-        }
+    /// Splitter above the input card: drag to pin the composer height (moving
+    /// up makes it taller; the pinned height is the minimum, content auto-grows
+    /// past it). Visible at rest, and routed through window-level handlers that
+    /// target the strip's recorded paint bounds: its hitbox does not reliably
+    /// receive real pointer events, and a mid-drag pointer must keep
+    /// controlling the height wherever it goes, regardless of hover.
+    pub(crate) fn composer_resize_strip(&self, cx: &mut Context<Self>) -> AnyElement {
+        let entity = cx.entity();
+        let strip_bounds = self.composer_strip_bounds.clone();
+        div()
+            .id("composer-resize")
+            .debug_selector(|| "composer-resize".to_string())
+            .role(Role::Splitter)
+            .aria_orientation(gpui::Orientation::Vertical)
+            .w_full()
+            .h(px(5.))
+            .flex_none()
+            .cursor(CursorStyle::ResizeUpDown)
+            .bg(gpui::hsla(0., 0., 1., 0.04))
+            .hover(|style| style.bg(gpui::hsla(0., 0., 1., 0.08)))
+            .child(
+                canvas(
+                    move |bounds, _, _| *strip_bounds.borrow_mut() = Some(bounds),
+                    move |_, _, window, cx| {
+                        // Press within the recorded strip bounds starts the drag;
+                        // while it is active, move/up follow the pointer anywhere
+                        // in the window. Registered per frame from paint, like
+                        // editor_view's selection-drag handlers.
+                        let down = entity.clone();
+                        window.on_mouse_event(move |event: &MouseDownEvent, phase, _window, cx| {
+                            if phase != gpui::DispatchPhase::Bubble {
+                                return;
+                            }
+                            down.update(cx, |panel, cx| {
+                                if panel.resizing_composer {
+                                    return;
+                                }
+                                let within =
+                                    panel.composer_strip_bounds.borrow().as_ref().is_some_and(
+                                        |bounds| {
+                                            event.position.x >= bounds.origin.x - px(2.)
+                                                && event.position.x <= bounds.right() + px(2.)
+                                                && event.position.y >= bounds.origin.y - px(2.)
+                                                && event.position.y <= bounds.bottom() + px(2.)
+                                        },
+                                    );
+                                if within {
+                                    panel.resizing_composer = true;
+                                    panel.composer_resize_start_y = f32::from(event.position.y);
+                                    panel.composer_resize_start_height = panel.composer_height;
+                                    cx.notify();
+                                }
+                            });
+                        });
+                        if entity.read(cx).resizing_composer {
+                            let move_entity = entity.clone();
+                            window.on_mouse_event(
+                                move |event: &MouseMoveEvent, phase, _window, cx| {
+                                    if phase != gpui::DispatchPhase::Bubble {
+                                        return;
+                                    }
+                                    move_entity.update(cx, |panel, cx| {
+                                        if !panel.resizing_composer {
+                                            return;
+                                        }
+                                        // A move received with the button already
+                                        // released (up outside the frame) ends the drag.
+                                        if event.pressed_button != Some(MouseButton::Left) {
+                                            panel.resizing_composer = false;
+                                            cx.notify();
+                                            return;
+                                        }
+                                        let dy = f32::from(event.position.y)
+                                            - panel.composer_resize_start_y;
+                                        // Moving the splitter up (negative dy) makes it taller.
+                                        panel.composer_height =
+                                            (panel.composer_resize_start_height - dy)
+                                                .clamp(COMPOSER_INPUT_MIN, COMPOSER_INPUT_MAX);
+                                        cx.notify();
+                                    });
+                                },
+                            );
+                            let up = entity;
+                            window.on_mouse_event(move |_: &MouseUpEvent, phase, _window, cx| {
+                                if phase != gpui::DispatchPhase::Bubble {
+                                    return;
+                                }
+                                up.update(cx, |panel, cx| {
+                                    if panel.resizing_composer {
+                                        panel.resizing_composer = false;
+                                        cx.notify();
+                                    }
+                                });
+                            });
+                        }
+                    },
+                )
+                .w_full()
+                .h_full(),
+            )
+            // Secondary path: when the strip's hitbox does receive the press,
+            // start the same drag directly.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseDownEvent, _window, cx| {
+                    this.resizing_composer = true;
+                    this.composer_resize_start_y = f32::from(event.position.y);
+                    this.composer_resize_start_height = this.composer_height;
+                    cx.notify();
+                }),
+            )
+            .into_any_element()
     }
 
     /// Relayout the composer's EditorElement when the parent Agent dock width changes.
@@ -119,6 +199,9 @@ impl AgentPanel {
             // One notice stack directly above the input (never scattered). Kept outside the
             // relative wrapper below so `/` and `@` popups stay anchored to the top of the card.
             .children(self.render_composer_notices(cx))
+            // Splitter above the input card: drag to pin the composer height
+            // (see `composer_resize_strip` for why it routes through the window).
+            .child(self.composer_resize_strip(cx))
             // Input card spans the panel width;
             // `relative` makes absolutely positioned completion popups align to the card's width.
             .child(
@@ -133,7 +216,6 @@ impl AgentPanel {
                             .flex_col()
                             .w_full()
                             .min_w_0()
-                            .group("composer-card")
                             .rounded(px(9.))
                     .bg(theme.bg0)
                     .border_1()
@@ -144,40 +226,6 @@ impl AgentPanel {
                     })
                     .px(px(11.))
                     .py(px(8.))
-                    // Top-edge resize handle: grab and drag up/down to change the input height (fixes the old fixed 68px).
-                    // Dimmed until the card is hovered: a permanent dash mid-air read as stray noise,
-                    // and the cursor still changes the moment the handle is hovered.
-                    .child(
-                        div()
-                            .id("composer-resize")
-                            .role(Role::Splitter)
-                            .aria_orientation(gpui::Orientation::Vertical)
-                            .w_full()
-                            .h(px(7.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor(CursorStyle::ResizeUpDown)
-                            .opacity(0.)
-                            .group_hover("composer-card", |style| style.opacity(1.))
-                            .child(
-                                div()
-                                    .w(px(26.))
-                                    .h(px(2.))
-                                    .rounded_full()
-                                    .bg(theme.fg2.alpha(0.45)),
-                            )
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, event: &MouseDownEvent, _window, cx| {
-                                    this.resizing_composer = true;
-                                    this.composer_resize_start_y = f32::from(event.position.y);
-                                    this.composer_resize_start_height = this.composer_height;
-                                    cx.notify();
-                                }),
-                            ),
-                    )
                     // Destination chip: state dot + branch (or project name if absent) only.
                     // Full destination goes in the tooltip; the thread name is left to the thread tab.
                     .child(

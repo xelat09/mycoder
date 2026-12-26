@@ -68,6 +68,7 @@ mod conflicts;
 mod editor_manners;
 mod font_settings;
 mod git_controller;
+mod git_titlebar;
 mod herd_view;
 mod history_view;
 mod inbox;
@@ -261,6 +262,8 @@ struct ChromeState {
     show_settings: bool,
     /// Full-width Git surface (replaces the left dock + center; the rail stays).
     show_git: bool,
+    /// Git titlebar ▾ menu (pull strategies, force push) while the Git surface is open.
+    git_menu_open: bool,
     /// Whether the left dock is switched to the herd sidebar (fleet / status list, M14). Exclusive with todo/git (explorer is default).
     show_herd: bool,
     /// Fleet mode (full screen = herd + lineage graph + grid + news, M14). Replaces the normal view.

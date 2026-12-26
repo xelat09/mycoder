@@ -125,10 +125,15 @@ pub(super) fn commit_box(panel: &mut GitPanel, cx: &mut Context<GitPanel>) -> An
         "key" => keymap_core::keystroke_label("ctrl-enter")
     );
 
+    // Auto-grow: the editor follows its content, never below the pinned
+    // height, never above the cap (same model as the Chat composer).
+    let content_height = f32::from(input.read(cx).content_height());
+    let editor_h = (content_height + crate::COMPOSER_GROW_SLACK)
+        .clamp(panel.composer_height, crate::COMPOSER_MAX_HEIGHT);
+
     let editor_box = div()
-        .flex_1()
-        .min_w(px(0.))
-        .h(px(64.))
+        .flex_none()
+        .h(px(editor_h))
         .rounded(px(6.))
         .border_1()
         .border_color(theme.border)
@@ -148,69 +153,67 @@ pub(super) fn commit_box(panel: &mut GitPanel, cx: &mut Context<GitPanel>) -> An
                     .text_color(theme.fg2)
                     .child(SharedString::from(placeholder)),
             )
-        })
+        });
+
+    let history_button = div()
+        .id("git-message-history")
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(20.))
+        .rounded(px(4.))
+        .text_color(theme.fg1)
+        .cursor_pointer()
+        .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
         .child(
-            div()
-                .id("git-message-history")
+            svg()
+                .path("icons/rows-2.svg")
+                .size(px(12.))
                 .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(20.))
-                .rounded(px(4.))
-                .text_color(theme.fg1)
+                .text_color(theme.fg2),
+        )
+        .tooltip(Tooltip::text("Recent messages", theme.clone()))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, _, _window, cx| {
+                this.message_history_open = !this.message_history_open;
+                cx.notify();
+            }),
+        );
+
+    let ai_button = div()
+        .id("git-ai-message")
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(20.))
+        .rounded(px(4.))
+        .text_color(if busy { theme.fg2 } else { theme.fg1 })
+        .when(!busy, |button| {
+            button
                 .cursor_pointer()
                 .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-                .child(
-                    svg()
-                        .path("icons/rows-2.svg")
-                        .size(px(12.))
-                        .flex_none()
-                        .text_color(theme.fg2),
-                )
-                .tooltip(Tooltip::text("Recent messages", theme.clone()))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|this, _, _window, cx| {
-                        this.message_history_open = !this.message_history_open;
-                        cx.notify();
-                    }),
-                ),
-        )
+        })
         .child(
-            div()
-                .id("git-ai-message")
+            svg()
+                .path("icons/sparkles.svg")
+                .size(px(12.))
                 .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(20.))
-                .rounded(px(4.))
-                .text_color(if busy { theme.fg2 } else { theme.fg1 })
-                .when(!busy, |button| {
-                    button
-                        .cursor_pointer()
-                        .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-                })
-                .child(
-                    svg()
-                        .path("icons/sparkles.svg")
-                        .size(px(12.))
-                        .flex_none()
-                        .text_color(if busy { theme.fg2 } else { theme.fg1 }),
-                )
-                .tooltip(Tooltip::text(ai_tip, theme.clone()))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|_this, _, _window, cx| cx.emit(GitPanelEvent::GenerateMessage)),
-                ),
+                .text_color(if busy { theme.fg2 } else { theme.fg1 }),
+        )
+        .tooltip(Tooltip::text(ai_tip, theme.clone()))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|_this, _, _window, cx| cx.emit(GitPanelEvent::GenerateMessage)),
         );
 
     let ready = !busy && !empty_message;
     let commit_button = div()
         .id("git-commit-main")
-        .flex_1()
-        .min_w(px(0.))
+        .flex_none()
+        .min_w(px(90.))
         .flex()
         .items_center()
         .justify_center()
@@ -324,21 +327,11 @@ pub(super) fn commit_box(panel: &mut GitPanel, cx: &mut Context<GitPanel>) -> An
         );
     }
 
-    let commit_side = div()
-        .w(px(210.))
-        .flex_none()
-        .flex()
-        .flex_col()
-        .gap(px(6.))
-        .child(split)
-        .child(
-            div()
-                .text_size(TEXT_XS)
-                .text_color(theme.fg2)
-                .text_right()
-                .child(SharedString::from("Commit & Push · Amend · Sync")),
-        );
-
+    // Composer card: the editor spans the full width; the commit controls share
+    // the action row with the prefix chips instead of owning a fixed 210px
+    // column beside the editor, which starved the message field. The resize
+    // splitter lives above the card (sibling in `view_body`, like the other
+    // pane handles).
     let mut box_ = div()
         .flex_none()
         .border_t_1()
@@ -348,22 +341,17 @@ pub(super) fn commit_box(panel: &mut GitPanel, cx: &mut Context<GitPanel>) -> An
         .flex()
         .flex_col()
         .gap(px(6.))
+        .child(editor_box)
         .child(
             div()
                 .flex()
-                .items_stretch()
-                .gap(px(8.))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.))
-                        .child(prefix_row(panel, &theme, cx))
-                        .child(editor_box),
-                )
-                .child(commit_side),
+                .items_center()
+                .gap(px(6.))
+                .child(prefix_row(panel, &theme, cx))
+                .child(div().flex_1())
+                .child(history_button)
+                .child(ai_button)
+                .child(split),
         );
 
     if history_open {

@@ -18,9 +18,8 @@ impl AgentPanel {
             registry.rebuild();
         })
         .detach();
-        // Also stop `!` commands on shutdown (children run in their own process group, so they survive
-        // mycoder exiting). Set the stop flag and wait briefly for the runner to send SIGTERM.
-        // The subscription is owned by the panel (removed when the panel is gone).
+        // Also stop `!` commands on shutdown (their children survive mycoder in
+        // their own process group): set the stop flag, wait briefly for SIGTERM.
         let stop_shell_on_quit = cx.on_app_quit(|panel, cx| {
             let waiting = panel.stop_all_shell_runs();
             let timer = waiting.then(|| {
@@ -493,6 +492,7 @@ PYEOF"#;
             resizing_composer: false,
             composer_resize_start_y: 0.0,
             composer_resize_start_height: 0.0,
+            composer_strip_bounds: Default::default(),
             catalog: HashMap::new(),
             harness_stock: HashMap::new(),
             login_fingerprints: HashMap::new(),

@@ -12,8 +12,9 @@ use diff_view::DiffDocument;
 use git_core::{CommitDetail, GraphCommit, StatusKind, WorkingChange};
 use git_service::RepoSnapshot;
 use gpui::{
-    div, img, prelude::*, px, svg, AnyElement, Context, Focusable, Hsla, ImageFormat, IntoElement,
-    MouseButton, MouseDownEvent, ObjectFit, SharedString, Window,
+    canvas, div, img, prelude::*, px, svg, AnyElement, Context, Focusable, Hsla, ImageFormat,
+    IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
+    SharedString, Window,
 };
 use std::path::Path;
 use theme_core::Theme;
@@ -190,11 +191,9 @@ pub(super) fn render(
                     return;
                 }
                 if this.branch_menu.take().is_some()
-                    || this.remote_menu
                     || this.commit_menu
                     || this.message_history_open
                 {
-                    this.remote_menu = false;
                     this.commit_menu = false;
                     this.message_history_open = false;
                     cx.notify();
@@ -215,7 +214,6 @@ pub(super) fn render(
         .on_action(cx.listener(|this, _: &editor_view::Cancel, _window, cx| {
             this.disarm_discard(cx);
             this.branch_menu = None;
-            this.remote_menu = false;
             this.commit_menu = false;
             this.message_history_open = false;
             this.branch_name = None;
@@ -264,7 +262,6 @@ pub(super) fn render(
                 submit_input(this, window, cx);
             }),
         )
-        .child(view_tabs(panel, &snapshot, cx))
         .when_some(panel.remote_progress.clone(), |root, text| {
             root.child(
                 div()
@@ -343,121 +340,13 @@ fn submit_input(panel: &mut GitPanel, window: &mut Window, cx: &mut Context<GitP
 fn finish_drag(panel: &mut GitPanel, cx: &mut Context<GitPanel>) {
     panel.dragging_text = false;
     panel.image_blend_drag = None;
-    if panel.resizing_list.take().is_some() || panel.resizing_detail.take().is_some() {
+    if panel.resizing_list.take().is_some()
+        || panel.resizing_detail.take().is_some()
+        || panel.resizing_composer.take().is_some()
+    {
         panel.save_layout();
         cx.notify();
     }
-}
-
-/// Top view switcher (Changes / History / Branches / Worktrees / Stash).
-fn view_tabs(
-    panel: &mut GitPanel,
-    snapshot: &RepoSnapshot,
-    cx: &mut Context<GitPanel>,
-) -> AnyElement {
-    let theme = panel.theme.clone();
-    let accent = panel.accent;
-    let counts = [
-        (GitSection::Changes, snapshot.changes.len()),
-        (GitSection::History, snapshot.history.len()),
-        (GitSection::Branches, snapshot.branches.len()),
-        (GitSection::Worktrees, snapshot.worktrees.len()),
-        (GitSection::Stashes, snapshot.stashes.len()),
-        (GitSection::Remotes, snapshot.remotes.len()),
-    ];
-    let mut tabs = div()
-        .flex_none()
-        .h(px(36.))
-        .px(px(8.))
-        .flex()
-        .items_stretch()
-        .gap(px(2.))
-        .bg(theme.bg0)
-        .border_b_1()
-        .border_color(theme.border);
-    for (section, count) in counts {
-        let active = panel.section == section;
-        let (icon, label) = section_parts(section);
-        tabs = tabs.child(
-            div()
-                .id(("git-view-tab", section as usize))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .px(px(10.))
-                .cursor_pointer()
-                .text_size(TEXT_MD)
-                .when(active, |tab| {
-                    tab.bg(theme.bg2)
-                        .text_color(theme.fg0)
-                        .border_b_2()
-                        .border_color(accent)
-                })
-                .when(!active, |tab| {
-                    tab.text_color(theme.fg1)
-                        .hover(|style| style.bg(theme.bg2).text_color(theme.fg0))
-                })
-                .child(
-                    svg()
-                        .path(icon)
-                        .size(px(12.))
-                        .flex_none()
-                        .text_color(if active { accent } else { theme.fg2 }),
-                )
-                .child(SharedString::from(label))
-                .when(count > 0, |tab| {
-                    tab.child(
-                        div()
-                            .min_w(px(16.))
-                            .px(px(4.))
-                            .rounded(px(8.))
-                            .bg(theme.bg3)
-                            .text_size(TEXT_XS)
-                            .text_color(theme.fg1)
-                            .text_center()
-                            .child(SharedString::from(count.to_string())),
-                    )
-                })
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _window, cx| this.set_section(section, cx)),
-                ),
-        );
-    }
-    tabs.child(div().flex_1())
-        .child({
-            let mut wrap = div().relative().child(
-                div()
-                    .id("git-remote-more")
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .w(px(22.))
-                    .rounded(px(4.))
-                    .cursor_pointer()
-                    .text_color(theme.fg2)
-                    .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-                    .child(
-                        svg()
-                            .path("icons/chevron-down.svg")
-                            .size(px(10.))
-                            .flex_none()
-                            .text_color(theme.fg2),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _window, cx| {
-                            this.remote_menu = !this.remote_menu;
-                            cx.notify();
-                        }),
-                    ),
-            );
-            if panel.remote_menu {
-                wrap = wrap.child(remote_menu_popover(&theme, cx));
-            }
-            wrap
-        })
-        .into_any_element()
 }
 
 /// Body of the selected view. Each view owns its columns.
@@ -482,6 +371,7 @@ fn view_body(
             )
             .child(resize_handle_h(cx))
             .child(detail_dock(panel, snapshot, cx))
+            .child(composer_resize_strip(panel, cx))
             .child(commit_box(panel, cx))
             .into_any_element(),
         GitSection::Changes => div()
@@ -498,6 +388,7 @@ fn view_body(
                     .child(resize_handle_v(cx))
                     .child(detail_column(panel, snapshot, cx)),
             )
+            .child(composer_resize_strip(panel, cx))
             .child(commit_box(panel, cx))
             .into_any_element(),
         GitSection::History if panel.detail_below => div()
@@ -682,67 +573,6 @@ fn branch_menu_popover(
     box_.into_any_element()
 }
 
-fn remote_menu_popover(theme: &Theme, cx: &mut Context<GitPanel>) -> AnyElement {
-    let entries: Vec<(String, GitPanelEvent)> = vec![
-        ("Fetch".to_string(), GitPanelEvent::Fetch),
-        (i18n::t!("git.pull_tip"), GitPanelEvent::Pull),
-        (
-            "Pull (ff-only)".to_string(),
-            GitPanelEvent::PullStrategy("ff".to_string()),
-        ),
-        (
-            "Pull (merge)".to_string(),
-            GitPanelEvent::PullStrategy("merge".to_string()),
-        ),
-        (
-            "Pull (rebase)".to_string(),
-            GitPanelEvent::PullStrategy("rebase".to_string()),
-        ),
-        (i18n::t!("git.push_tip"), GitPanelEvent::Push),
-        ("Force push (lease)".to_string(), GitPanelEvent::PushForce),
-    ];
-    let mut menu = div()
-        .id("git-remote-popover")
-        .absolute()
-        .top(px(22.))
-        .right(px(0.))
-        .w(px(180.))
-        .rounded(px(7.))
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.bg2)
-        .p(px(4.))
-        .shadow(vec![gpui::BoxShadow::new(
-            px(0.),
-            px(6.),
-            gpui::hsla(0., 0., 0., 0.4),
-        )
-        .blur_radius(px(16.))]);
-    for (index, (label, event)) in entries.into_iter().enumerate() {
-        menu = menu.child(
-            div()
-                .id(("git-remote-item", index))
-                .px(px(8.))
-                .py(px(4.))
-                .rounded(px(4.))
-                .text_size(TEXT_MD)
-                .text_color(theme.fg1)
-                .cursor_pointer()
-                .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-                .child(SharedString::from(label))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, _, _window, cx| {
-                        this.remote_menu = false;
-                        cx.emit(event.clone());
-                        cx.notify();
-                    }),
-                ),
-        );
-    }
-    menu.into_any_element()
-}
-
 /// Banner for a merge / rebase / cherry-pick / revert waiting on conflicts.
 fn operation_banner(
     operation: git_core::stamp::Operation,
@@ -791,18 +621,6 @@ fn operation_banner(
         .into_any_element()
 }
 
-// ── sidebar ──
-fn section_parts(section: GitSection) -> (&'static str, String) {
-    match section {
-        GitSection::Changes => ("icons/git-compare.svg", i18n::t!("git.changes")),
-        GitSection::History => ("icons/rows-2.svg", i18n::t!("git.history")),
-        GitSection::Branches => ("icons/git-branch.svg", i18n::t!("git.branches")),
-        GitSection::Worktrees => ("icons/columns-2.svg", i18n::t!("git.worktrees")),
-        GitSection::Stashes => ("icons/inbox.svg", i18n::t!("git.stashes")),
-        GitSection::Remotes => ("icons/server.svg", "Remotes".to_string()),
-    }
-}
-
 // ── middle list ──
 
 fn list_column(
@@ -814,123 +632,110 @@ fn list_column(
 ) -> AnyElement {
     let theme = panel.theme.clone();
     let section = panel.section;
-    let (title, action): (String, Option<AnyElement>) = match section {
+    // The section name lives in the titlebar switcher; this slim row only
+    // carries the section's actions and disappears when there are none.
+    let action: Option<AnyElement> = match section {
         GitSection::Changes => {
             let shelf_name = {
                 let text = panel.message.read(cx).plain_text().trim().to_string();
                 (!text.is_empty()).then_some(text)
             };
-            (
-                i18n::t!("git.changes"),
-                Some(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(2.))
-                        .child(icon_button(
-                            "git-shelve",
-                            "icons/inbox.svg",
-                            "Shelve changes",
-                            !panel.busy,
-                            &theme,
-                            move |cx| cx.emit(GitPanelEvent::SaveShelf(shelf_name.clone())),
-                            cx,
-                        ))
-                        .child(icon_button(
-                            "git-stage-all",
-                            "icons/check.svg",
-                            i18n::t!("git.stage_all_tip"),
-                            !panel.busy,
-                            &theme,
-                            |cx| cx.emit(GitPanelEvent::StageAll),
-                            cx,
-                        ))
-                        .into_any_element(),
-                ),
+            Some(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .child(icon_button(
+                        "git-shelve",
+                        "icons/inbox.svg",
+                        "Shelve changes",
+                        !panel.busy,
+                        &theme,
+                        move |cx| cx.emit(GitPanelEvent::SaveShelf(shelf_name.clone())),
+                        cx,
+                    ))
+                    .child(icon_button(
+                        "git-stage-all",
+                        "icons/check.svg",
+                        i18n::t!("git.stage_all_tip"),
+                        !panel.busy,
+                        &theme,
+                        |cx| cx.emit(GitPanelEvent::StageAll),
+                        cx,
+                    ))
+                    .into_any_element(),
             )
         }
-        GitSection::History => (
-            i18n::t!("git.history"),
-            snapshot.history_scope.as_ref().map(|scope| {
-                let scope = scope.clone();
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.))
-                    .px(px(6.))
-                    .h(px(18.))
-                    .rounded(px(9.))
-                    .bg(theme.bg3)
-                    .text_size(TEXT_XS)
-                    .text_color(theme.fg1)
-                    .child(SharedString::from(scope))
-                    .child(
-                        div()
-                            .id("git-scope-clear")
-                            .cursor_pointer()
-                            .hover(|style| style.text_color(theme.fg0))
-                            .child("×")
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|this, _, _window, cx| this.scope_history(None, cx)),
-                            ),
-                    )
-                    .into_any_element()
-            }),
+        GitSection::History => snapshot.history_scope.as_ref().map(|scope| {
+            let scope = scope.clone();
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .px(px(6.))
+                .h(px(18.))
+                .rounded(px(9.))
+                .bg(theme.bg3)
+                .text_size(TEXT_XS)
+                .text_color(theme.fg1)
+                .child(SharedString::from(scope))
+                .child(
+                    div()
+                        .id("git-scope-clear")
+                        .cursor_pointer()
+                        .hover(|style| style.text_color(theme.fg0))
+                        .child("×")
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|this, _, _window, cx| this.scope_history(None, cx)),
+                        ),
+                )
+                .into_any_element()
+        }),
+        GitSection::Branches => Some(
+            icon_button(
+                "git-new-branch",
+                "icons/plus.svg",
+                i18n::t!("git.new_branch_tip"),
+                !panel.busy,
+                &theme,
+                |cx| cx.emit(GitPanelEvent::NewBranch),
+                cx,
+            )
+            .into_any_element(),
         ),
-        GitSection::Branches => (
-            i18n::t!("git.branches"),
-            Some(
-                icon_button(
-                    "git-new-branch",
-                    "icons/plus.svg",
-                    i18n::t!("git.new_branch_tip"),
-                    !panel.busy,
-                    &theme,
-                    |cx| cx.emit(GitPanelEvent::NewBranch),
-                    cx,
+        GitSection::Worktrees => None,
+        GitSection::Stashes => Some(
+            icon_button(
+                "git-stash-push",
+                "icons/plus.svg",
+                i18n::t!("git.stash_changes"),
+                !panel.busy,
+                &theme,
+                |cx| cx.emit(GitPanelEvent::StashPush(None)),
+                cx,
+            )
+            .into_any_element(),
+        ),
+        GitSection::Remotes => Some(
+            div()
+                .id("git-remote-add")
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(18.))
+                .rounded(px(3.))
+                .cursor_pointer()
+                .text_color(theme.fg2)
+                .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
+                .child("+")
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| {
+                        this.start_remote_input(crate::RemoteInputKind::AddName, window, cx)
+                    }),
                 )
                 .into_any_element(),
-            ),
-        ),
-        GitSection::Worktrees => (i18n::t!("git.worktrees"), None),
-        GitSection::Stashes => (
-            i18n::t!("git.stashes"),
-            Some(
-                icon_button(
-                    "git-stash-push",
-                    "icons/plus.svg",
-                    i18n::t!("git.stash_changes"),
-                    !panel.busy,
-                    &theme,
-                    |cx| cx.emit(GitPanelEvent::StashPush(None)),
-                    cx,
-                )
-                .into_any_element(),
-            ),
-        ),
-        GitSection::Remotes => (
-            "Remotes".to_string(),
-            Some(
-                div()
-                    .id("git-remote-add")
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .size(px(18.))
-                    .rounded(px(3.))
-                    .cursor_pointer()
-                    .text_color(theme.fg2)
-                    .hover(|style| style.bg(theme.bg3).text_color(theme.fg0))
-                    .child("+")
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, window, cx| {
-                            this.start_remote_input(crate::RemoteInputKind::AddName, window, cx)
-                        }),
-                    )
-                    .into_any_element(),
-            ),
         ),
     };
 
@@ -942,26 +747,21 @@ fn list_column(
         .when(!wide, |column| column.w(px(panel.list_width)).flex_none())
         .border_r_1()
         .border_color(theme.border)
-        .child(
-            div()
-                .flex_none()
-                .h(px(36.))
-                .px(px(12.))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .border_b_1()
-                .border_color(theme.border)
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(TEXT_MD)
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(theme.fg1)
-                        .child(SharedString::from(title)),
-                )
-                .children(action),
-        );
+        .when_some(action, |column, action| {
+            column.child(
+                div()
+                    .flex_none()
+                    .h(px(30.))
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(6.))
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(action),
+            )
+        });
 
     if section == GitSection::History {
         column = column.child(filter_box(
@@ -1269,6 +1069,7 @@ fn resize_handle_h(cx: &mut Context<GitPanel>) -> AnyElement {
         .w_full()
         .flex_none()
         .cursor_row_resize()
+        .hover(|style| style.bg(theme_border_hint()))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|this, event: &MouseDownEvent, _window, cx| {
@@ -1279,7 +1080,103 @@ fn resize_handle_h(cx: &mut Context<GitPanel>) -> AnyElement {
         .into_any_element()
 }
 
+/// 5px drag bar above the commit composer (vertical resize, persisted on
+/// release). Splitter recipe like the pane handles, but visible at rest and
+/// backed by window-level drag handlers: real pointer events do not reliably
+/// reach this strip's hitbox in this surface (the identical pane splitters do
+/// receive theirs), so the press targets the strip's recorded paint bounds and
+/// the drag follows the pointer at the window level, where hover is irrelevant.
+fn composer_resize_strip(panel: &mut GitPanel, cx: &mut Context<GitPanel>) -> AnyElement {
+    let strip_bounds = panel.strip_bounds.clone();
+    let entity = cx.entity();
+    div()
+        .id("git-composer-resize")
+        .debug_selector(|| "git-composer-resize".to_string())
+        .h(px(5.))
+        .w_full()
+        .flex_none()
+        .cursor_row_resize()
+        .bg(theme_border_rest())
+        .hover(|style| style.bg(theme_border_hint()))
+        .child(
+            canvas(
+                move |bounds, _, _| *strip_bounds.borrow_mut() = Some(bounds),
+                move |_, _, window, cx| {
+                    // Press within the recorded strip bounds starts a drag; while
+                    // one is active, move/up follow the pointer anywhere in the
+                    // window. Registered per frame from paint, like editor_view's
+                    // selection-drag handlers.
+                    let down_entity = entity.clone();
+                    window.on_mouse_event(move |event: &MouseDownEvent, phase, _window, cx| {
+                        if phase != gpui::DispatchPhase::Bubble {
+                            return;
+                        }
+                        down_entity.update(cx, |panel, cx| {
+                            if panel.resizing_composer.is_some() {
+                                return;
+                            }
+                            let within =
+                                panel.strip_bounds.borrow().as_ref().is_some_and(|bounds| {
+                                    event.position.x >= bounds.origin.x - px(2.)
+                                        && event.position.x <= bounds.right() + px(2.)
+                                        && event.position.y >= bounds.origin.y - px(2.)
+                                        && event.position.y <= bounds.bottom() + px(2.)
+                                });
+                            if within {
+                                panel.resizing_composer =
+                                    Some((event.position.y.as_f32(), panel.composer_height));
+                                cx.notify();
+                            }
+                        });
+                    });
+                    if entity.read(cx).resizing_composer.is_some() {
+                        let move_entity = entity.clone();
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _window, cx| {
+                            if phase != gpui::DispatchPhase::Bubble {
+                                return;
+                            }
+                            move_entity.update(cx, |panel, cx| {
+                                let Some((start_y, start_height)) = panel.resizing_composer else {
+                                    return;
+                                };
+                                panel.composer_height =
+                                    (start_height - (event.position.y.as_f32() - start_y)).clamp(
+                                        crate::COMPOSER_DEFAULT_HEIGHT,
+                                        crate::COMPOSER_MAX_HEIGHT,
+                                    );
+                                cx.notify();
+                            });
+                        });
+                        let up_entity = entity;
+                        window.on_mouse_event(move |_: &MouseUpEvent, phase, _window, cx| {
+                            if phase != gpui::DispatchPhase::Bubble {
+                                return;
+                            }
+                            up_entity.update(cx, finish_drag);
+                        });
+                    }
+                },
+            )
+            .w_full()
+            .h_full(),
+        )
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|this, event: &MouseDownEvent, _window, cx| {
+                this.resizing_composer = Some((event.position.y.as_f32(), this.composer_height));
+                cx.notify();
+            }),
+        )
+        .into_any_element()
+}
+
 /// Hover tint for resize handles (no theme is threaded into the helper).
 fn theme_border_hint() -> Hsla {
     gpui::hsla(0., 0., 1., 0.08)
+}
+
+/// Fainter at-rest tint for the composer splitter (its hover can't be relied
+/// on, so it must be findable without hovering).
+fn theme_border_rest() -> Hsla {
+    gpui::hsla(0., 0., 1., 0.04)
 }

@@ -61,14 +61,18 @@ impl EditorView {
                 }
             }
         }
-        // ⌥Click = add caret (multi-cursor, M10-10). Drag selection does not start.
+        // ⌥Click = add caret / ⌥Drag = rectangular selection (multi-cursor, M10-10).
+        // The two are indistinguishable until the pointer moves, so defer: a plain click on
+        // mouse up adds the caret (`on_mouse_up`), the first drag move starts the box.
         if event.modifiers.alt {
-            self.buffer.add_cursor_at(offset);
+            self.drag_select = DragSelectMode::ColumnPending { offset };
+            self.is_selecting = true;
             self.marked_range = None;
             self.focus_handle.focus(window, cx);
             cx.notify();
             return;
         }
+        self.clear_column_selection();
         self.is_selecting = true;
         // Decide the selection granularity by the number of clicks (single = caret / double = word / triple or more = line).
         // Drag expansion (on_mouse_move) is also performed at the same granularity, so maintain mode.
@@ -113,6 +117,9 @@ impl EditorView {
                 self.buffer
                     .set_selections(vec![Selection::new(range.start, range.end)]);
             }
+            // Alt: the gesture is deferred — a click adds its caret on mouse up, a drag
+            // starts the box on the first move. The current selections stay until then.
+            DragSelectMode::ColumnPending { .. } | DragSelectMode::Column { .. } => {}
         }
         self.marked_range = None;
         self.focus_handle.focus(window, cx);
@@ -132,9 +139,16 @@ impl EditorView {
         start..end
     }
 
-    pub(crate) fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, _: &mut Context<Self>) {
+    pub(crate) fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        // Alt pressed and released without dragging: the deferred gesture was a plain click.
+        if let DragSelectMode::ColumnPending { offset } = self.drag_select {
+            self.buffer.add_cursor_at(offset);
+            self.marked_range = None;
+            self.drag_select = DragSelectMode::Char;
+        }
         self.is_selecting = false;
         self.drag_position = None;
+        cx.notify();
     }
 
     /// Selection extension while dragging (up to position at current drag_select granularity).
@@ -150,6 +164,19 @@ impl EditorView {
                 let anchor = self.primary().anchor;
                 self.buffer
                     .set_selections(vec![Selection::new(anchor, offset)]);
+            }
+            // Alt+drag: the first move turns the deferred gesture into a rectangular box
+            // anchored at the mouse-down point.
+            DragSelectMode::ColumnPending { offset: pending } => {
+                let snapshot = self.buffer.snapshot();
+                let anchor = columns::column_point(&snapshot, pending);
+                self.drag_select = DragSelectMode::Column { anchor };
+                self.extend_column_box(anchor, offset, cx);
+                return;
+            }
+            DragSelectMode::Column { anchor } => {
+                self.extend_column_box(anchor, offset, cx);
+                return;
             }
             // Word/line mode rounds the cursor side to the same granularity and always includes the starting word/line
             // (Forward drag, start point is anchor; backward drag, start end point is anchor).

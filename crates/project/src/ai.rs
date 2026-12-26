@@ -18,6 +18,7 @@ pub fn ai_commit_message_on(
     dir: &Path,
     template: &str,
     prompt: &str,
+    model: Option<&str>,
 ) -> Result<String> {
     // Mirror what `git commit` will take: the index when something is staged (the commit path only
     // runs `git add -A` when nothing is), otherwise the whole working tree. On an unborn HEAD
@@ -41,7 +42,7 @@ pub fn ai_commit_message_on(
     let Some(input) = commit_message_input(&diff, &untracked) else {
         anyhow::bail!("no diff (stage or edit something first)");
     };
-    let message = oneshot_text_on(host, dir, &input, template, prompt)?;
+    let message = oneshot_text_on(host, dir, &input, template, prompt, model)?;
     anyhow::ensure!(!message.trim().is_empty(), "generated result is empty");
     Ok(message.trim().to_string())
 }
@@ -124,11 +125,12 @@ pub fn inline_rewrite_on(
     instruction: &str,
     code: &str,
     template: &str,
+    model: Option<&str>,
 ) -> Result<String> {
     // Normalize the instruction to one line (keep the payload structure simple).
     let instruction = instruction.replace(['\n', '\r'], " ");
     let payload = format!("Instruction: {instruction}\n--- Code to rewrite ---\n{code}");
-    let text = oneshot_text_on(host, dir, &payload, template, INLINE_REWRITE_PROMPT)?;
+    let text = oneshot_text_on(host, dir, &payload, template, INLINE_REWRITE_PROMPT, model)?;
     // Match the original code's trailing newline (LLMs tend to add one → remove diff noise).
     let text = if code.ends_with('\n') {
         format!("{}\n", text.trim_end_matches('\n'))
@@ -146,10 +148,11 @@ pub fn inline_command_on(
     dir: &Path,
     instruction: &str,
     template: &str,
+    model: Option<&str>,
 ) -> Result<String> {
     let instruction = instruction.replace(['\n', '\r'], " ");
     let payload = format!("Task: {instruction}");
-    let text = oneshot_text_on(host, dir, &payload, template, INLINE_COMMAND_PROMPT)?;
+    let text = oneshot_text_on(host, dir, &payload, template, INLINE_COMMAND_PROMPT, model)?;
     // Only the first non-empty line (even if multiple lines are returned, keep one command).
     let command = first_nonempty_line(&text).to_string();
     anyhow::ensure!(!command.is_empty(), "generated result is empty");
@@ -164,8 +167,9 @@ pub fn name_thread_on(
     dir: &Path,
     excerpt: &str,
     template: &str,
+    model: Option<&str>,
 ) -> Result<String> {
-    oneshot_line_on(host, dir, excerpt, template, THREAD_TITLE_PROMPT, 24)
+    oneshot_line_on(host, dir, excerpt, template, THREAD_TITLE_PROMPT, 24, model)
 }
 
 // Fixed instructions mycoder passes to the default agent's CLI for its own helper tasks.
@@ -275,8 +279,9 @@ pub fn oneshot_line_on(
     template: &str,
     prompt: &str,
     max_chars: usize,
+    model: Option<&str>,
 ) -> Result<String> {
-    let text = oneshot_text_on(host, dir, input, template, prompt)?;
+    let text = oneshot_text_on(host, dir, input, template, prompt, model)?;
     // First non-empty line; strip surrounding quotes/brackets/whitespace; clamp to `max_chars` (curb LLM verbosity).
     let line: String = first_nonempty_line(&text)
         .trim_matches(|c: char| {
@@ -297,6 +302,12 @@ pub fn oneshot_line_on(
 /// built-ins do: `"{prompt}"`), so the instruction is expanded by the shell from the environment
 /// and its content never becomes shell syntax.
 pub const ONESHOT_PROMPT_ENV: &str = "MYCODER_ONESHOT_PROMPT";
+
+/// Environment variable that carries the model the helper CLI should run with (the Chat composer's
+/// remembered model for the default agent). Exported only when a model is chosen; a template opts
+/// in with the POSIX conditional `${MYCODER_ONESHOT_MODEL:+--model "$MYCODER_ONESHOT_MODEL"}`, so
+/// built-ins pass no flag at all when the user has not picked one (`None` = each CLI's own default).
+pub const ONESHOT_MODEL_ENV: &str = "MYCODER_ONESHOT_MODEL";
 
 /// Hard limit for one-shot helper CLI calls. A template may add its own shorter timeout.
 const ONESHOT_TIMEOUT_SECS: u64 = 60;
@@ -343,7 +354,9 @@ fn oneshot_sh_quote(text: &str) -> String {
 /// {excerpt} = input file, {out} = final-message output file). Each CLI's quirks are absorbed so stdout
 /// holds only the clean result: `claude -p` writes plain stdout, `codex exec` dirties stdout with agent
 /// output (so --output-last-message + cat is used), and `opencode run` prints only text to stdout when it
-/// is not a TTY. Calls are capped at 60 seconds unless the template specifies its own timeout.
+/// is not a TTY. `model` (the Chat composer's remembered model) is exported as [`ONESHOT_MODEL_ENV`]
+/// and the built-ins add the CLI's `--model` flag only when it is set. Calls are capped at 60 seconds
+/// unless the template specifies its own timeout.
 ///
 /// `prompt` is exported as [`ONESHOT_PROMPT_ENV`] and the template's `{prompt}` is replaced by
 /// `${MYCODER_ONESHOT_PROMPT}`: its content (quotes, `$`, backticks, newlines) is expanded safely
@@ -355,6 +368,7 @@ pub fn oneshot_text_on(
     input: &str,
     template: &str,
     prompt: &str,
+    model: Option<&str>,
 ) -> Result<String> {
     // The script body uses POSIX syntax (pipes, `$?`, `rm -f`), so just swapping the shell won't work.
     // Explicitly refuse on local Windows (WINDOWS-PORT.md §D3) before writing anything.
@@ -389,9 +403,12 @@ pub fn oneshot_text_on(
         temp = temp.display(),
         out = out.display()
     );
-    let spec = host
-        .shell_script(script.as_str(), dir)
-        .envs([(ONESHOT_PROMPT_ENV, prompt)]);
+    // The prompt always rides along; the model only when one is chosen (the built-in templates'
+    // `${VAR:+…}` conditional passes no flag at all otherwise).
+    let envs = [(ONESHOT_PROMPT_ENV, prompt.to_string())]
+        .into_iter()
+        .chain(model.map(|model| (ONESHOT_MODEL_ENV, model.to_string())));
+    let spec = host.shell_script(script.as_str(), dir).envs(envs);
     let output = match host
         .run_command(&spec)
         .context("generation failed (is the default agent's CLI installed?)")
@@ -456,8 +473,9 @@ pub fn name_branch_on(
     dir: &Path,
     excerpt: &str,
     template: &str,
+    model: Option<&str>,
 ) -> Result<String> {
-    oneshot_line_on(host, dir, excerpt, template, BRANCH_NAME_PROMPT, 48)
+    oneshot_line_on(host, dir, excerpt, template, BRANCH_NAME_PROMPT, 48, model)
 }
 
 #[cfg(test)]

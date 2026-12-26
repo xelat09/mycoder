@@ -115,27 +115,72 @@ pub fn oneshot_template(label: &str) -> Option<&'static str> {
     acp_client::AgentKind::by_label(label).and_then(|kind| kind.capabilities().oneshot)
 }
 
-/// One-shot template for the **default agent** (titles, summaries, branch names and other helpers).
+/// What a helper run (commit message, thread title, ⌘I, daily plan, summaries) uses: the shell
+/// template plus the agent it belongs to and the model to run it with.
+pub struct OneshotHelper {
+    /// Display name of the agent whose CLI runs the helper (for tooltips).
+    pub agent: String,
+    /// Per-agent one-shot shell template (a user `oneshot_templates.<agent-id>` override wins over
+    /// the built-in).
+    pub template: String,
+    /// Model the CLI should run with: the Chat composer's remembered model for this agent
+    /// (`agent_config_defaults.<agent-id>.model` — the same memory the model pill writes).
+    /// `None` = no model picked → the built-in templates pass no flag and the CLI's own default runs.
+    pub model: Option<String>,
+}
+
+impl OneshotHelper {
+    /// Model description for tooltips: the picked model id, or "the CLI's default model".
+    pub fn model_label(&self) -> String {
+        self.model
+            .clone()
+            .unwrap_or_else(|| i18n::t!("agent.oneshot_default_model"))
+    }
+
+    /// `(template, model)` pair for the `project` one-shot runners. They take the two explicitly
+    /// because `project` sits below `agent_panel` and cannot know this struct.
+    pub fn args(&self) -> (&str, Option<&str>) {
+        (&self.template, self.model.as_deref())
+    }
+}
+
+/// One-shot helper for the **default agent** (titles, summaries, branch names and other helpers).
 /// `None` when no agent is enabled or the agent has no one-shot CLI; callers skip the feature quietly.
-pub fn default_oneshot_template(cx: &App) -> Option<String> {
+pub fn default_oneshot_template(cx: &App) -> Option<OneshotHelper> {
     default_oneshot_or_reason(cx).ok()
 }
 
 /// For helpers a human explicitly asks for (commit message, ⌘I, daily plan): the default agent's
-/// one-shot template, or the reason it cannot be used (no enabled agent / no template for that agent).
+/// one-shot helper, or the reason it cannot be used (no enabled agent / no template for that agent).
 /// A user override from `oneshot_templates.<agent_id>` wins over the built-in template.
-pub fn default_oneshot_or_reason(cx: &App) -> Result<String, String> {
+pub fn default_oneshot_or_reason(cx: &App) -> Result<OneshotHelper, String> {
     let Some(agent) = settings::default_agent(cx) else {
         return Err(i18n::t!("agent.err_no_agent_enabled"));
     };
-    if let Some(template) = settings::get(cx).oneshot_templates.get(agent.id()) {
-        return Ok(template.clone());
-    }
-    agent
-        .builtin()
-        .and_then(|kind| kind.capabilities().oneshot)
-        .map(str::to_string)
-        .ok_or_else(|| i18n::t!("agent.oneshot_unsupported", "agent" => agent.label()))
+    let settings = settings::get(cx);
+    let template = if let Some(template) = settings.oneshot_templates.get(agent.id()) {
+        template.clone()
+    } else {
+        agent
+            .builtin()
+            .and_then(|kind| kind.capabilities().oneshot)
+            .map(str::to_string)
+            .ok_or_else(|| i18n::t!("agent.oneshot_unsupported", "agent" => agent.label()))?
+    };
+    // The composer's model pill writes `agent_config_defaults.<agent-id>.model`; helpers run with
+    // the same memory so a picked model does not drift between Chat and the helpers (no second
+    // place to choose a model).
+    let model = settings
+        .agent_config_defaults
+        .get(agent.id())
+        .and_then(|memory| memory.get("model"))
+        .cloned()
+        .filter(|model| !model.trim().is_empty());
+    Ok(OneshotHelper {
+        agent: agent.label().to_string(),
+        template,
+        model,
+    })
 }
 use editor_view::{ComposerEvent, EditorView};
 use futures::channel::mpsc;
@@ -683,3 +728,28 @@ impl AgentPanel {
 }
 
 // ── Free functions ──
+
+#[cfg(test)]
+mod resolver_tests {
+    use super::*;
+
+    /// Helpers run with the model the Chat composer's pill remembered for the default agent
+    /// (`agent_config_defaults.<agent-id>.model`) — one memory, so a picked model does not drift
+    /// between Chat and the helper CLIs.
+    #[gpui::test]
+    fn oneshot_helper_runs_with_the_chat_pill_model(cx: &mut gpui::TestAppContext) {
+        let path =
+            std::env::temp_dir().join(format!("mycoder-oneshot-model-{}.json", std::process::id()));
+        std::fs::write(
+            &path,
+            r#"{"agent_prewarm":false,"default_agent":"OpenCode","enabled_agents":["opencode"],"agent_config_defaults":{"opencode":{"model":"opus"}}}"#,
+        )
+        .expect("seed settings");
+        cx.update(|cx| settings::init(Some(path.clone()), None, cx));
+        let helper = cx
+            .update(|cx| default_oneshot_or_reason(cx))
+            .expect("OpenCode has a built-in helper");
+        assert_eq!(helper.model.as_deref(), Some("opus"));
+        let _ = std::fs::remove_file(&path);
+    }
+}

@@ -256,7 +256,7 @@ impl AgentPanel {
             return;
         };
         let host = self.dest_host.clone();
-        let Some(template) = default_oneshot_template(cx) else {
+        let Some(oneshot) = default_oneshot_template(cx) else {
             return; // no oneshot template → naturally falls back to Tier 1 only
         };
         let thread_id = thread.id.clone();
@@ -266,7 +266,15 @@ impl AgentPanel {
             let generated = cx
                 .background_executor()
                 .spawn(async move {
-                    project::oneshot_line_on(host.as_ref(), &cwd, &input, &template, &prompt, 60)
+                    project::oneshot_line_on(
+                        host.as_ref(),
+                        &cwd,
+                        &input,
+                        &oneshot.template,
+                        &prompt,
+                        60,
+                        oneshot.model.as_deref(),
+                    )
                 })
                 .await;
             let Ok(line) = generated else {

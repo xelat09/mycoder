@@ -1,11 +1,13 @@
 //! GPUI-backed tests for the search panel: scroll-follow of the selection and
 //! virtualization of the results list. The pure row model is tested in `rows.rs`.
 
-use crate::SearchPanel;
+use crate::{SearchPanel, SearchPanelEvent};
 use gpui::{hsla, Entity, TestAppContext, VisualTestContext};
-use search::{FileMatch, Match};
+use search::{FileMatch, Match, ReplacePreviewEntry, ReplaceReport, ReplaceSkip, SearchSummary};
+use std::cell::RefCell;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use theme_core::Theme;
 
 /// One file whose matches are consecutive lines, each with a distinct preview.
@@ -291,4 +293,159 @@ fn reopening_selects_the_last_opened_match(cx: &mut TestAppContext) {
     cx.update(|_, app| panel.update(app, |panel, _| panel.selected = 1));
     cx.update(|_, app| panel.update(app, |panel, cx| panel.restore_last_opened(cx)));
     assert_eq!(cx.update(|_, app| panel.read(app).selected), 3);
+}
+
+#[gpui::test]
+fn capped_searches_never_start_a_replace_preview(cx: &mut TestAppContext) {
+    let project = temp_dir("preview_caps");
+    let (panel, cx) = open_live_panel(cx, &project);
+    cx.update(|_, app| {
+        panel.update(app, |panel, cx| {
+            panel.query = "foo".into();
+            panel.results = vec![file_match("a.txt", 0..1)];
+            panel.results_query = Some("foo".into());
+            for summary in [
+                SearchSummary {
+                    truncated: true,
+                    ..Default::default()
+                },
+                SearchSummary {
+                    files_limited: true,
+                    ..Default::default()
+                },
+            ] {
+                panel.summary = Some(summary);
+                assert!(panel.preview_blocked_by_caps());
+                assert!(!panel.can_request_preview());
+                panel.request_preview(cx);
+                assert!(!panel.preview_pending);
+                assert!(panel.replace_preview.is_none());
+            }
+            panel.summary = Some(SearchSummary::default());
+            assert!(!panel.preview_blocked_by_caps());
+            assert!(panel.can_request_preview());
+        });
+    });
+}
+
+#[gpui::test]
+fn preview_stages_entries_and_confirms_once(cx: &mut TestAppContext) {
+    let project = temp_dir("preview_flow");
+    let project = std::fs::canonicalize(&project).expect("canonical scratch dir");
+    let a = project.join("a.txt");
+    let b = project.join("b.txt");
+    let c = project.join("c.txt");
+    std::fs::write(&a, "foo foo\n").unwrap();
+    std::fs::write(&b, [&[0xEFu8, 0xBB, 0xBF][..], b"foo\n"].concat()).unwrap();
+    std::fs::write(&c, "foo\n").unwrap();
+
+    let (panel, cx) = open_live_panel(cx, &project);
+    cx.update(|_, app| panel.update(app, |panel, cx| panel.set_query("foo", cx)));
+    cx.run_until_parked();
+    let (result_count, running) = cx.update(|_, app| {
+        let panel = panel.read(app);
+        (panel.results.len(), panel.running)
+    });
+    assert_eq!(result_count, 3, "all three files match before preview");
+    assert!(!running, "search finished");
+
+    // Change c after the search snapshot was taken but before Preview.
+    std::fs::write(&c, "bar\n").unwrap();
+
+    cx.update(|_, app| {
+        panel.update(app, |panel, cx| {
+            panel.set_replacement("bar", cx);
+            panel.request_preview(cx);
+            assert!(
+                panel.preview_pending,
+                "preview is generated in the background"
+            );
+            assert!(panel.replace_preview.is_none());
+        });
+    });
+    cx.run_until_parked();
+
+    let (entries, row_count) = cx.update(|_, app| {
+        let panel = panel.read(app);
+        let preview = panel.replace_preview.as_ref().expect("preview generated");
+        assert_eq!(preview.total_edits, 2);
+        assert_eq!(preview.ready_files, 1);
+        assert_eq!(preview.skipped_files, 2);
+        assert!(panel.can_confirm_replace());
+        let entries = preview
+            .entries
+            .iter()
+            .map(|entry| match entry {
+                ReplacePreviewEntry::Ready(file) => (file.path.clone(), None),
+                ReplacePreviewEntry::Skipped { path, reason } => {
+                    (path.clone(), Some(reason.clone()))
+                }
+            })
+            .collect::<Vec<_>>();
+        (entries, preview.rows.len())
+    });
+    assert_eq!(row_count, 4, "file header, one line, two skipped rows");
+    assert!(entries
+        .iter()
+        .any(|(path, reason)| path == &a && reason.is_none()));
+    assert!(entries
+        .iter()
+        .any(|(path, reason)| path == &b && reason == &Some(ReplaceSkip::UnsupportedEncoding)));
+    assert!(entries
+        .iter()
+        .any(|(path, reason)| path == &c && reason == &Some(ReplaceSkip::Changed)));
+
+    let emitted = Rc::new(RefCell::new(Vec::new()));
+    let recorder = emitted.clone();
+    cx.update(|_, app| {
+        app.subscribe(&panel, move |_panel, event: &SearchPanelEvent, _cx| {
+            if let SearchPanelEvent::ApplyReplace { request } = event {
+                recorder.borrow_mut().push(request.clone());
+            }
+        })
+        .detach();
+    });
+    cx.update(|_, app| {
+        panel.update(app, |panel, cx| {
+            panel.confirm_replace(cx);
+            panel.confirm_replace(cx);
+            assert!(panel.applying);
+        });
+    });
+    let requests = emitted.borrow().clone();
+    assert_eq!(requests.len(), 1, "confirmation emits exactly one request");
+    let request = &requests[0];
+    assert_eq!(request.query, "foo");
+    assert_eq!(request.replacement, "bar");
+    assert!(!request.is_regex);
+    assert_eq!(request.files.len(), 1);
+    assert_eq!(request.files[0].path, a);
+    assert_eq!(request.files[0].edits.len(), 2);
+    assert!(request
+        .skipped
+        .iter()
+        .any(|(path, reason)| path == &b && *reason == ReplaceSkip::UnsupportedEncoding));
+    assert!(request
+        .skipped
+        .iter()
+        .any(|(path, reason)| path == &c && *reason == ReplaceSkip::Changed));
+
+    let report = ReplaceReport {
+        files_saved: 1,
+        open_buffers: 0,
+        edits_applied: 2,
+        skipped: vec![(c.clone(), ReplaceSkip::Changed)],
+    };
+    cx.update(|_, app| {
+        panel.update(app, |panel, cx| panel.replace_finished(report.clone(), cx));
+    });
+    cx.run_until_parked();
+    cx.update(|_, app| {
+        let panel = panel.read(app);
+        assert!(!panel.applying);
+        assert!(!panel.preview_pending);
+        assert!(panel.replace_preview.is_none());
+        assert_eq!(panel.apply_report(), Some(&report));
+    });
+    let _ = std::fs::remove_dir_all(&project);
 }

@@ -44,7 +44,7 @@ installs an update).
 
 ### First launch
 
-mycoder opens as a normal editor on first launch: no setup wizard, and AI agents are off by default. Turn on the agents you want in **Settings → AI Agents** (rail ⚙); the same page installs `mycodercli`, and **Settings → AI Agents** shows which agents are ready. With no file open, the center shows the welcome hints (open a project or file, start a new thread, open the command palette). New threads use the default agent — OpenCode (the preset) if it is ready, otherwise the first ready one. The small helpers (AI commit messages, inline edit, daily plan, thread titles) use the default agent and currently work with Claude Code, Codex and OpenCode.
+mycoder opens as a normal editor on first launch: no setup wizard, and AI agents are off by default. Turn on the agents you want in **Settings → AI Agents** (rail ⚙); the same page installs `mycodercli`, and **Settings → AI Agents** shows which agents are ready. With no file open, the center shows the welcome hints (open a project or file, start a new thread, open the command palette). New threads use the default agent — OpenCode (the preset) if it is ready, otherwise the first ready one. The small helpers (AI commit messages, inline edit, daily plan, thread titles) use the default agent with the model you picked for it in Chat — show/edit/clear it under **Settings → Behavior & editor › AI helper commands** (empty = the CLI's own default model) — and currently work with Claude Code, Codex and OpenCode.
 
 ### Where files live
 
@@ -94,12 +94,16 @@ Fleet Task worktrees are not on the rail, so project navigation skips them. Rail
 | `Ctrl+Left/Right` | Word movement; add Shift to select |
 | `Ctrl+Backspace` / `Ctrl+Shift+Delete` | Delete word / delete to line end |
 | `Ctrl+D`, `Ctrl+Alt+Up/Down` | Select next occurrence, add cursors |
+| `Ctrl+Shift+Up/Down`, `Ctrl+Alt+Shift+Left/Right` | Rectangular (column) selection: widen the box per row; Escape or normal movement ends it. Copy/cut join the rows, paste spreads the clipboard lines across them |
+| `Ctrl+Shift+\` | Jump to the matching bracket (both brackets get a subtle highlight) |
 | `Alt+Up/Down`, `Shift+Alt+Up/Down` | Move / duplicate line |
 | `Ctrl+Shift+K`, `Ctrl+/`, `Alt+Z` | Delete line, toggle comment, soft wrap |
 | `Ctrl+G`, `Ctrl+Alt+C` | Go to line, copy `path:line` (Explorer focus: item path) |
 | `Alt+Ctrl+K` | Quote selected lines into the Agent input box (nothing sent) |
 | `Ctrl+\`, `Ctrl+W` / `Ctrl+Shift+T` | Split right, close / restore tab |
 | `Ctrl+K Ctrl+W`, `Ctrl+K Shift+Enter` | Close all tabs, pin/unpin tab |
+
+Enter is grammar-aware in code files: after a suite opener (`if x:`, `fn f() {`, `if x do`) it indents the body per the language's tree-sitter queries, Enter between an empty pair splits it over two lines (`foo(|)`), and Enter before a closing token or branch keyword (`}`, `else`, `end`) aligns that token with its opener instead of the body indentation. Languages without a grammar keep the plain-text heuristic (inherit the previous line, one level deeper after `{([:`). Dockerfile indents after a trailing `\`; Makefile lines keep their indentation (recipe tabs included).
 
 Emacs-style `Ctrl+A/E/N/P/F/B` are not bound on this platform; use Home/End and the arrows.
 
@@ -132,6 +136,10 @@ Project search is a tab in the editor area, one per project: `Ctrl+Shift+F` or t
 
 `Aa` toggles case sensitivity, `.*` regex, and the eye icon hidden files and folders (excluded by default, like ripgrep). Results stream in while you type, grouped per file under collapsible headers: `↑` `↓` move, `Enter` opens a match as a preview tab, `Ctrl+Enter` (or a row's right-click menu) opens it in the split pane on the right, `←` `→` collapse or expand a file, `PageUp` / `PageDown` / `Home` / `End` jump, and a file with more than 50 matching lines shows a "+N more" row. With an empty query the tab lists recent searches, remembered per project across restarts: `Enter` re-runs one and its × forgets it.
 
+`⇄` in the toolbar opens the replace row. In literal mode the replacement is inserted verbatim; with `.*` on it is a regex template where `$1` / `${name}` expand capture groups and `$$` is a literal `$`. Preview (or `Enter` in the replacement field) builds a staged list on a background thread without changing any file: each file header, its affected lines as old → new (up to 50 lines per file, then a "+N more lines" row; every match is still replaced), and skipped files with their reason. Preview stays unavailable while results are capped or the file list was truncated, so a replacement cannot silently cover only part of the project — narrow the query first.
+
+`Enter` or Replace All on the staged list applies it once; `Escape` or Cancel drops the preview. Unopened files are saved on disk. Open editor tabs are updated in memory and left dirty, as one undo step, never silently saved. A file is skipped and reported with its reason when it changed since the search or preview, is read-only in an open tab, is too large, cannot be read, has an unsupported encoding (binary, non-UTF-8, UTF-16 or a byte-order mark), or cannot be written. After applying, the summary reports saved files, updated open buffers and replacements; the skipped-file block lists up to eight files with reasons and the search refreshes.
+
 In the `Ctrl+F` bar, `Aa` toggles case sensitivity and `.*` regex, Escape returns to the opening position and × closes at the current one. Project search's scope chip is removed with × or Backspace on an empty query.
 
 `Shift+F12` (references) and the diagnostics list open in the same tab in a static mode: the title sits in a read-only field, and a button hands the field back to live search.
@@ -159,7 +167,7 @@ Highlighting covers Rust, TypeScript/TSX, JavaScript, Python, Go, JSON, YAML, TO
 
 ### Git
 
-- `Ctrl+Shift+G` opens source control. Changed files are colored in Explorer and the gutter; `F7` / `Shift+F7` move between hunks. Clicking a changed row opens a diff against HEAD; +/− stage or unstage. Type a commit message and press `Ctrl+Enter` (Enter inserts a newline). Repo hooks run for commit and push.
+- `Ctrl+Shift+G` opens source control. Changed files are colored in Explorer and the gutter; `F7` / `Shift+F7` move between hunks. Clicking a changed row opens a diff against HEAD; +/− stage or unstage. Type a commit message and press `Ctrl+Enter` (Enter inserts a newline). Repo hooks run for commit and push. The ✨ button generates a commit message with the default agent; its tooltip names the agent and the model that will run.
 - The panel creates branches/worktrees and GitHub PRs (requires `gh`). Conflicts show a bar with Current / Incoming / Both / Next and a side-by-side Result field; `Ctrl+Enter` resolves a conflict.
 - "Git: Review changes" opens one read-only surface with a file tree, folded unchanged spans, added/removed line surfaces and a comparison-base menu. Hover a line and click + (or press `c`) to add a note; `Ctrl+Enter` saves it. Notes persist and "Send ▾" delivers them as one message to a chosen thread.
 
@@ -248,7 +256,7 @@ User settings are `~/.config/mycoder/settings.json`; a project's `.mycoder/setti
 | `system_notifications` | `true` | OS notifications when the window is not being viewed |
 | `update_check`, `reduce_motion`, `tier2_summaries` | `true`, `false`, `true` | Automatic AI-agent list refresh, still animations, Fleet one-line summaries |
 | `default_agent`, `enabled_agents`, `agent_permission_default` | empty, `[]`, `default` | Default agent, agents in use, `bypass` starts in a no-ask mode where available |
-| `agent_config_defaults` | `{}` | Remembered model / effort / mode per agent |
+| `agent_config_defaults` | `{}` | Remembered model / effort / mode per agent (the remembered model is also what AI helper tasks run with) |
 | `agent_servers`, `connections`, `agent_connections` | `{}` | Launch overrides, provider connections, connection per agent |
 | `oneshot_templates`, `commit_message_prompt` | `{}`, empty | Helper-task command templates, AI commit-message instruction |
 | `mcp_servers`, `connectors` | `{}` | MCP servers, claude.ai connector settings |
@@ -317,6 +325,7 @@ These are the effective Linux-build defaults. The in-app Shortcut Sheet (`Ctrl+K
 | `Ctrl+Left/Right` | Word movement; add Shift to select |
 | `Ctrl+Backspace` / `Ctrl+Shift+Delete` | Delete word / delete to line end |
 | `Ctrl+D`, `Ctrl+Alt+Up/Down` | Select next, add cursors |
+| `Ctrl+Shift+Up/Down`, `Ctrl+Alt+Shift+Left/Right`, `Ctrl+Shift+\` | Column selection, matching bracket |
 | `Alt+Z` | Soft wrap |
 | `Ctrl+G`, `Ctrl+Shift+V`, `Ctrl+K V` | Go to line, preview, side preview |
 | `F12`/`Shift+F12`/`F2` | Definition / references / rename |

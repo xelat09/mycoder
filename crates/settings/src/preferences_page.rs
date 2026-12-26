@@ -459,10 +459,105 @@ impl SettingsView {
             .children(rows)
             .when(empty, |group| group.hidden())
     }
+    /// Model field for AI helpers: helpers run the default agent's CLI with
+    /// `agent_config_defaults.<agent-id>.model` — the same memory the Chat composer's model pill
+    /// writes — so a model picked in Chat is the model commit messages, titles and ⌘I use.
+    /// Empty = each CLI's own default model. Enter saves ([`Self::save_helper_model`]).
+    fn helper_model_row(&self, cx: &mut Context<Self>) -> Div {
+        let theme = self.theme.clone();
+        let agent_label = default_agent(cx)
+            .map(|agent| agent.label().to_string())
+            .unwrap_or_default();
+        let sub = i18n::t!("settings.helper_model_sub", "agent" => agent_label);
+        let Some(editor) = self.helper_model_editor.clone() else {
+            // `sync_helper_model_editor` runs from render before this row can be reached; a
+            // missing editor means the row cannot be shown at all.
+            return div();
+        };
+        let field = div()
+            .w(px(240.))
+            .h(px(30.))
+            .px(px(8.))
+            .py(px(4.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.bg0)
+            .overflow_hidden()
+            .child(editor);
+        self.pref_row_with_keywords(
+            &["model", "helper", "agent_config_defaults", "oneshot"],
+            i18n::t!("settings.helper_model_heading"),
+            Some(sub),
+            field.into_any_element(),
+        )
+    }
+
+    /// Create/refresh the helper-model editor so it shows the default agent's remembered model
+    /// (`agent_config_defaults.<agent-id>.model`). Runs from render (view memory may change there,
+    /// same as `probe_availability`); re-seeds when the default agent changed while settings is
+    /// open, and never clobbers the text while it stays the same (typing is not lost on re-render).
+    pub(crate) fn sync_helper_model_editor(&mut self, settings: &Settings, cx: &mut Context<Self>) {
+        let agent = default_agent(cx);
+        let agent_id = agent.as_ref().map(|agent| agent.id().to_string());
+        let model = agent_id
+            .as_deref()
+            .and_then(|id| settings.agent_config_defaults.get(id))
+            .and_then(|memory| memory.get("model"))
+            .cloned()
+            .filter(|model| !model.trim().is_empty());
+        if self.helper_model_editor.is_none() {
+            let theme = self.theme.clone();
+            let accent = self.accent;
+            let editor = cx.new(|cx| {
+                let mut view = EditorView::plain(theme, accent, true, cx);
+                view.set_plain_text(model.as_deref().unwrap_or(""), cx);
+                view
+            });
+            cx.subscribe(
+                &editor,
+                |view, _editor, event: &editor_view::ComposerEvent, cx| {
+                    if matches!(event, editor_view::ComposerEvent::Submit) {
+                        view.save_helper_model(cx);
+                    }
+                },
+            )
+            .detach();
+            self.helper_model_editor = Some(editor);
+        } else if self.helper_model_agent != agent_id {
+            if let Some(editor) = &self.helper_model_editor {
+                editor.update(cx, |editor, cx| {
+                    editor.set_plain_text(model.as_deref().unwrap_or(""), cx)
+                });
+            }
+        }
+        self.helper_model_agent = agent_id;
+    }
+
+    /// Enter in the helper-model field: write `agent_config_defaults.<default-agent>.model`, the
+    /// same memory the Chat composer's model pill writes (one source of truth, no drift between
+    /// Chat and the helpers). Empty = forget, so the CLI's own default model runs again.
+    pub(crate) fn save_helper_model(&mut self, cx: &mut Context<Self>) {
+        let Some(agent) = default_agent(cx) else {
+            return;
+        };
+        let Some(editor) = &self.helper_model_editor else {
+            return;
+        };
+        let value = editor.read(cx).plain_text().trim().to_string();
+        let result = if value.is_empty() {
+            forget_agent_config_default(cx, agent.id(), "model")
+        } else {
+            set_agent_config_default(cx, agent.id(), "model", &value)
+        };
+        self.report_save(result, cx);
+    }
+
     /// AI helpers use a per-agent one-shot shell template. Built-ins cover Claude Code, Codex and
     /// OpenCode; `oneshot_templates.<agent-id>` in settings.json replaces any of them (including
-    /// custom agents), e.g. to pass `--model` or a faster command. The commit message follows
-    /// Conventional Commits by default; `commit_message_prompt` in settings.json replaces it.
+    /// custom agents), e.g. to pass extra flags. The commit message follows Conventional Commits by
+    /// default; `commit_message_prompt` in settings.json replaces it. The model runs through the
+    /// row above ([`Self::helper_model_row`]).
     fn oneshot_helpers_group(&self, settings: &Settings, cx: &mut Context<Self>) -> Div {
         let theme = self.theme.clone();
         let overridden: Vec<String> = settings.oneshot_templates.keys().cloned().collect();
@@ -495,6 +590,7 @@ impl SettingsView {
                         "settings.oneshot_helpers_heading"
                     ))),
             )
+            .child(self.helper_model_row(cx))
             .child(
                 self.pref_row_with_keywords(
                     &[

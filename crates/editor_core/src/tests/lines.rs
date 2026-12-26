@@ -633,6 +633,46 @@ fn edit_batch_applies_different_texts_in_one_transaction() {
 }
 
 #[test]
+fn edit_batch_with_carets_applies_and_places_carets() {
+    let mut buffer = Buffer::from_str("abcdef");
+    buffer.edit_batch_with_carets(&[
+        (0..1, "XX".to_string(), 2), // caret at the end of the insertion
+        (3..4, "Y".to_string(), 0),  // caret at the start of the insertion
+    ]);
+    assert_eq!(buffer.text(), "XXbcYef");
+    // Carets follow the cumulative shift of the earlier edit.
+    assert_eq!(
+        buffer.selections(),
+        &[Selection::cursor(2), Selection::cursor(4)]
+    );
+    // One undo restores everything.
+    buffer.undo();
+    assert_eq!(buffer.text(), "abcdef");
+    assert_eq!(buffer.selections(), &[Selection::cursor(0)]);
+
+    // Overlaps keep the first edit and drop the second's caret; an empty batch is a no-op.
+    let mut buffer = Buffer::from_str("abcdef");
+    buffer.edit_batch_with_carets(&[(0..3, "X".to_string(), 1), (2..5, "Y".to_string(), 1)]);
+    assert_eq!(buffer.text(), "Xdef");
+    assert_eq!(buffer.selections(), &[Selection::cursor(1)]);
+    buffer.edit_batch_with_carets(&[]);
+    assert_eq!(buffer.text(), "Xdef");
+
+    // Carets are clamped into the inserted text and floored to a char boundary
+    // ("éé" is 4 bytes; a caret at 5 lands after the second é).
+    let mut buffer = Buffer::from_str("abc");
+    buffer.edit_batch_with_carets(&[(1..2, "éé".to_string(), 5)]);
+    assert_eq!(buffer.text(), "aééc");
+    assert_eq!(buffer.selections(), &[Selection::cursor(5)]);
+
+    // Read-only buffers refuse.
+    buffer.set_read_only(true);
+    let version = buffer.version();
+    buffer.edit_batch_with_carets(&[(0..1, "X".to_string(), 1)]);
+    assert_eq!(buffer.version(), version);
+}
+
+#[test]
 fn save_rejects_external_change_without_overwriting_it() {
     let path = temp_path("conflict");
     std::fs::write(&path, "original").unwrap();

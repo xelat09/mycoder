@@ -25,11 +25,14 @@ use theme_core::Theme;
 actions!(search_ui, [OpenMatchToSide]);
 
 mod history;
+mod replace;
+mod replace_view;
 mod rows;
 mod stream;
 mod view;
 
 pub(crate) use history::History;
+pub(crate) use replace::{PreviewRow, ReplacePreviewState};
 pub(crate) use rows::{preview_segments, Row};
 
 /// Keep typing responsive: coalesce a burst of keystrokes into one search.
@@ -47,6 +50,10 @@ pub enum SearchPanelEvent {
     Dismissed,
     /// Search results arrived; the shell view invalidates on this so the list repaints.
     ResultsChanged,
+    /// The confirmed preview list should be applied by the workspace shell.
+    ApplyReplace {
+        request: search::ReplaceRequest,
+    },
 }
 
 /// Owns the query, results, async search generation and rendering of project search.
@@ -61,6 +68,23 @@ pub struct SearchPanel {
     input: Entity<EditorView>,
     /// Kept alive so text changes keep updating `query`.
     _input_subscription: Subscription,
+    /// Replacement field shown when replace mode is open (same IME-safe input as the query).
+    replace_input: Entity<EditorView>,
+    _replace_subscription: Subscription,
+    /// Whether the replace row is open (project-wide replace).
+    replace_mode: bool,
+    /// Current replacement text (literal, or a regex template in regex mode).
+    replacement: String,
+    /// Bumped whenever a preview is invalidated; stale background previews are dropped.
+    preview_gen: u64,
+    preview_pending: bool,
+    /// Staged preview list shown after "Preview" and before the one final confirmation.
+    replace_preview: Option<ReplacePreviewState>,
+    preview_scroll: gpui::UniformListScrollHandle,
+    preview_scrollbar: ui::ScrollbarState,
+    /// Outcome of the last apply (saved/updated/skipped), shown under the summary.
+    apply_report: Option<search::ReplaceReport>,
+    applying: bool,
     case_sensitive: bool,
     is_regex: bool,
     results: Vec<FileMatch>,
@@ -132,7 +156,24 @@ impl SearchPanel {
             // Do not refilter mid-composition: romaji/kana conversion must not jump the list.
             if !composing && panel.query != text {
                 panel.query = text;
+                panel.reset_replace_feedback();
                 panel.schedule_search(cx);
+            }
+        });
+        let replace_input = cx.new(|cx| {
+            let mut input = EditorView::plain(theme.clone(), accent, true, cx);
+            input.set_typography(12.0, 4, cx);
+            input
+        });
+        let replace_subscription = cx.observe(&replace_input, |panel: &mut Self, input, cx| {
+            let (composing, text) = {
+                let input = input.read(cx);
+                (input.has_marked_text(), input.first_line_text())
+            };
+            if !composing && panel.replacement != text {
+                panel.replacement = text;
+                panel.reset_replace_feedback();
+                cx.notify();
             }
         });
         Self {
@@ -142,6 +183,17 @@ impl SearchPanel {
             query: String::new(),
             input,
             _input_subscription: input_subscription,
+            replace_input,
+            _replace_subscription: replace_subscription,
+            replace_mode: false,
+            replacement: String::new(),
+            preview_gen: 0,
+            preview_pending: false,
+            replace_preview: None,
+            preview_scroll: gpui::UniformListScrollHandle::new(),
+            preview_scrollbar: ui::ScrollbarState::new(),
+            apply_report: None,
+            applying: false,
             case_sensitive: false,
             is_regex: false,
             results: Vec::new(),
@@ -199,6 +251,12 @@ impl SearchPanel {
         window.focus(&handle, cx);
     }
 
+    /// Move focus to the replacement field (when replace mode is open).
+    pub fn focus_replace_input(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = self.replace_input.read(cx).focus_handle(cx);
+        window.focus(&handle, cx);
+    }
+
     fn set_input_text(&mut self, query: &str, cx: &mut Context<Self>) {
         self.input
             .update(cx, |input, cx| input.set_plain_text(query, cx));
@@ -207,6 +265,7 @@ impl SearchPanel {
     /// Set the query and search immediately (dev probes / programmatic use).
     pub fn set_query(&mut self, query: impl Into<String>, cx: &mut Context<Self>) {
         let query = query.into();
+        self.reset_replace_feedback();
         self.set_input_text(&query, cx);
         self.query = query;
         self.run_search(cx);
@@ -226,6 +285,7 @@ impl SearchPanel {
             return;
         }
         self.scope = scope;
+        self.reset_replace_feedback();
         if self.query.trim().is_empty() {
             self.results.clear();
             self.results_query = None;
@@ -269,6 +329,10 @@ impl SearchPanel {
     }
 
     fn select_page(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if self.replace_preview_visible() {
+            self.scroll_preview_page(delta, cx);
+            return;
+        }
         if self.showing_history() {
             self.step_history(delta * 10, cx);
             return;
@@ -284,6 +348,10 @@ impl SearchPanel {
     }
 
     fn select_edge(&mut self, last: bool, cx: &mut Context<Self>) {
+        if self.replace_preview_visible() {
+            self.scroll_preview_edge(last, cx);
+            return;
+        }
         if self.showing_history() {
             self.history_edge(last, cx);
             return;
@@ -341,6 +409,7 @@ impl SearchPanel {
         self.running = false;
         self.active_search = None;
         self.selected = 0;
+        self.reset_replace_feedback();
         self.rebuild_rows(cx);
     }
 
@@ -358,6 +427,7 @@ impl SearchPanel {
 
     /// Empty the query (the toolbar's ×) and return to the idle state.
     fn clear_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reset_replace_feedback();
         self.set_input_text("", cx);
         self.query.clear();
         self.run_search(cx);
@@ -370,6 +440,9 @@ impl SearchPanel {
 
     /// Open the selected match, in the right split pane when `to_side` (Ctrl+Enter).
     fn open_selected_with(&mut self, to_side: bool, cx: &mut Context<Self>) -> bool {
+        if self.replace_preview_visible() {
+            return false;
+        }
         if self.results_query.as_deref() != Some(self.query.as_str()) {
             return false;
         }
@@ -461,11 +534,15 @@ impl SearchPanel {
             cancel.store(true, Ordering::Relaxed);
         }
         self.running = false;
+        self.invalidate_replace_preview();
         window.focus(&self.return_focus, cx);
         cx.emit(SearchPanelEvent::Dismissed);
     }
 
     fn select_previous(&mut self, cx: &mut Context<Self>) {
+        if self.replace_preview_visible() {
+            return;
+        }
         if self.showing_history() {
             self.step_history(-1, cx);
             return;
@@ -474,6 +551,9 @@ impl SearchPanel {
     }
 
     fn select_next(&mut self, cx: &mut Context<Self>) {
+        if self.replace_preview_visible() {
+            return;
+        }
         if self.showing_history() {
             self.step_history(1, cx);
             return;
@@ -483,9 +563,18 @@ impl SearchPanel {
 
     /// Enter: open the highlighted match when the shown results belong to the current query,
     /// otherwise run the search. While a search is streaming, wait instead of starting a
-    /// second one.
-    fn submit(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+    /// second one. In replace mode Enter previews from the replacement field and confirms
+    /// the staged preview list once it is shown.
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.running {
+            return;
+        }
+        if self.replace_preview_visible() {
+            self.confirm_replace(cx);
+            return;
+        }
+        if !self.static_mode && self.replace_input_focused(window, cx) {
+            self.request_preview(cx);
             return;
         }
         // An empty query shows the recent searches: Enter runs the selected one.
@@ -506,7 +595,10 @@ impl SearchPanel {
 
     /// Backspace on an empty query removes the folder scope chip (same as clicking ×).
     /// Returns `true` when the key was consumed.
-    fn backspace_or_clear_scope(&mut self, cx: &mut Context<Self>) -> bool {
+    fn backspace_or_clear_scope(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        if !self.query_input_focused(window, cx) {
+            return false;
+        }
         if self.query.is_empty() && self.scope.is_some() {
             self.set_scope(None, cx);
             return true;
@@ -514,13 +606,19 @@ impl SearchPanel {
         false
     }
 
-    /// The query is a single-line field: paste only the first line of clipboard text.
-    fn paste_first_line(&mut self, cx: &mut Context<Self>) {
+    /// Single-line fields paste only the first line of clipboard text (query or replace
+    /// field, whichever has focus).
+    fn paste_first_line(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
-        if let Some(line) = text.lines().next() {
-            let line = line.to_string();
+        let Some(line) = text.lines().next().map(str::to_string) else {
+            return;
+        };
+        if self.replace_input_focused(window, cx) {
+            self.replace_input
+                .update(cx, |input, cx| input.insert_text(&line, cx));
+        } else if self.query_input_focused(window, cx) {
             self.input
                 .update(cx, |input, cx| input.insert_text(&line, cx));
         }
@@ -528,16 +626,18 @@ impl SearchPanel {
 
     /// True while the IME is composing (Enter/Esc belong to the composition, not to the panel).
     fn composing(&self, cx: &App) -> bool {
-        self.input.read(cx).has_marked_text()
+        self.input.read(cx).has_marked_text() || self.replace_input.read(cx).has_marked_text()
     }
 
     fn toggle_case(&mut self, cx: &mut Context<Self>) {
         self.case_sensitive = !self.case_sensitive;
+        self.reset_replace_feedback();
         self.run_search(cx);
     }
 
     fn toggle_regex(&mut self, cx: &mut Context<Self>) {
         self.is_regex = !self.is_regex;
+        self.reset_replace_feedback();
         self.run_search(cx);
     }
 
@@ -562,6 +662,7 @@ impl SearchPanel {
             return;
         }
         self.include_hidden = include;
+        self.reset_replace_feedback();
         if self.query.trim().is_empty() {
             cx.notify();
         } else {

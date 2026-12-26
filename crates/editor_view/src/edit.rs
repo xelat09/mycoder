@@ -21,6 +21,7 @@ impl EditorView {
         caret: Option<usize>,
         cx: &mut Context<Self>,
     ) {
+        self.clear_column_selection();
         let head = self.primary().head;
         let (word_start, _) = self.identifier_prefix_at_caret();
         let start = if word_start > 0 && self.buffer.text_range(word_start - 1..word_start) == "/" {
@@ -180,6 +181,7 @@ impl EditorView {
 
     /// Apply completion (replace the identifier prefix before the cursor with `text`).
     pub fn apply_completion(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.clear_column_selection();
         let head = self.primary().head;
         let (start, _) = self.identifier_prefix_at_caret();
         self.buffer.edit(&[start..head], text);
@@ -352,11 +354,50 @@ impl EditorView {
         }
         if self.plain {
             self.buffer.insert("\n");
-        } else {
-            // Automatic indentation (previous line inheritance + 1 column at block start. M10-9).
+        } else if !self.newline_with_plans() {
+            // Plain-text fallback (languages without a grammar/query, M10-9).
             self.buffer.insert_newline_indented(self.tab_size);
         }
         self.after_edit(cx);
+    }
+
+    /// Grammar-aware Enter (lang::indent): one newline plan per selection, applied as one
+    /// transaction with one caret per plan. False when the language has no grammar/query
+    /// (the caller keeps the plain-text heuristic).
+    fn newline_with_plans(&mut self) -> bool {
+        let Some(language) = self.buffer.path().and_then(lang::LanguageId::from_path) else {
+            return false;
+        };
+        let text = self.buffer.text();
+        let offsets: Vec<usize> = self
+            .buffer
+            .selections()
+            .iter()
+            .map(Selection::start)
+            .collect();
+        let plans = lang::indent::newline_plans(&text, language, &offsets, self.tab_size);
+        if plans.iter().all(|plan| plan.is_none()) {
+            return false;
+        }
+        let edits: Vec<(Range<usize>, String, usize)> = self
+            .buffer
+            .selections()
+            .iter()
+            .zip(&plans)
+            .filter_map(|(selection, plan)| {
+                let plan = plan.as_ref()?;
+                // An empty selection also removes the whitespace the plan trims after the
+                // caret (suffix outdent); a real selection is simply replaced.
+                let end = if selection.is_empty() {
+                    selection.head + plan.remove_after
+                } else {
+                    selection.end()
+                };
+                Some((selection.start()..end, plan.insert.clone(), plan.caret))
+            })
+            .collect();
+        self.buffer.edit_batch_with_carets(&edits);
+        true
     }
 
     /// Always insert a line break (when you want to insert a line break even if Enter sending is enabled = Shift+Enter). Never send it.
@@ -383,6 +424,8 @@ impl EditorView {
     pub(crate) fn after_edit(&mut self, cx: &mut Context<Self>) {
         self.sync_snippets();
         self.marked_range = None;
+        // Any edit invalidates the box; the per-row selections themselves survive.
+        self.clear_column_selection();
         self.blink_visible = true; // Materialize the caret immediately after editing (so that it does not disappear when the blinking is OFF)
         self.refresh_highlights();
         self.pending_caret_reveal = true;

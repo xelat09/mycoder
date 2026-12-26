@@ -138,12 +138,17 @@ pub struct AgentSpec {
 /// Claude: prefer the official install location over PATH: an old npm `claude` earlier in PATH used
 /// to call a retired model and emit "API Error: 404" with exit code 0, which then became the
 /// summary or thread title (2026-11-09, version 1.0.120 under nvm).
-const CLAUDE_ONESHOT: &str = r#"cli=claude; for candidate in "$HOME/.local/bin/claude" "$HOME/.claude/local/claude"; do if [ -x "$candidate" ]; then cli="$candidate"; break; fi; done; "$cli" -p "{prompt}" < {excerpt}"#;
+///
+/// Every template carries the POSIX conditional `${MYCODER_ONESHOT_MODEL:+--model "$…"}` so the
+/// helper runs with the Chat composer's remembered model when one is picked, and with the CLI's own
+/// default model (exactly the old behavior) when not. The conditional keeps the quoted value one
+/// field even when it contains spaces.
+const CLAUDE_ONESHOT: &str = r#"cli=claude; for candidate in "$HOME/.local/bin/claude" "$HOME/.claude/local/claude"; do if [ -x "$candidate" ]; then cli="$candidate"; break; fi; done; "$cli" -p "{prompt}" ${MYCODER_ONESHOT_MODEL:+--model "$MYCODER_ONESHOT_MODEL"} < {excerpt}"#;
 /// Codex dirties stdout with agent output, so the final message is written to a file and catted.
-const CODEX_ONESHOT: &str = r#"codex exec --sandbox read-only --color never --output-last-message {out} "{prompt}" < {excerpt} >/dev/null 2>&1 && cat {out}"#;
+const CODEX_ONESHOT: &str = r#"codex exec --sandbox read-only --color never --output-last-message {out} ${MYCODER_ONESHOT_MODEL:+--model "$MYCODER_ONESHOT_MODEL"} "{prompt}" < {excerpt} >/dev/null 2>&1 && cat {out}"#;
 /// `opencode run` is the non-interactive mode; with a message argument, piped stdin is appended as
 /// context. Verified with v2.2.5: text goes to stdout and UI noise to stderr.
-const OPENCODE_ONESHOT: &str = r#"opencode run "{prompt}" < {excerpt}"#;
+const OPENCODE_ONESHOT: &str = r#"opencode run ${MYCODER_ONESHOT_MODEL:+--model "$MYCODER_ONESHOT_MODEL"} "{prompt}" < {excerpt}"#;
 
 /// OpenCode's spec (also the preset agent).
 const OPENCODE_SPEC: AgentSpec = AgentSpec {

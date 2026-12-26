@@ -581,13 +581,11 @@ impl Workspace {
             return;
         };
         let direct = project::task_slug(&name);
-        let template = if direct == "task" {
-            let template = agent_panel::default_oneshot_template(cx)
+        let helper = if direct == "task" {
+            let helper = agent_panel::default_oneshot_template(cx)
                 .filter(|_| settings::get(cx).agent_auto_name);
-            let Some(template) = template else {
-                return;
-            };
-            Some(template)
+            let Some(helper) = helper else { return };
+            Some(helper)
         } else {
             None
         };
@@ -598,12 +596,13 @@ impl Workspace {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let slug = match template {
-                        Some(template) => project::task_slug(&project::name_branch_on(
+                    let slug = match helper {
+                        Some(helper) => project::task_slug(&project::name_branch_on(
                             host.as_ref(),
                             &root,
                             &excerpt,
-                            &template,
+                            &helper.template,
+                            helper.model.as_deref(),
                         )?),
                         None => direct,
                     };

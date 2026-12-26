@@ -283,6 +283,13 @@ pub struct SettingsView {
     /// matches are not shown.
     search_hits: Cell<usize>,
     _search_subscription: gpui::Subscription,
+    /// Single-line editor for the default agent's helper model (Preferences › "AI helper
+    /// commands"). Created lazily when those rows render; Enter saves
+    /// `agent_config_defaults.<agent-id>.model` (the memory the Chat model pill writes).
+    helper_model_editor: Option<Entity<EditorView>>,
+    /// Agent id the helper-model editor currently shows. If the default agent changes while
+    /// settings is open, the field is re-seeded with that agent's remembered model.
+    helper_model_agent: Option<String>,
 }
 
 impl EventEmitter<SettingsViewEvent> for SettingsView {}
@@ -306,6 +313,12 @@ impl Render for SettingsView {
         let searching = self.searching();
         self.focus
             .begin_frame(self.focus_handle.is_focused(window), searching);
+        // The helper-model field (Preferences › AI helper commands) follows the default agent and
+        // its remembered model. Sync here: render may update view memory (same as
+        // probe_availability), and only the Preferences page / search show that row.
+        if self.page == SettingsPage::Preferences || searching {
+            self.sync_helper_model_editor(&settings, cx);
+        }
         // Two panes: left = non-scrolling nav column, right = scrolling surface for the single
         // selected page. Even as settings grow, you only add one nav row and it never grows
         // vertically without bound (UI-SPEC §12).

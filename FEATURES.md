@@ -17,7 +17,7 @@ This file is a backlog, not a spec — rewrite entries from the top as work begi
 - [x] MVP: IME (Japanese input, GPUI input handler; marked text is never sent)
 - [x] MVP: clipboard
 - [x] v1: multi-cursor (add above/below, select all matches)
-- [ ] v1: rectangular selection
+- [x] v1: rectangular selection (Alt+drag and `Ctrl+Shift+Up/Down` / `Ctrl+Alt+Shift+Left/Right`; box copy/cut joins rows, paste cycles the clipboard lines across rows; 2026-12-26)
 - [x] v1: auto-indent, auto-close brackets, comment toggle
 - [x] v1: soft wrap, auto-save
 - [ ] v1: save-time processing (trim trailing whitespace, final newline)
@@ -66,7 +66,7 @@ This file is a backlog, not a spec — rewrite entries from the top as work begi
 - [x] MVP: tree-sitter highlighting (many bundled grammars; even more with `lang-extra`)
 - [x] MVP: language features are **provider-based from the start** (the editor holds no language implementations)
 - [x] v1: LSP client (completion/diagnostics/hover/go-to-definition/formatting)
-- [ ] v1: tree-sitter indent/bracket queries
+- [x] v1: tree-sitter indent/bracket queries (Enter plans per grammar: suite openers, split brackets, suffix outdents like `else`/`}`; the same tree powers `Ctrl+Shift+\` bracket matching and the matched-pair highlight; unsupported languages keep the plain-text heuristic, 2026-12-26)
 - [x] later: rename, code actions, find references, more languages (adding languages is the main extension use case)
 - [ ] later: inlay hints
 - [ ] later: semantic tokens, signature help
@@ -77,7 +77,8 @@ This file is a backlog, not a spec — rewrite entries from the top as work begi
 - [x] MVP: in-buffer search (incremental, case sensitivity, regex)
 - [x] v1: in-buffer replace
 - [x] v1: project-wide search (the search tab: streaming, cancellable, ripgrep's library crates via `grep-searcher` / `grep-regex`; hidden files excluded by default; recent searches remembered per project)
-- [ ] later: project-wide replace (with preview), search results as a multibuffer
+- [x] v1: project-wide replace (staged preview list, one confirmation; literal and regex capture replacement; conflict-safe apply; open editors updated in memory with one undo)
+- [ ] later: search results as a multibuffer
 - [ ] never: search editor, structural search
 
 ## 6. VCS / Git

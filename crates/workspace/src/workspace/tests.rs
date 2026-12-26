@@ -12,6 +12,7 @@ mod fleet;
 mod project;
 mod rail;
 mod render;
+mod search_replace;
 mod surfaces;
 mod tabs;
 mod terminal;

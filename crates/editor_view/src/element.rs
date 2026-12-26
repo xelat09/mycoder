@@ -53,6 +53,7 @@ pub(crate) struct EditorPrepaint {
     diff_marks: Vec<PaintQuad>,
     diagnostic_marks: Vec<PaintQuad>,
     search_marks: Vec<PaintQuad>,
+    bracket_marks: Vec<PaintQuad>,
     content_bounds: Bounds<Pixels>,
     gutter_width: Pixels,
     viewport_height: Pixels,
@@ -211,6 +212,12 @@ impl Element for EditorElement {
             // Highlight Tree tracking (incremental or full text/M11-8).
             view.sync_highlight_tree();
         });
+        // Bracket pair around the primary caret (cached per version + caret + language).
+        let bracket_marks = self.editor.update(cx, |view, _| {
+            view.matched_bracket()
+                .map(|matched| vec![matched.open, matched.close])
+                .unwrap_or_default()
+        });
         let view = self.editor.read(cx);
         let snapshot = view.buffer.snapshot();
         let theme = view.theme.clone();
@@ -335,6 +342,7 @@ impl Element for EditorElement {
         let mut diff_marks = Vec::new();
         let mut diagnostic_marks = Vec::new();
         let mut search_marks = Vec::new();
+        let mut bracket_marks_quads = Vec::new();
 
         let primary_point = snapshot.byte_to_point(primary.head);
         let primary_display_row =
@@ -465,6 +473,24 @@ impl Element for EditorElement {
                 font_size,
                 window,
             );
+
+            // Matching-bracket highlight (both brackets get a neutral bg3 surface). Painted
+            // below search marks and selections like the other passive marks.
+            for range in &bracket_marks {
+                if range.end <= line_start || range.start > line_end {
+                    continue;
+                }
+                let visible_start = (range.start.max(line_start) - line_start).min(line_text.len());
+                let visible_end = (range.end.min(line_end) - line_start).min(line_text.len());
+                let x_start = content_origin.x - scroll_left + shaped.x_for_index(visible_start);
+                let x_end = content_origin.x - scroll_left + shaped.x_for_index(visible_end);
+                if x_end > x_start {
+                    bracket_marks_quads.push(fill(
+                        Bounds::from_corners(point(x_start, y), point(x_end, y + line_height)),
+                        theme.bg3,
+                    ));
+                }
+            }
 
             // Search highlight (⌘F all matches). Paint before the selected surface = lay it below.
             for range in ranges_overlapping_line(&search_ranges, line_start, line_end) {
@@ -601,6 +627,7 @@ impl Element for EditorElement {
             diff_marks,
             diagnostic_marks,
             search_marks,
+            bracket_marks: bracket_marks_quads,
             content_bounds,
             gutter_width,
             viewport_height: bounds.size.height,
@@ -665,7 +692,10 @@ impl Element for EditorElement {
                 bounds: mask_bounds,
             }),
             |window| {
-                // Search highlight (⌘F all matches) is placed below the selection surface.
+                // Matching brackets and ⌘F matches sit below the selection surface.
+                for quad in prepaint.bracket_marks.drain(..) {
+                    window.paint_quad(quad);
+                }
                 for mark in prepaint.search_marks.drain(..) {
                     window.paint_quad(mark);
                 }

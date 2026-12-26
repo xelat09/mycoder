@@ -437,8 +437,8 @@ impl Workspace {
             return;
         }
         let accent = self.project_sessions.projects[session_index].color;
-        let template = match agent_panel::default_oneshot_or_reason(cx) {
-            Ok(template) => template,
+        let helper = match agent_panel::default_oneshot_or_reason(cx) {
+            Ok(helper) => helper,
             Err(reason) => {
                 self.push_toast(SharedString::from(reason), accent, cx);
                 return;
@@ -450,9 +450,15 @@ impl Workspace {
         cx.spawn(async move |workspace, cx| {
             let result = cx
                 .background_executor()
-                .spawn(
-                    async move { project::todos::daily_plan_on(host.as_ref(), &root, &template) },
-                )
+                .spawn(async move {
+                    let model = helper.model;
+                    project::todos::daily_plan_on(
+                        host.as_ref(),
+                        &root,
+                        &helper.template,
+                        model.as_deref(),
+                    )
+                })
                 .await;
             let _ = workspace.update(cx, |workspace, cx| {
                 panel.update(cx, |panel, cx| panel.set_plan_busy(false, cx));

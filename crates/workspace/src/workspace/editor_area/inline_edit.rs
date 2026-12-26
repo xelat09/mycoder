@@ -98,7 +98,7 @@ impl Workspace {
         let Some(worktree) = self.active_worktree() else {
             return;
         };
-        let template = agent_panel::default_oneshot_or_reason(cx);
+        let helper = agent_panel::default_oneshot_or_reason(cx);
         let root = worktree.root().to_path_buf();
         let host = worktree.host().clone();
         let Some(handle) = window.window_handle().downcast::<Workspace>() else {
@@ -114,8 +114,8 @@ impl Workspace {
         if instruction.is_empty() {
             return;
         }
-        let template = match template {
-            Ok(template) => template,
+        let helper = match helper {
+            Ok(helper) => helper,
             Err(reason) => {
                 state.error = Some(reason);
                 cx.notify();
@@ -142,13 +142,15 @@ impl Workspace {
                             &root,
                             &instruction,
                             &old_text,
-                            &template,
+                            &helper.template,
+                            helper.model.as_deref(),
                         ),
                         None => project::inline_command_on(
                             host.as_ref(),
                             &root,
                             &instruction,
-                            &template,
+                            &helper.template,
+                            helper.model.as_deref(),
                         ),
                     }
                 })

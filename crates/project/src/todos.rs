@@ -184,9 +184,14 @@ pub fn append_todos(current: &str, texts: &[String], today: &str) -> String {
 
 /// ✨Generate today's plan and append it to the board (returns the item count). The date comes from that machine's `date +%F`
 /// (for remote, that machine's today = the working location's time is the truth). `template` is the default agent's
-/// one-shot generation template ([`crate::oneshot_text_on`]).
-pub fn daily_plan_on(host: &dyn Host, root: &Path, template: &str) -> Result<usize> {
-    let items = draft_daily_plan_on(host, root, template)?;
+/// one-shot generation template ([`crate::oneshot_text_on`]); `model` = the Chat composer's remembered model.
+pub fn daily_plan_on(
+    host: &dyn Host,
+    root: &Path,
+    template: &str,
+    model: Option<&str>,
+) -> Result<usize> {
+    let items = draft_daily_plan_on(host, root, template, model)?;
     let today = today_on(host, root)?;
     let count = items.len();
     add_todos_on(host, root, &items, &today)?;
@@ -205,7 +210,12 @@ pub(crate) const DAILY_PLAN_PROMPT: &str =
 
 /// ✨Today's plan: pass a ROADMAP excerpt + git status + unfinished board items to the default agent's CLI
 /// and get a draft of 3–5 things to do today (same shape as `ai_commit_message`, M12-10).
-pub fn draft_daily_plan_on(host: &dyn Host, root: &Path, template: &str) -> Result<Vec<String>> {
+pub fn draft_daily_plan_on(
+    host: &dyn Host,
+    root: &Path,
+    template: &str,
+    model: Option<&str>,
+) -> Result<Vec<String>> {
     // Gather material: start of ROADMAP + git status + unfinished board items (missing ones are ignored).
     let script = "{ echo '--- git status ---'; git status --short | head -40; \
            echo '--- ROADMAP (first 200 lines) ---'; head -200 docs/ROADMAP.md 2>/dev/null; \
@@ -220,7 +230,7 @@ pub fn draft_daily_plan_on(host: &dyn Host, root: &Path, template: &str) -> Resu
         .run_command(&host.shell_script(script, root))
         .context("cannot gather material for today's plan")?;
     let material = String::from_utf8_lossy(&output.stdout).to_string();
-    let stdout = crate::oneshot_text_on(host, root, &material, template, DAILY_PLAN_PROMPT)?;
+    let stdout = crate::oneshot_text_on(host, root, &material, template, DAILY_PLAN_PROMPT, model)?;
     let items = parse_plan_lines(&stdout);
     anyhow::ensure!(!items.is_empty(), "generated result is empty");
     Ok(items)

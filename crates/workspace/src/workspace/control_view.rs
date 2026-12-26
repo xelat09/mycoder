@@ -11,6 +11,7 @@
 //! terracotta ✳ marks LLM-generated text (not shown before Tier 2), and no Git/DB/Host I/O during render (read memory only).
 
 use crate::workspace::*;
+use project::oneshot_line_on;
 
 /// Destination of ⌘⇧U.
 #[derive(Clone)]
@@ -234,8 +235,8 @@ impl Workspace {
         if !settings::get(cx).tier2_summaries || !self.chrome.fleet_mode {
             return;
         }
-        let Some(template) = agent_panel::default_oneshot_template(cx) else {
-            return; // default agent without oneshot support → keep the factual text (natural fallback)
+        let Some(oneshot) = agent_panel::default_oneshot_template(cx) else {
+            return; // no oneshot support → keep the factual text (natural fallback)
         };
         let Some(slot) = self
             .project_sessions
@@ -266,9 +267,10 @@ impl Workspace {
             let generated = cx
                 .background_executor()
                 .spawn(async move {
+                    let (template, model) = oneshot.args();
                     // No quotes, $, or backticks (sh -c embedding; the oneshot_line_on contract).
                     let prompt = i18n::t!("control.summary_prompt");
-                    project::oneshot_line_on(host.as_ref(), &cwd, &input, &template, &prompt, 80)
+                    oneshot_line_on(host.as_ref(), &cwd, &input, template, &prompt, 80, model)
                 })
                 .await;
             let Ok(line) = generated else {

@@ -236,7 +236,7 @@ impl Workspace {
 
     pub(crate) fn on_search_panel_event(
         &mut self,
-        _panel: Entity<SearchPanel>,
+        panel: Entity<SearchPanel>,
         event: &SearchPanelEvent,
         cx: &mut Context<Self>,
     ) {
@@ -263,6 +263,9 @@ impl Workspace {
             // retained subtree is rebuilt even if the panel's own notify is filtered out
             // by the renderer's tracked-entity bookkeeping.
             SearchPanelEvent::ResultsChanged => {}
+            SearchPanelEvent::ApplyReplace { request } => {
+                self.apply_search_replace(panel, request.clone(), cx);
+            }
         }
         cx.notify();
     }

@@ -14,7 +14,7 @@ fn oneshot_template_override_wins_for_the_default_agent(cx: &mut gpui::TestAppCo
     cx.update(|cx| settings::init(Some(path.clone()), None, cx));
     let template = cx.update(|cx| default_oneshot_or_reason(cx));
     assert_eq!(
-        template.ok().as_deref(),
+        template.ok().map(|helper| helper.template).as_deref(),
         Some("opencode run --model fast \"{prompt}\" < {excerpt}")
     );
     let _ = std::fs::remove_file(&path);

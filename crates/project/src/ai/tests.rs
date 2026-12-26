@@ -166,9 +166,51 @@ fn oneshot_passes_the_prompt_through_the_environment() {
         "input",
         r#"printf '%s' "{prompt}""#,
         prompt,
+        None,
     )
     .expect("the prompt is not shell text");
     assert_eq!(text, prompt);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A chosen model reaches the CLI through the environment, so a template's conditional flag
+/// expands to the exact value (with spaces kept as one field).
+#[cfg(unix)]
+#[test]
+fn oneshot_passes_the_chosen_model_through_the_environment() {
+    let dir = crate::test_support::scratch("oneshot_model_env");
+    std::fs::create_dir_all(&dir).expect("working directory");
+    let host = host::LocalHost::shared();
+    // The same conditional the built-in templates use.
+    let template = r#"for word in ${MYCODER_ONESHOT_MODEL:+--model "$MYCODER_ONESHOT_MODEL"}; do printf '%s\n' "$word"; done"#;
+    let text = oneshot_text_on(
+        host.as_ref(),
+        &dir,
+        "input",
+        template,
+        "p",
+        Some("opus[1m]"),
+    )
+    .expect("the model is exported");
+    assert_eq!(text, "--model\nopus[1m]");
+    let spaced = oneshot_text_on(host.as_ref(), &dir, "input", template, "p", Some("a b"))
+        .expect("a spaced model stays one field");
+    assert_eq!(spaced, "--model\na b");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// No model chosen (`None`) = the variable is not exported at all, so a template's conditional
+/// flag expands to nothing and the CLI's own default model runs (the pre-model behavior).
+#[cfg(unix)]
+#[test]
+fn oneshot_without_a_model_exports_nothing() {
+    let dir = crate::test_support::scratch("oneshot_no_model_env");
+    std::fs::create_dir_all(&dir).expect("working directory");
+    let host = host::LocalHost::shared();
+    let template = r#"for word in ${MYCODER_ONESHOT_MODEL:+--model "$MYCODER_ONESHOT_MODEL"}; do printf '%s\n' "$word"; done; printf 'set=%s\n' "${MYCODER_ONESHOT_MODEL-unset}""#;
+    let text = oneshot_text_on(host.as_ref(), &dir, "input", template, "p", None)
+        .expect("no model = no flag");
+    assert_eq!(text, "set=unset");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -182,8 +224,14 @@ fn commit_message_works_on_an_unborn_head() {
     std::fs::write(root.join("a.txt"), "hello\n").unwrap();
     assert!(git(&root, &["add", "-A"]));
     let host = host::LocalHost::shared();
-    let message = ai_commit_message_on(host.as_ref(), &root, "cat {excerpt}", "write a message")
-        .expect("unborn HEAD is not an error");
+    let message = ai_commit_message_on(
+        host.as_ref(),
+        &root,
+        "cat {excerpt}",
+        "write a message",
+        None,
+    )
+    .expect("unborn HEAD is not an error");
     assert!(message.contains("a.txt"), "{message}");
     let _ = std::fs::remove_dir_all(&root);
 }
@@ -207,8 +255,14 @@ fn commit_message_uses_the_staged_diff_when_something_is_staged() {
     std::fs::write(root.join("c.txt"), "new\n").unwrap();
 
     let host = host::LocalHost::shared();
-    let message = ai_commit_message_on(host.as_ref(), &root, "cat {excerpt}", "write a message")
-        .expect("staged diff");
+    let message = ai_commit_message_on(
+        host.as_ref(),
+        &root,
+        "cat {excerpt}",
+        "write a message",
+        None,
+    )
+    .expect("staged diff");
     assert!(message.contains("a.txt"), "{message}");
     assert!(
         !message.contains("b.txt"),
@@ -234,8 +288,14 @@ fn commit_message_lists_untracked_files_when_nothing_is_tracked() {
     std::fs::write(root.join("new.txt"), "new\n").unwrap();
 
     let host = host::LocalHost::shared();
-    let message = ai_commit_message_on(host.as_ref(), &root, "cat {excerpt}", "write a message")
-        .expect("untracked only");
+    let message = ai_commit_message_on(
+        host.as_ref(),
+        &root,
+        "cat {excerpt}",
+        "write a message",
+        None,
+    )
+    .expect("untracked only");
     assert!(message.contains("No tracked changes"), "{message}");
     assert!(message.contains("- new.txt"), "{message}");
     let _ = std::fs::remove_dir_all(&root);

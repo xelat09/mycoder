@@ -110,6 +110,16 @@ pub(super) fn commit_box(panel: &mut GitPanel, cx: &mut Context<GitPanel>) -> An
     let empty_message = panel.message.read(cx).plain_text().trim().is_empty();
     let history_open = panel.message_history_open;
     let message_history = panel.message_history.clone();
+    // Name what will actually run, so a surprising agent/model is visible before clicking:
+    // "… with AI (OpenCode · opus[1m])". Helpers run the default agent with its remembered model.
+    let ai_tip = match agent_panel::default_oneshot_or_reason(cx) {
+        Ok(helper) => i18n::t!(
+            "git.ai_message_tip",
+            "agent" => helper.agent,
+            "model" => helper.model_label()
+        ),
+        Err(_) => i18n::t!("git.ai_message_tip_no_agent"),
+    };
     let placeholder = i18n::t!(
         "git.message_placeholder",
         "key" => keymap_core::keystroke_label("ctrl-enter")
@@ -189,7 +199,7 @@ pub(super) fn commit_box(panel: &mut GitPanel, cx: &mut Context<GitPanel>) -> An
                         .flex_none()
                         .text_color(if busy { theme.fg2 } else { theme.fg1 }),
                 )
-                .tooltip(Tooltip::text(i18n::t!("git.ai_message_tip"), theme.clone()))
+                .tooltip(Tooltip::text(ai_tip, theme.clone()))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|_this, _, _window, cx| cx.emit(GitPanelEvent::GenerateMessage)),

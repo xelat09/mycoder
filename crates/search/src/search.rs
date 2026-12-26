@@ -11,10 +11,16 @@ use std::ops::Range;
 use std::path::PathBuf;
 
 mod project;
+mod replace;
 
 pub use project::{
     search_project, ProjectSearchSpec, SearchSummary, SearchUpdate, FILE_LIST_LIMIT,
     MAX_MATCHES_CAP,
+};
+pub use replace::{
+    apply_edits, decode_replaceable_text, preview_replace_files, replacement_edits,
+    FileReplacePlan, FileReplacePreview, ReplacePreviewEntry, ReplacePreviewLine, ReplaceReport,
+    ReplaceRequest, ReplaceSkip, PREVIEW_LINES_PER_FILE,
 };
 
 /// Bytes of line preview stored around a match. A single minified line must not hand
@@ -64,6 +70,7 @@ pub struct FileMatch {
 pub struct SearchQuery {
     regex: Regex,
     is_empty: bool,
+    is_regex: bool,
 }
 
 impl SearchQuery {
@@ -81,7 +88,46 @@ impl SearchQuery {
         Ok(SearchQuery {
             regex,
             is_empty: pattern.is_empty(),
+            is_regex,
         })
+    }
+
+    /// Build replacement edits for `text` using the same line-based matching semantics as
+    /// [`Self::search_text`]. Ranges are absolute byte offsets in `text`, ascending and
+    /// non-overlapping. Literal mode inserts `replacement` verbatim (no `$` expansion);
+    /// regex mode expands captures (`$1`, `${name}`, `$$`) in the context of the matched
+    /// line, so anchors and boundaries behave as they did during the search.
+    pub fn replacement_edits(&self, text: &str, replacement: &str) -> Vec<(Range<usize>, String)> {
+        if self.is_empty {
+            return Vec::new();
+        }
+        let mut edits = Vec::new();
+        let mut line_start = 0usize;
+        for raw_line in text.split_inclusive('\n') {
+            let line_content = line_content(raw_line);
+            if self.is_regex {
+                for captures in self.regex.captures_iter(line_content) {
+                    let Some(whole) = captures.get(0) else {
+                        continue;
+                    };
+                    let mut expanded = String::new();
+                    captures.expand(replacement, &mut expanded);
+                    edits.push((
+                        (line_start + whole.start())..(line_start + whole.end()),
+                        expanded,
+                    ));
+                }
+            } else {
+                for found in self.regex.find_iter(line_content) {
+                    edits.push((
+                        (line_start + found.start())..(line_start + found.end()),
+                        replacement.to_string(),
+                    ));
+                }
+            }
+            line_start += raw_line.len();
+        }
+        edits
     }
 
     /// Search text (one buffer). Does not span newlines.
@@ -92,16 +138,13 @@ impl SearchQuery {
         let mut matches = Vec::new();
         let mut line_start = 0usize;
         for (line_index, raw_line) in text.split_inclusive('\n').enumerate() {
-            let line_content = raw_line
-                .strip_suffix('\n')
-                .map(|line| line.strip_suffix('\r').unwrap_or(line))
-                .unwrap_or(raw_line);
-            for found in self.regex.find_iter(line_content) {
+            let line = line_content(raw_line);
+            for found in self.regex.find_iter(line) {
                 matches.push(Match {
                     line: line_index,
                     column: found.start(),
                     byte_range: (line_start + found.start())..(line_start + found.end()),
-                    line_text: line_content.to_string(),
+                    line_text: line.to_string(),
                     line_text_offset: 0,
                 });
             }
@@ -167,6 +210,14 @@ impl SearchQuery {
     }
 }
 
+/// Line content without its terminator (`\n`, or `\r\n`).
+fn line_content(raw_line: &str) -> &str {
+    raw_line
+        .strip_suffix('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .unwrap_or(raw_line)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,6 +260,25 @@ mod tests {
     #[test]
     fn invalid_regex_errors() {
         assert!(SearchQuery::new("(unclosed", true, true).is_err());
+    }
+
+    #[test]
+    fn replacement_edits_expand_in_line_context() {
+        let query = SearchQuery::new(r"(\w+)", true, true).unwrap();
+        let edits = query.replacement_edits("one two\nthree\n", "[$1]");
+        assert_eq!(edits.len(), 3);
+        assert_eq!(
+            crate::apply_edits("one two\nthree\n", &edits).unwrap(),
+            "[one] [two]\n[three]\n"
+        );
+    }
+
+    #[test]
+    fn literal_replacement_does_not_expand_dollars() {
+        let query = SearchQuery::new("foo", false, true).unwrap();
+        let edits = query.replacement_edits("foo foo", "$1");
+        assert_eq!(edits.len(), 2);
+        assert!(edits.iter().all(|(_, text)| text == "$1"));
     }
 
     #[test]

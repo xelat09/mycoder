@@ -36,7 +36,7 @@ const CHUNK: usize = 32;
 const WORKERS: usize = 8;
 
 /// Above this size a file counts as `skipped_large` instead of being read.
-const LARGE_FILE_BYTES: u64 = 16 * 1024 * 1024;
+pub(crate) const LARGE_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
 /// A NUL byte anywhere marks a binary file (`skipped_binary`) — the same signal ripgrep uses.
 const NUL: u8 = 0;

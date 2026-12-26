@@ -169,7 +169,23 @@ fn oneshot_maps_default_agent_to_its_cli() {
     let opencode = AgentKind::by_label("OpenCode")
         .and_then(|k| k.oneshot())
         .unwrap();
-    assert!(opencode.contains(r#"opencode run "{prompt}""#) && opencode.contains("< {excerpt}"));
+    assert!(
+        opencode.contains("opencode run")
+            && opencode.contains(r#""{prompt}""#)
+            && opencode.contains("< {excerpt}")
+    );
+    // Every built-in opts into the Chat composer's remembered model via the same POSIX conditional
+    // (helpers run with the model new threads use; without it, the CLI's own default runs).
+    let conditional = r#"${MYCODER_ONESHOT_MODEL:+--model "$MYCODER_ONESHOT_MODEL"}"#;
+    for label in ["Claude Code", "Codex", "OpenCode"] {
+        let template = AgentKind::by_label(label)
+            .and_then(|k| k.oneshot())
+            .unwrap();
+        assert!(
+            template.contains(conditional),
+            "{label} must pass the chosen model when one is picked: {template}"
+        );
+    }
     // Gemini / Antigravity are not built in (see the AGENTS comment); one-shot support is
     // claude/codex/opencode only. Unsupported agents return None = fall back to the default title
     // (never silently route to Claude).

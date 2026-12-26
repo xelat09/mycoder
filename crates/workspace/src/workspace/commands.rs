@@ -499,6 +499,11 @@ pub(crate) const ACTION_LABELS: &[(&str, &str)] = &[
     ("editor::SelectNext", "key.select_next"),
     ("editor::AddCursorAbove", "key.add_cursor_above"),
     ("editor::AddCursorBelow", "key.add_cursor_below"),
+    ("editor::SelectColumnUp", "key.select_column_up"),
+    ("editor::SelectColumnDown", "key.select_column_down"),
+    ("editor::SelectColumnLeft", "key.select_column_left"),
+    ("editor::SelectColumnRight", "key.select_column_right"),
+    ("editor::MatchBracket", "key.match_bracket"),
     ("editor::Cancel", "key.cancel"),
     // ── Scrolling (active in pane contexts, common UI) ──
     ("ui::ScrollPageUp", "key.scroll_page_up"),

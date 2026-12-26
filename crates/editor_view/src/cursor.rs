@@ -67,8 +67,10 @@ impl EditorView {
         self.commit_cursor_move(moved, cx);
     }
 
-    /// Store moved selections and materialize the caret immediately.
+    /// Store moved selections and materialize the caret immediately. Normal cursor movement
+    /// also drops a rectangular (column) selection.
     fn commit_cursor_move(&mut self, moved: Vec<Selection>, cx: &mut Context<Self>) {
+        self.clear_column_selection();
         self.buffer.set_selections(moved);
         self.marked_range = None;
         self.blink_visible = true;
@@ -190,6 +192,7 @@ impl EditorView {
 
     pub(crate) fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
         let len = self.buffer.len_bytes();
+        self.clear_column_selection();
         self.buffer.set_selections(vec![Selection::new(0, len)]);
         self.marked_range = None;
         cx.notify();
@@ -353,7 +356,14 @@ impl EditorView {
     /// Assigned to `editor::Cancel` = When the input field has focus, the parent's Esc
     /// (Agent panel turn interruption, etc.) could not be reached (2026-09-11).
     pub(crate) fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
-        // A live snippet session is left first (the text stays); then multi-cursor collapse.
+        // A rectangular box dissolves first (into plain multi-cursor, then collapsed), then a
+        // live snippet session, then multi-cursor collapse.
+        if self.column_selection.take().is_some() {
+            self.buffer.collapse_to_primary();
+            self.blink_visible = true;
+            cx.notify();
+            return;
+        }
         if self.end_snippet() {
             self.blink_visible = true;
             cx.notify();

@@ -14,7 +14,10 @@ use std::ops::Range;
 use std::path::Path;
 use tree_sitter_highlight::{HighlightConfiguration, HighlightEvent, Highlighter as TsHighlighter};
 
+pub mod brackets;
 pub mod fold;
+/// Grammar-aware newline planning (Enter indentation, FEATURES §4).
+pub mod indent;
 /// LSP client (rust-analyzer). M7.
 pub mod lsp;
 
@@ -1959,3 +1962,6 @@ mod multilang_tests {
 
 #[cfg(test)]
 mod outline_tests;
+
+#[cfg(test)]
+mod indent_tests;

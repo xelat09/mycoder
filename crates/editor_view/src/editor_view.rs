@@ -24,6 +24,8 @@ use theme_core::{SyntaxColors, Theme};
 mod markdown_preview;
 mod table_preview;
 
+mod brackets;
+mod columns;
 mod cursor;
 mod document;
 mod edit;
@@ -67,8 +69,21 @@ const DEFAULT_TAB_SIZE: usize = 4;
 #[derive(Clone)]
 enum DragSelectMode {
     Char,
-    Word { origin: Range<usize> },
-    Line { origin_row: usize },
+    Word {
+        origin: Range<usize>,
+    },
+    Line {
+        origin_row: usize,
+    },
+    /// Alt is down but the pointer has not moved yet: a plain click becomes an extra caret,
+    /// dragging becomes a rectangular selection (decided on the first move or mouse up).
+    ColumnPending {
+        offset: usize,
+    },
+    /// Alt+drag in progress: `anchor` is the fixed corner of the box.
+    Column {
+        anchor: columns::ColumnPoint,
+    },
 }
 actions!(
     editor,
@@ -106,6 +121,13 @@ actions!(
         AddCursorAbove,
         AddCursorBelow,
         Cancel,
+        // ── rectangular (column) selection ──
+        SelectColumnUp,
+        SelectColumnDown,
+        SelectColumnLeft,
+        SelectColumnRight,
+        // ── matching bracket (⌃⇧\) ──
+        MatchBracket,
         // ── soft wrap (M10-12, ⌥Z) ──
         ToggleSoftWrap,
         // ── code folding (P6 E1) ──
@@ -322,6 +344,11 @@ pub struct EditorView {
     /// Live snippet expansion (Tab-expanded template with navigable placeholders).
     /// Per view; dropped on Escape, undo/redo or a buffer replacement.
     snippets: Option<editor_core::snippet::SnippetSession>,
+    /// Rectangular (column) selection in progress (corner points; see `columns`). `None` = the
+    /// ordinary selections are authoritative and the box is off.
+    column_selection: Option<columns::ColumnSelection>,
+    /// Cached matching-bracket lookup (see `brackets::BracketCache`).
+    bracket_cache: brackets::BracketCache,
 }
 
 /// Position to save for ⌘F Esc return (select + scroll). The contents can be invalidated by editing.
@@ -380,6 +407,8 @@ impl EditorView {
             folds: editor_core::fold::FoldState::new(),
             fold_ranges_version: u64::MAX,
             snippets: None,
+            column_selection: None,
+            bracket_cache: None,
             scroll_top: px(0.),
             scroll_left: px(0.),
             line_widths: Vec::new(),

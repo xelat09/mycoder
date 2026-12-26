@@ -61,6 +61,8 @@ impl SettingsView {
             search_query: String::new(),
             search_hits: Cell::new(0),
             _search_subscription: search_subscription,
+            helper_model_editor: None,
+            helper_model_agent: None,
         };
         view.refresh_availability(cx);
         view

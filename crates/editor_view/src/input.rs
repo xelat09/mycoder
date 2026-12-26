@@ -36,6 +36,11 @@ pub fn bind_default_keys(cx: &mut App) {
 
 impl EditorView {
     pub(crate) fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        // A rectangular box copies as one block (rows joined with `\n`).
+        if let Some(text) = self.column_copy_text() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            return;
+        }
         let selection = self.primary();
         if selection.is_empty() {
             // Give the empty selection copy to the parent without consuming it. GPUI action flows from leaf→root, so
@@ -48,6 +53,13 @@ impl EditorView {
     }
 
     pub(crate) fn cut(&mut self, _: &Cut, _: &mut Window, cx: &mut Context<Self>) {
+        // A rectangular box cuts as one block (rows joined with `\n`).
+        if let Some(text) = self.column_copy_text() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+            self.buffer.insert(""); // the box's per-row selections are deleted
+            self.after_edit(cx);
+            return;
+        }
         let selection = self.primary();
         if selection.is_empty() {
             return;
@@ -71,8 +83,11 @@ impl EditorView {
         // Paste the text if it is available (copying from the web will include both text and images.
         // What I want in the input field is characters). If it is just an image (screenshot), composer will pass it to the parent.
         if let Some(text) = item.text() {
-            self.buffer.insert(&text);
-            self.after_edit(cx);
+            // A rectangular box pastes line-per-row (cycling when short); normal otherwise.
+            if !self.paste_column(&text, cx) {
+                self.buffer.insert(&text);
+                self.after_edit(cx);
+            }
             return;
         }
         if !self.plain {
@@ -89,7 +104,12 @@ impl EditorView {
     }
 
     /// Automatic pairing of parentheses/quotes. true if intervened (caller normally skips insert);
+    /// Pairing only makes sense for one plain caret: with several selections or a rectangular
+    /// box, the typed character inserts everywhere unchanged.
     pub(crate) fn handle_pair_input(&mut self, typed: char, cx: &mut Context<Self>) -> bool {
+        if self.column_selection().is_some() || self.buffer.selections().len() > 1 {
+            return false;
+        }
         let selection = self.primary();
         let snapshot = self.buffer.snapshot();
         let previous = if selection.start() > 0 {
@@ -202,6 +222,10 @@ impl EntityInputHandler for EditorView {
         cx: &mut Context<Self>,
     ) {
         // Automatic pairing of parentheses/quotes (M10-9). Only normal types (no explicit range, non-IME, code only) intervene.
+        // With several selections (multiple cursors / a rectangular box), insert at every caret.
+        let multi_selection = range_utf16.is_none()
+            && self.marked_range.is_none()
+            && self.buffer.selections().len() > 1;
         if !self.plain && range_utf16.is_none() && self.marked_range.is_none() {
             let mut chars = new_text.chars();
             if let (Some(typed), None) = (chars.next(), chars.next()) {
@@ -210,10 +234,15 @@ impl EntityInputHandler for EditorView {
                 }
             }
         }
-        let range = self.resolve_range(range_utf16);
-        self.buffer.edit(&[range], new_text);
+        if multi_selection {
+            self.buffer.insert(new_text);
+        } else {
+            let range = self.resolve_range(range_utf16);
+            self.buffer.edit(&[range], new_text);
+        }
         self.sync_snippets();
         self.marked_range = None;
+        self.clear_column_selection();
         self.refresh_highlights();
         self.pending_caret_reveal = true;
         // Notify parent of confirmed input (automatic completion trigger). Route that is not taken during IME conversion (replace_and_mark).

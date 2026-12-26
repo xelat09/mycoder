@@ -247,6 +247,52 @@ impl Buffer {
         id
     }
 
+    /// Batch replace each range with **different text and one caret each** (grammar newline
+    /// plans, rectangular paste). One transaction = one undo. Ranges are normalized like
+    /// [`Buffer::edit_batch`] (clip → sort ascending → overlaps keep the first); a dropped
+    /// edit also drops its caret. Each caret offset is clamped into the inserted text and
+    /// floored to a char boundary, then placed after the edit (earlier edits shift it).
+    pub fn edit_batch_with_carets(
+        &mut self,
+        edits: &[(Range<usize>, String, usize)],
+    ) -> TransactionId {
+        if self.read_only {
+            return self.history.allocate_id();
+        }
+        // Normalize: clip → ascending start → overlaps keep the first.
+        let mut normalized: Vec<(Range<usize>, &str, usize)> = edits
+            .iter()
+            .map(|(range, text, caret)| {
+                (clip_range(&self.rope, range.clone()), text.as_str(), *caret)
+            })
+            .collect();
+        normalized.sort_by_key(|(range, _, _)| range.start);
+        let mut applied: Vec<Edit> = Vec::with_capacity(normalized.len());
+        let mut after: Vec<Selection> = Vec::with_capacity(normalized.len());
+        let mut delta: isize = 0;
+        let mut last_end = 0usize;
+        for (range, text, caret) in normalized {
+            if !applied.is_empty() && range.start < last_end {
+                continue; // drop overlaps together with their caret
+            }
+            last_end = range.end;
+            let old = self.rope.slice(range.clone()).to_string();
+            let start = (range.start as isize + delta) as usize;
+            let caret = floor_boundary_in(text, caret);
+            after.push(Selection::cursor(start + caret));
+            delta += text.len() as isize - old.len() as isize;
+            applied.push(Edit {
+                start: range.start,
+                old,
+                new: text.to_string(),
+            });
+        }
+        if applied.is_empty() {
+            return self.history.allocate_id();
+        }
+        self.commit(applied, Some(after))
+    }
+
     /// Batch replace each range with **different text** (applying LSP format/rename TextEdits).
     /// One transaction = one undo. Ranges are normalized (clip to char boundaries, sort ascending,
     /// discard overlaps keeping the first).
@@ -1201,6 +1247,15 @@ fn clip_range(rope: &Rope, range: Range<usize>) -> Range<usize> {
     let start = rope.floor_char_boundary(range.start.min(len));
     let end = rope.ceil_char_boundary(range.end.min(len));
     start.min(end)..start.max(end)
+}
+
+/// Floor `offset` into `text`'s length and char boundaries (carets inside inserted text).
+fn floor_boundary_in(text: &str, mut offset: usize) -> usize {
+    offset = offset.min(text.len());
+    while offset > 0 && !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    offset
 }
 
 /// One async save operation (captured by [`Buffer::prepare_save`]). Call `write` on a background

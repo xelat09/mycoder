@@ -774,8 +774,7 @@ PYEOF"#;
             return;
         };
         let host = self.dest_host.clone();
-        // Generate the title with the user's default agent's vendor CLI (stop hardcoding Claude, #6).
-        // If the default agent has no one-shot CLI, keep the default title (do not break it).
+        // Title via the default agent's vendor CLI (#6); no one-shot CLI → keep the default title.
         let Some(oneshot) = default_oneshot_template(cx) else {
             return;
         };
@@ -802,9 +801,10 @@ PYEOF"#;
             }
             let generated = cx
                 .background_executor()
-                .spawn(
-                    async move { project::name_thread_on(host.as_ref(), &cwd, &excerpt, &oneshot) },
-                )
+                .spawn(async move {
+                    let (template, model) = oneshot.args();
+                    project::name_thread_on(host.as_ref(), &cwd, &excerpt, template, model)
+                })
                 .await;
             panel
                 .update(cx, |panel, cx| {

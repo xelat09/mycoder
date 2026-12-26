@@ -254,7 +254,9 @@ impl AgentKind {
     /// Each CLI's quirks are absorbed so stdout holds only the clean result: `claude -p` writes plain stdout,
     /// `codex exec` dirties stdout with agent output (so `--output-last-message` + `cat` is used), and
     /// `opencode run` appends piped stdin to the message and prints only text to stdout when it is not a TTY
-    /// (all other UI goes to stderr). No `--model` is passed — each CLI's own default model is used.
+    /// (all other UI goes to stderr). The templates add `--model` only when mycoder exported
+    /// `MYCODER_ONESHOT_MODEL` (the Chat composer's remembered model); otherwise each CLI's own default
+    /// model runs. A hand-written template opts in with the same `${MYCODER_ONESHOT_MODEL:+…}` conditional.
     /// **claude/codex/opencode are verified on real machines**. Unsupported agents return `None` = the
     /// utility is skipped (the default title is kept; we never silently fall back to Claude).
     pub fn oneshot(&self) -> Option<&'static str> {

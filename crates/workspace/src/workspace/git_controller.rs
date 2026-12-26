@@ -1089,8 +1089,8 @@ impl Workspace {
         if self.git_is_busy(cx) {
             return;
         }
-        let template = match agent_panel::default_oneshot_or_reason(cx) {
-            Ok(template) => template,
+        let helper = match agent_panel::default_oneshot_or_reason(cx) {
+            Ok(helper) => helper,
             Err(reason) => {
                 let accent = self.accent();
                 self.push_toast(SharedString::from(reason), accent, cx);
@@ -1117,7 +1117,13 @@ impl Workspace {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    project::ai_commit_message_on(host.as_ref(), &root, &template, &prompt)
+                    project::ai_commit_message_on(
+                        host.as_ref(),
+                        &root,
+                        &helper.template,
+                        &prompt,
+                        helper.model.as_deref(),
+                    )
                 })
                 .await;
             let _ = handle.update(cx, |workspace, _window, cx| {

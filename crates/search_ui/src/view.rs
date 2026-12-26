@@ -50,45 +50,54 @@ impl Render for SearchPanel {
                 .child(label)
                 .tooltip(Tooltip::text(tip, theme.clone()))
         };
-        let summary = match &self.error {
-            _ if self.running => SharedString::from(i18n::t!("searchpanel.searching")),
-            Some(error) => error.clone(),
-            None if self.results_query.is_some() => {
-                let mut text = i18n::t!(
-                    "searchpanel.results",
-                    "n" => self.total_matches(),
-                    "files" => self.results.len()
-                );
-                if let Some(summary) = &self.summary {
-                    if summary.skipped_binary + summary.skipped_large > 0 {
-                        text.push_str(" · ");
-                        text.push_str(&i18n::t!(
-                            "searchpanel.skipped",
-                            "binary" => summary.skipped_binary,
-                            "large" => summary.skipped_large
-                        ));
+        let summary = match self.replace_status_text() {
+            Some(status) => status,
+            None => match &self.error {
+                _ if self.running => SharedString::from(i18n::t!("searchpanel.searching")),
+                Some(error) => error.clone(),
+                None if self.results_query.is_some() => {
+                    let mut text = i18n::t!(
+                        "searchpanel.results",
+                        "n" => self.total_matches(),
+                        "files" => self.results.len()
+                    );
+                    if let Some(summary) = &self.summary {
+                        if summary.skipped_binary + summary.skipped_large > 0 {
+                            text.push_str(" · ");
+                            text.push_str(&i18n::t!(
+                                "searchpanel.skipped",
+                                "binary" => summary.skipped_binary,
+                                "large" => summary.skipped_large
+                            ));
+                        }
+                        if summary.truncated {
+                            text.push_str(" · ");
+                            text.push_str(&i18n::t!("searchpanel.capped", "n" => summary.matches));
+                        }
+                        if summary.files_limited {
+                            text.push_str(" · ");
+                            text.push_str(&i18n::t!(
+                                "searchpanel.files_limited",
+                                "n" => summary.files_listed
+                            ));
+                        }
                     }
-                    if summary.truncated {
-                        text.push_str(" · ");
-                        text.push_str(&i18n::t!("searchpanel.capped", "n" => summary.matches));
-                    }
-                    if summary.files_limited {
-                        text.push_str(" · ");
-                        text.push_str(&i18n::t!(
-                            "searchpanel.files_limited",
-                            "n" => summary.files_listed
-                        ));
-                    }
+                    SharedString::from(text)
                 }
-                SharedString::from(text)
-            }
-            None => SharedString::from(i18n::t!("searchpanel.hint_enter")),
+                None => SharedString::from(i18n::t!("searchpanel.hint_enter")),
+            },
         };
         let summary_color = if self.error.is_some() {
             theme.err
         } else {
             theme.fg2
         };
+        let showing_preview = self.replace_preview_visible();
+        let replace_row_open = self.replace_row_open();
+        let replace_toggle = self.render_replace_toggle(cx);
+        let replace_row = replace_row_open.then(|| self.render_replace_row(cx));
+        let report_block = self.render_apply_report(cx);
+        let preview = showing_preview.then(|| self.render_preview(window, cx));
 
         let rows_len = self.rows.len();
         let showing_history = self.showing_history();
@@ -162,12 +171,12 @@ impl Render for SearchPanel {
             .capture_action(cx.listener(|_: &mut Self, _: &Outdent, _, cx| {
                 cx.stop_propagation();
             }))
-            .capture_action(cx.listener(|this, _: &Paste, _, cx| {
+            .capture_action(cx.listener(|this, _: &Paste, window, cx| {
                 cx.stop_propagation();
-                this.paste_first_line(cx);
+                this.paste_first_line(window, cx);
             }))
-            .capture_action(cx.listener(|this, _: &Backspace, _, cx| {
-                if this.backspace_or_clear_scope(cx) {
+            .capture_action(cx.listener(|this, _: &Backspace, window, cx| {
+                if this.backspace_or_clear_scope(window, cx) {
                     cx.stop_propagation();
                 }
             }))
@@ -175,7 +184,13 @@ impl Render for SearchPanel {
                 if this.composing(cx) {
                     return;
                 }
-                this.dismiss(window, cx);
+                if this.replace_preview_visible() {
+                    this.cancel_replace_preview(cx);
+                } else if this.replace_row_open() && this.replace_input_focused(window, cx) {
+                    this.toggle_replace_mode(window, cx);
+                } else {
+                    this.dismiss(window, cx);
+                }
             }))
             // Query row: icon, scope chip, the real input, case / regex toggles.
             .child(
@@ -359,6 +374,7 @@ impl Render for SearchPanel {
                                 }),
                             ),
                         )
+                        .child(replace_toggle)
                     })
                     // Static mode (References / Diagnostics): the field holds a title;
                     // this button hands it back to the live search.
@@ -390,6 +406,7 @@ impl Render for SearchPanel {
                         )
                     }),
             )
+            .when_some(replace_row, |root, row| root.child(row))
             // Summary line (live while searching, then the final count plus notices).
             .child(
                 div()
@@ -400,6 +417,7 @@ impl Render for SearchPanel {
                     .text_color(summary_color)
                     .child(summary),
             )
+            .when_some(report_block, |root, block| root.child(block))
             // Results fill the rest of the tab, virtualized: one frame's work is
             // proportional to the visible rows (D25, like the Explorer tree).
             .child(
@@ -410,8 +428,11 @@ impl Render for SearchPanel {
                     .flex_1()
                     .min_h_0()
                     .relative()
-                    .when(showing_history, |area| area.child(self.render_history(cx)))
-                    .when(!showing_history, |area| {
+                    .when_some(preview, |area, preview| area.child(preview))
+                    .when(!showing_preview && showing_history, |area| {
+                        area.child(self.render_history(cx))
+                    })
+                    .when(!showing_preview && !showing_history, |area| {
                         area.child(list)
                             .child(scrollbar(
                                 "search-scrollbar",
@@ -448,19 +469,39 @@ impl Render for SearchPanel {
                     .border_color(theme.border)
                     .text_size(px(10.5))
                     .text_color(theme.fg2)
-                    .child(SharedString::from(i18n::t!(
-                        "searchpanel.hint_search",
-                        "key" => keymap_core::keystroke_label("enter")
-                    )))
-                    .child(SharedString::from(i18n::t!(
-                        "searchpanel.hint_select",
-                        "up" => keymap_core::keystroke_label("up"),
-                        "down" => keymap_core::keystroke_label("down")
-                    )))
-                    .child(SharedString::from(i18n::t!(
-                        "searchpanel.hint_close",
-                        "key" => keymap_core::keystroke_label("escape")
-                    ))),
+                    .when(!showing_preview, |footer| {
+                        footer
+                            .child(SharedString::from(i18n::t!(
+                                "searchpanel.hint_search",
+                                "key" => keymap_core::keystroke_label("enter")
+                            )))
+                            .child(SharedString::from(i18n::t!(
+                                "searchpanel.hint_select",
+                                "up" => keymap_core::keystroke_label("up"),
+                                "down" => keymap_core::keystroke_label("down")
+                            )))
+                            .when(replace_row_open, |footer| {
+                                footer.child(SharedString::from(i18n::t!(
+                                    "searchpanel.hint_replace",
+                                    "key" => keymap_core::keystroke_label("enter")
+                                )))
+                            })
+                            .child(SharedString::from(i18n::t!(
+                                "searchpanel.hint_close",
+                                "key" => keymap_core::keystroke_label("escape")
+                            )))
+                    })
+                    .when(showing_preview, |footer| {
+                        footer
+                            .child(SharedString::from(i18n::t!(
+                                "searchpanel.hint_apply",
+                                "key" => keymap_core::keystroke_label("enter")
+                            )))
+                            .child(SharedString::from(i18n::t!(
+                                "searchpanel.hint_cancel",
+                                "key" => keymap_core::keystroke_label("escape")
+                            )))
+                    }),
             )
             // Row menu (right click): a backdrop closes it, the anchored box follows the
             // pointer and stays inside the window (same pattern as the Explorer menu).

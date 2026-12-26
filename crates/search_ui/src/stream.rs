@@ -35,6 +35,7 @@ impl SearchPanel {
             self.static_mode = false;
             self.input.update(cx, |input, _| input.set_read_only(false));
         }
+        self.invalidate_replace_preview();
         // A search that starts now makes any queued text-change timer obsolete, and stops
         // the previous search as soon as it reaches its next file.
         self.search_timer_gen = self.search_timer_gen.wrapping_add(1);
